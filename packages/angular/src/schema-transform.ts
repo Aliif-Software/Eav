@@ -1,4 +1,4 @@
-import { EavSchema, EngineValue, PrecisionMode } from '../core/model';
+import { EavSchema, EngineValue, PrecisionMode } from '@eav/core';
 
 // Authoring schema types (rich UI metadata)
 export interface NgEavSchema {

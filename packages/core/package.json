@@ -1,0 +1,71 @@
+{
+	"name": "@eav/core",
+	"version": "0.0.1",
+	"description": "Entity-Attribute-Value computation engine for complex forms with reactive rule evaluation",
+	"main": "dist/index.js",
+	"module": "dist/index.mjs",
+	"types": "dist/index.d.ts",
+	"exports": {
+		".": {
+			"require": "./dist/index.js",
+			"import": "./dist/index.mjs",
+			"types": "./dist/index.d.ts"
+		}
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"directories": {
+		"doc": "docs",
+		"test": "tests"
+	},
+	"scripts": {
+		"build": "rolldown -c rolldown.config.cjs -m && pnpm run build:types",
+		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
+		"build:fast": "rolldown -c rolldown.config.cjs",
+		"test": "vitest run --dir tests",
+		"benchmark": "vitest run --dir benchmarks",
+		"test:watch": "vitest",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"lint": "oxlint src tests benchmarks --import-plugin --node-plugin",
+		"lint:fix": "oxlint src tests benchmarks --import-plugin --node-plugin --fix",
+		"format": "oxfmt --write src tests benchmarks",
+		"format:check": "oxfmt --check src tests benchmarks",
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm test",
+		"ci": "pnpm run check && pnpm run build",
+		"prepublishOnly": "pnpm run ci"
+	},
+	"keywords": [
+		"eav",
+		"entity-attribute-value",
+		"forms",
+		"validation",
+		"reactive",
+		"rules-engine",
+		"typescript",
+		"framework-agnostic"
+	],
+	"author": "EAV-Engine Contributors",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/yourorg/eav-engine.git"
+	},
+	"bugs": {
+		"url": "https://github.com/yourorg/eav-engine/issues"
+	},
+	"homepage": "https://github.com/yourorg/eav-engine#readme",
+	"type": "commonjs",
+	"engines": {
+		"node": ">=18.0.0"
+	},
+	"devDependencies": {
+		"@types/node": "^25.6.0",
+		"oxfmt": "^0.44.0",
+		"oxlint": "^1.59.0",
+		"rolldown": "^1.0.0-rc.15",
+		"typescript": "^6.0.2",
+		"vitest": "^4.1.4"
+	}
+}

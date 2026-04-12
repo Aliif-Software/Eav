@@ -5,7 +5,7 @@ import {
   NgEavSchema,
   createCanonicalPath,
   parseCanonicalPath,
-} from '../src/angular/schema-transform';
+} from '../src/schema-transform';
 
 describe('SchemaTransform', () => {
   const transform = new SchemaTransform();

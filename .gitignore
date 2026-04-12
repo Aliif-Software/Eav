@@ -5,7 +5,6 @@ yarn-debug.log*
 yarn-error.log*
 package-lock.json
 yarn.lock
-pnpm-lock.yaml
 
 # TypeScript build outputs
 dist/
@@ -174,6 +173,7 @@ site/
 *.draft.md
 *.wip.md
 .temp/
+.temp/*
 
 # Performance profiling results
 *.cpuprofile
