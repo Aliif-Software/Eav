@@ -12,5 +12,16 @@
     "format": "pnpm -r run format",
     "format:check": "pnpm -r run format:check",
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build"
+  },
+  "devDependencies": {
+    "@angular/common": "^21.2.8",
+    "@angular/compiler": "^21.2.8",
+    "@angular/core": "^21.2.8",
+    "@angular/forms": "^21.2.8",
+    "@angular/platform-browser": "^21.2.8",
+    "autoprefixer": "^10.4.27",
+    "daisyui": "^5.5.19",
+    "postcss": "^8.5.9",
+    "tailwindcss": "^4.2.2"
   }
 }

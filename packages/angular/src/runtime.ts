@@ -1,0 +1,4 @@
+// Angular runtime entrypoint.
+// Import this only in Angular applications/toolchains.
+export * from './services';
+export * from './components';

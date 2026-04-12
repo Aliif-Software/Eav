@@ -109,11 +109,17 @@ export class SchemaTransform {
         // Regular field
         const canonicalPath = currentPath;
 
-        // Add to core schema (strip UI metadata)
-        const coreField: { value?: EngineValue; rule?: string; precision?: PrecisionMode } = {};
+        // Add to core schema (strip UI metadata, keep validations)
+        const coreField: {
+          value?: EngineValue;
+          rule?: string;
+          precision?: PrecisionMode;
+          validations?: ValidationRule[];
+        } = {};
         if (field.value !== undefined) coreField.value = field.value;
         if (field.rule !== undefined) coreField.rule = field.rule;
         if (field.precision !== undefined) coreField.precision = field.precision;
+        if (field.validations !== undefined) coreField.validations = field.validations;
         coreFields[canonicalPath] = coreField;
 
         // Add bidirectional mapping
@@ -132,7 +138,11 @@ export class SchemaTransform {
   ): void {
     // For collections, we register the collection path itself
     // Individual items will be created at runtime
-    const coreField: { value?: EngineValue; rule?: string; precision?: PrecisionMode } = {};
+    const coreField: {
+      value?: EngineValue;
+      rule?: string;
+      precision?: PrecisionMode;
+    } = {};
     if (field.value !== undefined) coreField.value = field.value;
     if (field.rule !== undefined) coreField.rule = field.rule;
     if (field.precision !== undefined) coreField.precision = field.precision;

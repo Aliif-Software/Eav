@@ -1,64 +1,88 @@
 {
-  "name": "@eav/angular",
-  "version": "0.0.1",
-  "description": "Angular schema transform and adapter layer for EAV",
-  "main": "dist/index.js",
-  "module": "dist/index.mjs",
-  "types": "dist/index.d.ts",
-  "exports": {
-    ".": {
-      "require": "./dist/index.js",
-      "import": "./dist/index.mjs",
-      "types": "./dist/index.d.ts"
-    }
-  },
-  "files": [
-    "dist",
-    "README.md"
-  ],
-  "scripts": {
-    "build": "rolldown -c rolldown.config.cjs -m && pnpm run build:types",
-    "build:types": "pnpm --filter @eav/core run build:types && tsc --emitDeclarationOnly -p tsconfig.build.json",
-    "build:fast": "rolldown -c rolldown.config.cjs",
-    "test": "vitest run --dir tests",
-    "test:watch": "vitest",
-    "typecheck": "pnpm --filter @eav/core run build:types && tsc -p tsconfig.json --noEmit",
-    "lint": "oxlint src tests --import-plugin --node-plugin",
-    "lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
-    "format": "oxfmt --write src tests",
-    "format:check": "oxfmt --check src tests",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
-  },
-  "keywords": [
-    "eav",
-    "angular",
-    "forms",
-    "schema-transform",
-    "adapter"
-  ],
-  "author": "EAV-Engine Contributors",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/yourorg/eav-engine.git"
-  },
-  "bugs": {
-    "url": "https://github.com/yourorg/eav-engine/issues"
-  },
-  "homepage": "https://github.com/yourorg/eav-engine#readme",
-  "type": "commonjs",
-  "engines": {
-    "node": ">=18.0.0"
-  },
-  "dependencies": {
-    "@eav/core": "workspace:*"
-  },
-  "devDependencies": {
-    "@types/node": "^25.6.0",
-    "oxfmt": "^0.44.0",
-    "oxlint": "^1.59.0",
-    "rolldown": "^1.0.0-rc.15",
-    "typescript": "^6.0.2",
-    "vitest": "^4.1.4"
-  }
+	"name": "@eav/angular",
+	"version": "0.0.1",
+	"description": "Angular schema transform and adapter layer for EAV",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"import": "./dist/index.js",
+			"require": "./dist/index.js",
+			"types": "./dist/index.d.ts"
+		},
+		"./runtime": {
+			"import": "./dist/runtime.js",
+			"require": "./dist/runtime.js",
+			"types": "./dist/runtime.d.ts"
+		},
+		"./schema-transform": {
+			"import": "./dist/schema-transform.js",
+			"require": "./dist/schema-transform.js",
+			"types": "./dist/schema-transform.d.ts"
+		}
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"build": "tsc -p tsconfig.build.json",
+		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
+		"test": "vitest run --dir tests",
+		"test:watch": "vitest",
+		"typecheck": "pnpm --filter @eav/core run build:types && tsc -p tsconfig.json --noEmit",
+		"lint": "oxlint src tests --import-plugin --node-plugin",
+		"lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
+		"format": "oxfmt --write src tests",
+		"format:check": "oxfmt --check src tests",
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
+	},
+	"keywords": [
+		"eav",
+		"angular",
+		"forms",
+		"schema-transform",
+		"adapter"
+	],
+	"author": "EAV-Engine Contributors",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/yourorg/eav-engine.git"
+	},
+	"bugs": {
+		"url": "https://github.com/yourorg/eav-engine/issues"
+	},
+	"homepage": "https://github.com/yourorg/eav-engine#readme",
+	"engines": {
+		"node": ">=18.0.0"
+	},
+	"dependencies": {
+		"@eav/core": "workspace:*"
+	},
+	"peerDependencies": {
+		"@angular/core": ">=15.0.0",
+		"@angular/common": ">=15.0.0",
+		"@angular/forms": ">=15.0.0",
+		"@angular/platform-browser": ">=15.0.0",
+		"rxjs": ">=7.0.0"
+	},
+	"devDependencies": {
+		"@angular/common": "^21.2.8",
+		"@angular/compiler": "^21.2.8",
+		"@angular/core": "^21.2.8",
+		"@angular/forms": "^21.2.8",
+		"@angular/platform-browser": "^21.2.8",
+		"@types/node": "^25.6.0",
+		"autoprefixer": "^10.4.27",
+		"daisyui": "^5.5.19",
+		"oxfmt": "^0.44.0",
+		"oxlint": "^1.59.0",
+		"postcss": "^8.5.9",
+		"rolldown": "^1.0.0-rc.15",
+		"rxjs": "^7.8.2",
+		"tailwindcss": "^4.2.2",
+		"typescript": "^6.0.2",
+		"vitest": "^4.1.4"
+	}
 }

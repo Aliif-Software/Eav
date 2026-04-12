@@ -43,8 +43,11 @@ describe('SchemaTransform', () => {
 
       const result = transform.transform(authoring);
 
-      // Core should not have UI metadata
-      expect(result.coreSchema.Price).toEqual({ value: 100 });
+      // Core should not have UI metadata but should keep validations
+      expect(result.coreSchema.Price).toEqual({
+        value: 100,
+        validations: [{ rule: 'Price > 0', message: 'Must be positive' }],
+      });
 
       // UI schema should be preserved
       expect(result.uiSchema.fields.Price!.ui).toBeDefined();
