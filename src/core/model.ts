@@ -1,0 +1,118 @@
+export type Primitive = number | string | boolean | null;
+export type EngineValue = Primitive | EngineValue[];
+
+export type ErrorCode =
+  | 'COMPILE_UNDEFINED_IDENTIFIER'
+  | 'COMPILE_CYCLE_DETECTED'
+  | 'COMPILE_INVALID_SYNTAX'
+  | 'COMPILE_INVALID_METADATA'
+  | 'COMPILE_UNSUPPORTED_OPERATOR'
+  | 'EVAL_TYPE_MISMATCH'
+  | 'EVAL_DIVISION_BY_ZERO'
+  | 'EVAL_NULL_ACCESS'
+  | 'EVAL_OUT_OF_BOUNDS'
+  | 'EVAL_UNDEFINED_RUNTIME_VALUE'
+  | 'EVAL_UNKNOWN_FUNCTION'
+  | 'EVAL_INVALID_ARGUMENTS'
+  | 'EVAL_DYNAMIC_CYCLE_DETECTED';
+
+export interface EvalError {
+  code: ErrorCode;
+  message: string;
+  path?: string;
+  dependencyPath?: string;
+}
+
+export type ValueNode =
+  | { kind: 'value'; value: EngineValue }
+  | { kind: 'error'; error: EvalError };
+
+export type EvalResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: EvalError };
+
+export interface IBlackboard {
+  get(path: string): ValueNode | undefined;
+  set(path: string, node: ValueNode): void;
+  delete(path: string): void;
+  snapshot(): Readonly<Record<string, ValueNode>>;
+}
+
+export type PrecisionMode = 'STANDARD' | 'DECIMAL' | 'SCIENTIFIC';
+
+export interface EavField {
+  value?: EngineValue;
+  rule?: string;
+  precision?: PrecisionMode;
+}
+
+export type EavSchema = Record<string, EavField>;
+
+export type CommandType = 'SET_VALUE' | 'DELETE' | 'RESET' | 'PATCH_METADATA';
+export type CommandOrigin = 'USER' | 'SYSTEM' | 'AI';
+
+export interface BaseCommand {
+  path: string;
+  origin?: CommandOrigin;
+}
+
+export interface SetValueCommand extends BaseCommand {
+  type: 'SET_VALUE';
+  payload: EngineValue;
+}
+
+export interface DeleteCommand extends BaseCommand {
+  type: 'DELETE';
+}
+
+export interface ResetCommand extends BaseCommand {
+  type: 'RESET';
+  payload?: {
+    scope?: 'PATH' | 'SUBTREE';
+    mode?: 'TO_SCHEMA_DEFAULT' | 'DELETE';
+  };
+}
+
+export interface PatchMetadataCommand extends BaseCommand {
+  type: 'PATCH_METADATA';
+  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision'>>;
+}
+
+export type ActionCommand =
+  | SetValueCommand
+  | DeleteCommand
+  | ResetCommand
+  | PatchMetadataCommand;
+
+export interface ChangeSet {
+  transactionId: string;
+  timestamp: number;
+  changes: Record<string, EngineValue>;
+  errors: Record<string, EvalError>;
+  deletedPaths: string[];
+}
+
+export interface EngineContext {
+  id: string;
+  getState(path: string): ValueNode | undefined;
+  getSnapshot(): Readonly<Record<string, ValueNode>>;
+  metadata: Record<string, unknown>;
+  dispatch(command: ActionCommand): void;
+}
+
+export interface EavPlugin {
+  init(ctx: EngineContext): void;
+  onDestroy(): void;
+}
+
+export interface IExecutionEngine {
+  execute(commands: ActionCommand[]): ChangeSet;
+}
+
+export interface IEavEngine {
+  compile(schema: EavSchema): void;
+  dispatch(command: ActionCommand): ChangeSet;
+  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  subscribe(listener: (cs: ChangeSet) => void): () => void;
+}
+
