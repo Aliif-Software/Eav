@@ -1,10 +1,10 @@
 {
   "compilerOptions": {
-    "rootDir": "src",
+    "rootDir": ".",
     "outDir": "dist",
     "module": "commonjs",
     "target": "es2022",
-    "types": ["node"],
+    "types": ["node", "vitest/globals"],
     "sourceMap": true,
     "declaration": true,
     "declarationMap": true,
@@ -17,5 +17,6 @@
     "skipLibCheck": true,
     "esModuleInterop": true
   },
-  "include": ["src"]
+  "include": ["src", "tests"],
+  "exclude": ["node_modules", "dist"]
 }

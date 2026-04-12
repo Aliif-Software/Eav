@@ -116,3 +116,9 @@ export interface IEavEngine {
   subscribe(listener: (cs: ChangeSet) => void): () => void;
 }
 
+export interface FunctionDefinition {
+  name: string;
+  arity: number | 'variadic';
+  evaluate(args: EngineValue[]): EvalResult<EngineValue>;
+}
+

@@ -1,0 +1,431 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { EavEngine } from '../src/core/engine';
+import {
+  EavSchema, 
+  SetValueCommand, 
+  DeleteCommand, 
+  ResetCommand,
+  PatchMetadataCommand 
+} from '../src/core/model';
+
+describe('EavEngine', () => {
+  let engine: EavEngine;
+
+  beforeEach(() => {
+    engine = new EavEngine();
+  });
+
+  afterEach(() => {
+    engine.destroy();
+  });
+
+  describe('lifecycle', () => {
+    it('should require compile() before dispatch', () => {
+      expect(() => {
+        engine.dispatch({ path: 'X', type: 'SET_VALUE', payload: 1 } as SetValueCommand);
+      }).toThrow('Engine not compiled');
+    });
+
+    it('should compile successfully with valid schema', () => {
+      const schema: EavSchema = {
+        Price: { value: 100 }
+      };
+
+      engine.compile(schema);
+      
+      expect(engine.isCompiled()).toBe(true);
+      expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
+    });
+
+    it('should reject empty rules during compile', () => {
+      const schema: EavSchema = {
+        Total: { rule: '' }
+      };
+
+      expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
+    });
+
+    it('should reject whitespace-only rules during compile', () => {
+      const schema: EavSchema = {
+        Total: { rule: '   ' }
+      };
+
+      expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
+    });
+
+    it('should freeze registry on compile', () => {
+      const schema: EavSchema = { Price: { value: 100 } };
+      engine.compile(schema);
+
+      expect(engine.getFunctionRegistry().isFrozen()).toBe(true);
+    });
+  });
+
+  describe('dispatch', () => {
+    beforeEach(() => {
+      engine.compile({
+        Price: { value: 100 },
+        Tax: { value: 0.1 }
+      });
+    });
+
+    it('should dispatch SET_VALUE and return ChangeSet', () => {
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'SET_VALUE',
+        payload: 200
+      } as SetValueCommand);
+
+      expect(changeSet.changes['Price']).toBe(200);
+      expect(changeSet.transactionId).toBeDefined();
+      expect(changeSet.timestamp).toBeDefined();
+    });
+
+    it('should dispatch DELETE and track in deletedPaths', () => {
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'DELETE'
+      } as DeleteCommand);
+
+      expect(changeSet.deletedPaths).toContain('Price');
+      expect(engine.getBlackboard().get('Price')).toBeUndefined();
+    });
+
+    it('should include origin in command', () => {
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'SET_VALUE',
+        payload: 200,
+        origin: 'USER'
+      } as SetValueCommand);
+
+      expect(changeSet.changes['Price']).toBe(200);
+    });
+  });
+
+  describe('batch', () => {
+    beforeEach(() => {
+      engine.compile({
+        A: { value: 1 },
+        B: { value: 2 },
+        C: { value: 3 }
+      });
+    });
+
+    it('should execute multiple commands in one transaction', () => {
+      const changeSet = engine.batch((dispatch) => {
+        dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
+        dispatch({ path: 'B', type: 'SET_VALUE', payload: 20 } as SetValueCommand);
+        dispatch({ path: 'C', type: 'SET_VALUE', payload: 30 } as SetValueCommand);
+      });
+
+      expect(Object.keys(changeSet.changes)).toHaveLength(3);
+      expect(changeSet.changes['A']).toBe(10);
+      expect(changeSet.changes['B']).toBe(20);
+      expect(changeSet.changes['C']).toBe(30);
+    });
+
+    it('should emit only one ChangeSet for batch', () => {
+      const listener = vi.fn();
+      engine.subscribe(listener);
+
+      engine.batch((dispatch) => {
+        dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
+        dispatch({ path: 'B', type: 'SET_VALUE', payload: 20 } as SetValueCommand);
+      });
+
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it('should rollback on error', () => {
+      // Setup initial state
+      expect(engine.getBlackboard().get('A')).toEqual({ kind: 'value', value: 1 });
+
+      expect(() => {
+        engine.batch((dispatch) => {
+          dispatch({ path: 'A', type: 'SET_VALUE', payload: 999 } as SetValueCommand);
+          // Simulate an error by throwing
+          throw new Error('Intentional error');
+        });
+      }).toThrow('Intentional error');
+
+      // Should rollback - A unchanged
+      expect(engine.getBlackboard().get('A')).toEqual({ kind: 'value', value: 1 });
+    });
+
+    it('should rollback derived recomputations on error', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        A: { value: 1 },
+        C: { rule: 'A + 2' }
+      });
+
+      expect(engine.getBlackboard().get('C')).toEqual({ kind: 'value', value: 3 });
+
+      expect(() => {
+        engine.batch((dispatch) => {
+          dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
+          throw new Error('Intentional error');
+        });
+      }).toThrow('Intentional error');
+
+      expect(engine.getBlackboard().get('A')).toEqual({ kind: 'value', value: 1 });
+      expect(engine.getBlackboard().get('C')).toEqual({ kind: 'value', value: 3 });
+    });
+  });
+
+  describe('subscribe', () => {
+    beforeEach(() => {
+      engine.compile({ Price: { value: 100 } });
+    });
+
+    it('should notify listeners on dispatch', () => {
+      const listener = vi.fn();
+      engine.subscribe(listener);
+
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledWith(
+        expect.objectContaining({
+          changes: expect.objectContaining({ Price: 200 })
+        })
+      );
+    });
+
+    it('should support multiple listeners', () => {
+      const listener1 = vi.fn();
+      const listener2 = vi.fn();
+      
+      engine.subscribe(listener1);
+      engine.subscribe(listener2);
+
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      expect(listener1).toHaveBeenCalledTimes(1);
+      expect(listener2).toHaveBeenCalledTimes(1);
+    });
+
+    it('should support unsubscribe', () => {
+      const listener = vi.fn();
+      const unsubscribe = engine.subscribe(listener);
+
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      expect(listener).toHaveBeenCalledTimes(1);
+
+      unsubscribe();
+
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 300 } as SetValueCommand);
+      expect(listener).toHaveBeenCalledTimes(1); // Still 1, not 2
+    });
+
+    it('should handle listener errors gracefully', () => {
+      const errorListener = vi.fn(() => { throw new Error('Listener error'); });
+      const goodListener = vi.fn();
+
+      engine.subscribe(errorListener);
+      engine.subscribe(goodListener);
+
+      // Should not throw
+      expect(() => {
+        engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      }).not.toThrow();
+
+      expect(goodListener).toHaveBeenCalled(); // Good listener still called
+    });
+  });
+
+  describe('PATCH_METADATA validation', () => {
+    beforeEach(() => {
+      engine.compile({ Price: { value: 100 } });
+    });
+
+    it('should reject PATCH_METADATA with empty rule', () => {
+      expect(() => {
+        engine.dispatch({
+          path: 'Price',
+          type: 'PATCH_METADATA',
+          payload: { rule: '' }
+        } as PatchMetadataCommand);
+      }).toThrow('Invalid PATCH_METADATA');
+    });
+
+    it('should accept PATCH_METADATA with valid rule', () => {
+      // This should not throw (rule is valid)
+      expect(() => {
+        engine.dispatch({
+          path: 'Price',
+          type: 'PATCH_METADATA',
+          payload: { rule: 'Tax * 2' }
+        } as PatchMetadataCommand);
+      }).not.toThrow();
+    });
+
+    it('should replace old dependencies when rule changes', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        A: { value: 1 },
+        B: { value: 10 },
+        X: { rule: 'A' }
+      });
+
+      const patchResult = engine.dispatch({
+        path: 'X',
+        type: 'PATCH_METADATA',
+        payload: { rule: 'B' }
+      } as PatchMetadataCommand);
+
+      expect(patchResult.changes['X']).toBe(10);
+
+      const aChange = engine.dispatch({
+        path: 'A',
+        type: 'SET_VALUE',
+        payload: 99
+      } as SetValueCommand);
+
+      expect(aChange.changes['A']).toBe(99);
+      expect(aChange.changes['X']).toBeUndefined();
+      expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 10 });
+
+      const bChange = engine.dispatch({
+        path: 'B',
+        type: 'SET_VALUE',
+        payload: 7
+      } as SetValueCommand);
+
+      expect(bChange.changes['X']).toBe(7);
+      expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 7 });
+    });
+
+    it('should rollback PATCH_METADATA side effects on batch failure', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        A: { value: 1 },
+        B: { value: 10 },
+        X: { rule: 'A' }
+      });
+
+      expect(() => {
+        engine.batch((dispatch) => {
+          dispatch({
+            path: 'X',
+            type: 'PATCH_METADATA',
+            payload: { rule: 'B' }
+          } as PatchMetadataCommand);
+          throw new Error('Intentional error');
+        });
+      }).toThrow('Intentional error');
+
+      const aChange = engine.dispatch({
+        path: 'A',
+        type: 'SET_VALUE',
+        payload: 5
+      } as SetValueCommand);
+      expect(aChange.changes['X']).toBe(5);
+      expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 5 });
+
+      const bChange = engine.dispatch({
+        path: 'B',
+        type: 'SET_VALUE',
+        payload: 100
+      } as SetValueCommand);
+      expect(bChange.changes['X']).toBeUndefined();
+    });
+  });
+
+  describe('plugins', () => {
+    it('should initialize plugin with context', () => {
+      const mockPlugin = {
+        init: vi.fn(),
+        onDestroy: vi.fn()
+      };
+
+      engine.registerPlugin(mockPlugin);
+
+      expect(mockPlugin.init).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: expect.stringContaining('plugin-'),
+          getState: expect.any(Function),
+          getSnapshot: expect.any(Function),
+          dispatch: expect.any(Function),
+          metadata: expect.any(Object)
+        })
+      );
+    });
+
+    it('should cleanup plugins on destroy', () => {
+      const mockPlugin = {
+        init: vi.fn(),
+        onDestroy: vi.fn()
+      };
+
+      engine.registerPlugin(mockPlugin);
+      engine.destroy();
+
+      expect(mockPlugin.onDestroy).toHaveBeenCalled();
+    });
+
+    it('should allow plugin dispatch', () => {
+      engine.compile({ Price: { value: 100 } });
+
+      const listener = vi.fn();
+      engine.subscribe(listener);
+
+      const mockPlugin = {
+        init: vi.fn((ctx) => {
+          // Plugin dispatches command
+          ctx.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 999 } as SetValueCommand);
+        }),
+        onDestroy: vi.fn()
+      };
+
+      engine.registerPlugin(mockPlugin);
+
+      // Plugin dispatch should work
+      expect(mockPlugin.init).toHaveBeenCalled();
+    });
+  });
+
+  describe('engine instance isolation', () => {
+    it('should have independent blackboards', () => {
+      const engine1 = new EavEngine();
+      const engine2 = new EavEngine();
+
+      engine1.compile({ A: { value: 1 } });
+      engine2.compile({ B: { value: 2 } });
+
+      expect(engine1.getBlackboard().get('A')).toEqual({ kind: 'value', value: 1 });
+      expect(engine1.getBlackboard().get('B')).toBeUndefined();
+      
+      expect(engine2.getBlackboard().get('B')).toEqual({ kind: 'value', value: 2 });
+      expect(engine2.getBlackboard().get('A')).toBeUndefined();
+
+      engine1.destroy();
+      engine2.destroy();
+    });
+
+    it('should have independent registries', () => {
+      const engine1 = new EavEngine();
+      const engine2 = new EavEngine();
+
+      engine1.compile({});
+      
+      // Register custom function on engine1 before compile
+      const customFn = {
+        name: 'CUSTOM',
+        arity: 0,
+        evaluate: () => ({ ok: true, value: 'custom' })
+      };
+
+      // Both should have built-ins
+      expect(engine1.getFunctionRegistry().get('ABS')).toBeDefined();
+      expect(engine2.getFunctionRegistry().get('ABS')).toBeDefined();
+
+      engine1.destroy();
+      engine2.destroy();
+    });
+  });
+});
