@@ -40,10 +40,17 @@ export interface IBlackboard {
 
 export type PrecisionMode = 'STANDARD' | 'DECIMAL' | 'SCIENTIFIC';
 
+export interface FieldValidationRule {
+  rule: string;
+  message: string;
+  severity?: 'error' | 'warning';
+}
+
 export interface EavField {
   value?: EngineValue;
   rule?: string;
   precision?: PrecisionMode;
+  validations?: FieldValidationRule[];
 }
 
 export type EavSchema = Record<string, EavField>;
@@ -75,7 +82,7 @@ export interface ResetCommand extends BaseCommand {
 
 export interface PatchMetadataCommand extends BaseCommand {
   type: 'PATCH_METADATA';
-  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision'>>;
+  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations'>>;
 }
 
 export type ActionCommand =

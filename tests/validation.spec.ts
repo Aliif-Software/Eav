@@ -1,0 +1,380 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { EavEngineWithValidation, ValidationResult } from '../src/validation/engine-with-validation';
+import { 
+  AsyncValidationService, 
+  createUniqueValidator
+} from '../src/validation/async-validation';
+import { EavSchema, SetValueCommand } from '../src/core/model';
+
+describe('EavEngineWithValidation', () => {
+  let engine: EavEngineWithValidation;
+
+  beforeEach(() => {
+    engine = new EavEngineWithValidation();
+  });
+
+  afterEach(() => {
+    engine.destroy();
+  });
+
+  describe('validation rules', () => {
+    it('should validate field with simple rule', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 100,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Price');
+
+      expect(result.valid).toBe(true);
+      expect(result.errors).toHaveLength(0);
+    });
+
+    it('should fail validation when rule evaluates to false', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: -10,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Price');
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]!.message).toBe('Price must be positive');
+    });
+
+    it('should support multiple validation rules', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 150,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' },
+            { rule: 'Price < 100', message: 'Price must be under 100', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Price');
+
+      expect(result.valid).toBe(false);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]!.message).toBe('Price must be under 100');
+    });
+
+    it('should support warning severity', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 100,
+          validations: [
+            { rule: 'Price < 50', message: 'Price is high', severity: 'warning' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Price');
+
+      expect(result.valid).toBe(true);
+      expect(result.warnings).toHaveLength(1);
+      expect(result.warnings[0]!.message).toBe('Price is high');
+    });
+
+    it('should emit validation results on dispatch', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 100,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+
+      const validationListener = vi.fn();
+      engine.subscribeToValidations(validationListener);
+
+      engine.dispatch({
+        path: 'Price',
+        type: 'SET_VALUE',
+        payload: 50
+      } as SetValueCommand);
+
+      expect(validationListener).toHaveBeenCalled();
+      const firstCall = validationListener.mock.calls[0];
+      expect(firstCall).toBeDefined();
+      const results = firstCall![0];
+      expect(results).toBeInstanceOf(Array);
+    });
+  });
+
+  describe('cross-field validation', () => {
+    it('should validate using other field values', () => {
+      const schema: EavSchema = {
+        Price: { value: 100 },
+        Discount: {
+          value: 20,
+          validations: [
+            { rule: 'Discount < Price', message: 'Discount must be less than price', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Discount');
+
+      expect(result.valid).toBe(true);
+    });
+
+    it('should fail when cross-field rule is violated', () => {
+      const schema: EavSchema = {
+        Price: { value: 100 },
+        Discount: {
+          value: 150,
+          validations: [
+            { rule: 'Discount < Price', message: 'Discount must be less than price', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      const result = engine.validateField('Discount');
+
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]!.message).toBe('Discount must be less than price');
+    });
+
+    it('should update validation rules after PATCH_METADATA', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 10,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
+          ]
+        }
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('Price').valid).toBe(true);
+
+      engine.dispatch({
+        path: 'Price',
+        type: 'PATCH_METADATA',
+        payload: {
+          validations: [
+            { rule: 'Price < 5', message: 'Price must be under 5', severity: 'error' }
+          ]
+        }
+      });
+
+      const result = engine.validateField('Price');
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]!.message).toBe('Price must be under 5');
+    });
+  });
+});
+
+describe('AsyncValidationService', () => {
+  let engine: EavEngineWithValidation;
+  let asyncService: AsyncValidationService;
+
+  beforeEach(() => {
+    engine = new EavEngineWithValidation();
+    asyncService = new AsyncValidationService(engine, { debounceMs: 10 });
+  });
+
+  afterEach(() => {
+    asyncService.destroy();
+    engine.destroy();
+  });
+
+  describe('basic async validation', () => {
+    it('should validate after debounce period', async () => {
+      let callCount = 0;
+      const validator = async () => {
+        callCount++;
+        return { path: 'test', valid: true };
+      };
+
+      asyncService.registerAsyncValidator('Price', validator);
+
+      // Start validation
+      const promise = asyncService.validateAsync('Price', 1);
+      
+      // Wait for debounce + validation
+      await new Promise(r => setTimeout(r, 50));
+      
+      const result = await promise;
+      expect(result.valid).toBe(true);
+      expect(callCount).toBe(1);
+    });
+
+    it('should debounce and validate latest value', async () => {
+      const validatedValues: number[] = [];
+      
+      const validator = async ({ value }: { value: number }) => {
+        validatedValues.push(value);
+        return { path: 'test', valid: true };
+      };
+
+      asyncService.registerAsyncValidator('Price', validator as any);
+
+      // Rapid fire validations
+      asyncService.validateAsync('Price', 1);
+      asyncService.validateAsync('Price', 2);
+      const finalResult = await asyncService.validateAsync('Price', 3);
+
+      // Wait for debounce
+      await new Promise(r => setTimeout(r, 50));
+      
+      // Final result should be valid
+      expect(finalResult.valid).toBe(true);
+      
+      // Due to debounce and superseding, we may not get all 3 validations
+      // But we should definitely get the last one
+      expect(validatedValues).toContain(3);
+    });
+
+    it('should return neutral result for superseded request', async () => {
+      const validator = async ({ value }: { value: number }) => {
+        await new Promise(r => setTimeout(r, value === 1 ? 80 : 10));
+        return {
+          path: 'Price',
+          valid: value !== 1,
+          message: value === 1 ? 'stale error' : undefined
+        };
+      };
+
+      asyncService.registerAsyncValidator('Price', validator as any);
+
+      const first = asyncService.validateAsync('Price', 1);
+      const second = asyncService.validateAsync('Price', 2);
+
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+
+      expect(firstResult.path).toBe('Price');
+      expect(firstResult.valid).toBe(true);
+      expect(firstResult.errors).toHaveLength(0);
+      expect(secondResult.valid).toBe(true);
+    });
+
+    it('should evaluate sync rules against candidate async value', async () => {
+      engine.compile({
+        Price: {
+          value: 10,
+          validations: [
+            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
+          ]
+        }
+      });
+
+      const validator = async () => ({ path: 'Price', valid: true });
+      asyncService.registerAsyncValidator('Price', validator);
+
+      const result = await asyncService.validateAsync('Price', -1);
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]!.message).toBe('Price must be positive');
+    });
+
+    it('should treat async invalid response without message as error', async () => {
+      const validator = async () => ({ path: 'Price', valid: false });
+      asyncService.registerAsyncValidator('Price', validator);
+
+      const result = await asyncService.validateAsync('Price', 123);
+      expect(result.valid).toBe(false);
+      expect(result.errors[0]!.message).toBe('Async validation failed');
+    });
+  });
+
+  describe('cancellation', () => {
+    it('should cancel pending validation', async () => {
+      const validator = async ({ signal }: { signal: AbortSignal }) => {
+        await new Promise(r => setTimeout(r, 50));
+        
+        if (signal.aborted) {
+          throw new Error('Validation aborted');
+        }
+        
+        return { path: 'test', valid: true };
+      };
+
+      asyncService.registerAsyncValidator('Price', validator as any);
+
+      const validationPromise = asyncService.validateAsync('Price', 100);
+      
+      // Cancel immediately
+      asyncService.cancelPendingValidation('Price');
+
+      // Cancelled validations return neutral result (no unhandled rejection)
+      const result = await validationPromise;
+      expect(result.path).toBe('Price');
+      expect(result.valid).toBe(true);
+    });
+  });
+
+  describe('unique validator', () => {
+    it('should validate uniqueness', async () => {
+      const existingValues = new Set(['existing1', 'existing2']);
+      const validator = createUniqueValidator(existingValues);
+
+      asyncService.registerAsyncValidator('Username', validator);
+
+      const result1 = await asyncService.validateAsync('Username', 'newvalue');
+      expect(result1.valid).toBe(true);
+
+      const result2 = await asyncService.validateAsync('Username', 'existing1');
+      expect(result2.valid).toBe(false);
+      expect(result2.errors[0]!.message).toBe('Value must be unique');
+    });
+  });
+
+  describe('race-safe dispatch', () => {
+    it('should cancel validation on dispatch', async () => {
+      // Setup engine with a simple schema
+      engine.compile({
+        Price: { value: 100 }
+      });
+
+      let validationStarted = false;
+      const validator = async () => {
+        validationStarted = true;
+        await new Promise(r => setTimeout(r, 100));
+        return { path: 'test', valid: true };
+      };
+
+      asyncService.registerAsyncValidator('Price', validator);
+
+      // Start validation
+      asyncService.validateAsync('Price', 100);
+      
+      // Wait for validation to start
+      await new Promise(r => setTimeout(r, 20));
+      expect(validationStarted).toBe(true);
+
+      // Dispatch should cancel validation
+      const raceSafeDispatch = asyncService.createRaceSafeDispatch(
+        (cmd) => engine.dispatch(cmd)
+      );
+
+      await raceSafeDispatch({
+        path: 'Price',
+        type: 'SET_VALUE',
+        payload: 50
+      } as SetValueCommand);
+
+      // Validation should have been cancelled
+      expect(asyncService['pendingValidations'].has('Price')).toBe(false);
+    });
+  });
+});

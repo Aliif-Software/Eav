@@ -1,18 +1,30 @@
-// Angular-specific types (would need @angular/core in actual implementation)
+// Angular Adapter - M8 (Post-v0.1)
+// This module provides Angular integration types and will be fully implemented in M8
+// 
+// M6 (Validation UX) is implemented in src/validation/
+// M8 will add:
+// - Angular component wrappers with @angular/core
+// - Change detection integration
+// - Template directives
+// - Service providers
 
-// Stub interfaces for Angular integration
-// In a real implementation, these would import from '@angular/core'
+export * from './schema-transform';
 
+// Stub types for Angular integration (M8)
+// These allow consumers to prepare their code before full Angular implementation
+
+/** @deprecated Full implementation coming in M8. This is a stub type. */
 export interface Type<T> extends Function {
   new (...args: any[]): T;
 }
 
+/** @deprecated Full implementation coming in M8. This is a stub type. */
 export interface ComponentRef<T> {
   instance: T;
   destroy(): void;
 }
 
-// EngineContext for Angular components
+/** @deprecated Full implementation coming in M8. This is a stub type. */
 export interface AngularEngineContext {
   id: string;
   state: {
@@ -23,17 +35,18 @@ export interface AngularEngineContext {
   dispatch: (command: { path: string; type: string; payload?: any }) => void;
 }
 
-// Component interface for EAV fields
+/** @deprecated Full implementation coming in M8. This is a stub type. */
 export interface EavFieldComponent {
   ctx: AngularEngineContext;
 }
 
-// Component registry interface
+/** @deprecated Full implementation coming in M8. This is a stub type. */
 export interface ComponentRegistry {
   resolve(type: string): Type<EavFieldComponent>;
   register(type: string, component: Type<EavFieldComponent>): void;
 }
 
+/** @deprecated Full implementation coming in M8. This is a stub class. */
 export class DefaultComponentRegistry implements ComponentRegistry {
   private components = new Map<string, Type<EavFieldComponent>>();
 
@@ -50,5 +63,5 @@ export class DefaultComponentRegistry implements ComponentRegistry {
   }
 }
 
-// Export transform types
-export * from './schema-transform';
+// Note: Full Angular integration requires @angular/core peer dependency
+// and will be implemented in milestone M8 after core engine v0.1 is stable

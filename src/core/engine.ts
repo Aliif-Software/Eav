@@ -121,7 +121,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
     try {
       fn((cmd: ActionCommand) => {
-        this.validateCommand(cmd);
+        this.assertValidCommand(cmd);
         this.applyCommandWithRecomputation(cmd);
       });
 
@@ -150,13 +150,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
     try {
       for (const command of commands) {
-        const validationError = this.validateCommand(command);
-        if (validationError) {
-          if (command.type === 'PATCH_METADATA') {
-            throw new Error(`Invalid PATCH_METADATA: ${validationError.message}`);
-          }
-        }
-
+        this.assertValidCommand(command);
         this.applyCommandWithRecomputation(command);
       }
 
@@ -462,6 +456,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
     }
     return null;
+  }
+
+  private assertValidCommand(command: ActionCommand): void {
+    const validationError = this.validateCommand(command);
+    if (validationError && command.type === 'PATCH_METADATA') {
+      throw new Error(`Invalid PATCH_METADATA: ${validationError.message}`);
+    }
   }
 
   private emit(changeSet: ChangeSet): void {
