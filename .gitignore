@@ -1,0 +1,233 @@
+# Dependencies
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# TypeScript build outputs
+dist/
+build/
+lib/
+out/
+*.tsbuildinfo
+.tscache/
+
+# Compiled JavaScript and type definitions
+*.js
+*.js.map
+*.d.ts
+*.d.ts.map
+!**/*.config.js
+!**/*.config.ts
+!scripts/**/*.js
+
+# Testing
+coverage/
+.nyc_output/
+*.lcov
+
+# Environment files
+.env
+.env.local
+.env.*.local
+.env.development
+.env.test
+.env.production
+
+# IDE - VSCode
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# IDE - JetBrains (WebStorm, IntelliJ)
+.idea/
+*.iml
+*.iws
+.idea_modules/
+
+# IDE - Visual Studio
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Linux
+*~
+.fuse_hidden*
+.directory
+.Trash-*
+
+# Logs
+logs/
+*.log
+lerna-debug.log*
+
+# Runtime data
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Temporary folders
+tmp/
+temp/
+.tmp/
+*.tmp
+*.temp
+
+# Cache directories
+.cache/
+.parcel-cache/
+.eslintcache
+.stylelintcache
+.rpt2_cache/
+.rts2_cache_*
+
+# Optional npm cache directory
+.npm
+
+# Optional REPL history
+.node_repl_history
+
+# Output of 'npm pack'
+*.tgz
+
+# Yarn Integrity file
+.yarn-integrity
+
+# dotenv environment variables file
+.env
+
+# parcel-bundler cache (https://parceljs.org/)
+.cache
+.parcel-cache
+
+# next.js build output
+.next
+
+# nuxt.js build output
+.nuxt
+
+# vuepress build output
+.vuepress/dist
+
+# Serverless directories
+.serverless
+
+# FuseBox cache
+.fusebox/
+
+# DynamoDB Local files
+.dynamodb/
+
+# TernJS port file
+.tern-port
+
+# Stores VSCode versions used for testing VSCode extensions
+.vscode-test
+
+# yarn v2
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# Rollup build output
+rollup.config.js
+
+# Storybook build outputs
+storybook-static/
+
+# Angular specific
+.angular/
+.angular-cache/
+
+# React specific (if using create-react-app)
+# (already covered by dist/ build/ above)
+
+# Documentation build outputs
+docs/.vuepress/dist
+docs/_site/
+site/
+
+# Temporary spec/draft files (keep final versions only)
+*.draft.md
+*.wip.md
+.temp/
+
+# Performance profiling results
+*.cpuprofile
+*.heapprofile
+
+# Local development files
+local/
+notes/
+TODO.md
+NOTES.md
+
+# Ignore all .map files except in specific directories
+*.map
+!assets/**/*.map
+
+# Monorepo specific (if using workspaces)
+# packages/*/node_modules/ (already covered by root node_modules/)
+packages/*/dist/
+packages/*/build/
+packages/*/coverage/
+
+# Adapter build outputs
+packages/angular-adapter/dist/
+packages/react-adapter/dist/
+packages/core/dist/
+
+# E2E test artifacts
+e2e/screenshots/
+e2e/videos/
+e2e/downloads/
+cypress/screenshots/
+cypress/videos/
+cypress/downloads/
+playwright-report/
+test-results/
+
+# Bundle analyzer outputs
+stats.json
+bundle-analyzer.html
+
+# Microbundle outputs
+.rpt2_cache/
+.rts2_cache_cjs/
+.rts2_cache_es/
+.rts2_cache_umd/
+
+# Svelte (if ever added)
+.svelte-kit/
+
+# SolidJS (if ever added)
+.solid/
+
+# SWC compilation cache
+.swc/
+
+# esbuild metadata
+meta.json
