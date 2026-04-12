@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { TransactionCoordinator } from '../src/core/transaction';
+
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { ValueNode, SetValueCommand, DeleteCommand, ResetCommand } from '../src/core/model';
+import { TransactionCoordinator } from '../src/core/transaction';
 
 describe('TransactionCoordinator', () => {
   let blackboard: InMemoryBlackboard;
@@ -37,11 +38,11 @@ describe('TransactionCoordinator', () => {
       coordinator.applyCommand({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 100
+        payload: 100,
       } as SetValueCommand);
-      
+
       coordinator.rollback();
-      
+
       expect(coordinator.isActive()).toBe(false);
       expect(blackboard.get('Price')).toBeUndefined();
     });
@@ -50,11 +51,11 @@ describe('TransactionCoordinator', () => {
   describe('SET_VALUE command', () => {
     it('should apply SET_VALUE to pending changes', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 100
+        payload: 100,
       } as SetValueCommand);
 
       const pending = coordinator.getPendingChanges();
@@ -63,15 +64,15 @@ describe('TransactionCoordinator', () => {
 
     it('should commit SET_VALUE to blackboard', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 100
+        payload: 100,
       } as SetValueCommand);
 
       const changeSet = coordinator.commit();
-      
+
       expect(blackboard.get('Price')).toEqual({ kind: 'value', value: 100 });
       expect(changeSet.changes['Price']).toBe(100);
       expect(changeSet.transactionId).toBe('test-id-123');
@@ -79,13 +80,13 @@ describe('TransactionCoordinator', () => {
 
     it('should support multiple SET_VALUE commands', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({ path: 'A', type: 'SET_VALUE', payload: 1 } as SetValueCommand);
       coordinator.applyCommand({ path: 'B', type: 'SET_VALUE', payload: 2 } as SetValueCommand);
       coordinator.applyCommand({ path: 'C', type: 'SET_VALUE', payload: 3 } as SetValueCommand);
 
       const changeSet = coordinator.commit();
-      
+
       expect(Object.keys(changeSet.changes)).toHaveLength(3);
       expect(changeSet.changes['A']).toBe(1);
       expect(changeSet.changes['B']).toBe(2);
@@ -94,7 +95,7 @@ describe('TransactionCoordinator', () => {
 
     it('should overwrite previous value for same path', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({ path: 'X', type: 'SET_VALUE', payload: 1 } as SetValueCommand);
       coordinator.applyCommand({ path: 'X', type: 'SET_VALUE', payload: 2 } as SetValueCommand);
 
@@ -107,22 +108,22 @@ describe('TransactionCoordinator', () => {
     it('should mark path for deletion', () => {
       // Setup initial state
       blackboard.set('Price', { kind: 'value', value: 100 });
-      
+
       coordinator.begin();
       coordinator.applyCommand({
         path: 'Price',
-        type: 'DELETE'
+        type: 'DELETE',
       } as DeleteCommand);
 
       const changeSet = coordinator.commit();
-      
+
       expect(blackboard.get('Price')).toBeUndefined();
       expect(changeSet.deletedPaths).toContain('Price');
     });
 
     it('should remove from pending changes if deleted', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({ path: 'X', type: 'SET_VALUE', payload: 100 } as SetValueCommand);
       coordinator.applyCommand({ path: 'X', type: 'DELETE' } as DeleteCommand);
 
@@ -132,13 +133,13 @@ describe('TransactionCoordinator', () => {
 
     it('should support SET_VALUE after DELETE (undelete)', () => {
       coordinator.begin();
-      
+
       coordinator.applyCommand({ path: 'X', type: 'DELETE' } as DeleteCommand);
       coordinator.applyCommand({ path: 'X', type: 'SET_VALUE', payload: 100 } as SetValueCommand);
 
       const pending = coordinator.getPendingChanges();
       expect(pending.get('X')).toEqual({ kind: 'value', value: 100 });
-      
+
       const changeSet = coordinator.commit();
       expect(changeSet.deletedPaths).not.toContain('X');
     });
@@ -157,11 +158,11 @@ describe('TransactionCoordinator', () => {
       coordinator.applyCommand({
         path: 'User.Name',
         type: 'RESET',
-        payload: { scope: 'PATH', mode: 'DELETE' }
+        payload: { scope: 'PATH', mode: 'DELETE' },
       } as ResetCommand);
 
       coordinator.commit();
-      
+
       expect(blackboard.get('User.Name')).toBeUndefined();
       expect(blackboard.get('User.Age')).toBeDefined();
     });
@@ -171,11 +172,11 @@ describe('TransactionCoordinator', () => {
       coordinator.applyCommand({
         path: 'User',
         type: 'RESET',
-        payload: { scope: 'SUBTREE', mode: 'DELETE' }
+        payload: { scope: 'SUBTREE', mode: 'DELETE' },
       } as ResetCommand);
 
       const changeSet = coordinator.commit();
-      
+
       expect(blackboard.get('User.Name')).toBeUndefined();
       expect(blackboard.get('User.Age')).toBeUndefined();
       expect(blackboard.get('User.Address.City')).toBeUndefined();
@@ -188,11 +189,11 @@ describe('TransactionCoordinator', () => {
       coordinator.begin();
       coordinator.applyCommand({
         path: 'User.Name',
-        type: 'RESET'
+        type: 'RESET',
       } as ResetCommand);
 
       coordinator.commit();
-      
+
       expect(blackboard.get('User.Name')).toBeUndefined();
     });
   });
@@ -203,13 +204,13 @@ describe('TransactionCoordinator', () => {
       // For now, verify structure is correct
       coordinator.begin();
       coordinator.applyCommand({ path: 'A', type: 'SET_VALUE', payload: 1 } as SetValueCommand);
-      
+
       const changeSet = coordinator.commit();
-      
+
       const changePaths = Object.keys(changeSet.changes);
       const errorPaths = Object.keys(changeSet.errors);
-      
-      const intersection = changePaths.filter(p => errorPaths.includes(p));
+
+      const intersection = changePaths.filter((p) => errorPaths.includes(p));
       expect(intersection).toHaveLength(0);
     });
 
@@ -226,10 +227,14 @@ describe('TransactionCoordinator', () => {
 
     it('should track deletedPaths separately', () => {
       blackboard.set('ToDelete', { kind: 'value', value: 'x' });
-      
+
       coordinator.begin();
       coordinator.applyCommand({ path: 'ToDelete', type: 'DELETE' } as DeleteCommand);
-      coordinator.applyCommand({ path: 'NewValue', type: 'SET_VALUE', payload: 'y' } as SetValueCommand);
+      coordinator.applyCommand({
+        path: 'NewValue',
+        type: 'SET_VALUE',
+        payload: 'y',
+      } as SetValueCommand);
 
       const changeSet = coordinator.commit();
 

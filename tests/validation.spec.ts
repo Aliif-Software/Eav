@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { EavEngineWithValidation, ValidationResult } from '../src/validation/engine-with-validation';
-import { 
-  AsyncValidationService, 
-  createUniqueValidator
-} from '../src/validation/async-validation';
+
 import { EavSchema, SetValueCommand } from '../src/core/model';
+import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
+import {
+  EavEngineWithValidation,
+  ValidationResult,
+} from '../src/validation/engine-with-validation';
 
 describe('EavEngineWithValidation', () => {
   let engine: EavEngineWithValidation;
@@ -23,9 +24,13 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: 100,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -40,9 +45,13 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: -10,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -58,10 +67,18 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: 150,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' },
-            { rule: 'Price < 100', message: 'Price must be under 100', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+            {
+              rule: 'Price < 100',
+              message: 'Price must be under 100',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -77,9 +94,13 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: 100,
           validations: [
-            { rule: 'Price < 50', message: 'Price is high', severity: 'warning' }
-          ]
-        }
+            {
+              rule: 'Price < 50',
+              message: 'Price is high',
+              severity: 'warning',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -95,9 +116,13 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: 100,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -108,7 +133,7 @@ describe('EavEngineWithValidation', () => {
       engine.dispatch({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 50
+        payload: 50,
       } as SetValueCommand);
 
       expect(validationListener).toHaveBeenCalled();
@@ -126,9 +151,13 @@ describe('EavEngineWithValidation', () => {
         Discount: {
           value: 20,
           validations: [
-            { rule: 'Discount < Price', message: 'Discount must be less than price', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Discount < Price',
+              message: 'Discount must be less than price',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -143,9 +172,13 @@ describe('EavEngineWithValidation', () => {
         Discount: {
           value: 150,
           validations: [
-            { rule: 'Discount < Price', message: 'Discount must be less than price', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Discount < Price',
+              message: 'Discount must be less than price',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -160,9 +193,13 @@ describe('EavEngineWithValidation', () => {
         Price: {
           value: 10,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
       };
 
       engine.compile(schema);
@@ -173,14 +210,59 @@ describe('EavEngineWithValidation', () => {
         type: 'PATCH_METADATA',
         payload: {
           validations: [
-            { rule: 'Price < 5', message: 'Price must be under 5', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price < 5',
+              message: 'Price must be under 5',
+              severity: 'error',
+            },
+          ],
+        },
       });
 
       const result = engine.validateField('Price');
       expect(result.valid).toBe(false);
       expect(result.errors[0]!.message).toBe('Price must be under 5');
+    });
+
+    it('should rollback validation rules on failed batch', () => {
+      const schema: EavSchema = {
+        Price: {
+          value: 10,
+          validations: [
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('Price').valid).toBe(true);
+
+      expect(() => {
+        engine.batch((dispatch) => {
+          dispatch({
+            path: 'Price',
+            type: 'PATCH_METADATA',
+            payload: {
+              validations: [
+                {
+                  rule: 'Price < 5',
+                  message: 'Price must be under 5',
+                  severity: 'error',
+                },
+              ],
+            },
+          });
+          throw new Error('rollback');
+        });
+      }).toThrow('rollback');
+
+      const afterRollback = engine.validateField('Price');
+      expect(afterRollback.valid).toBe(true);
+      expect(afterRollback.errors).toHaveLength(0);
     });
   });
 });
@@ -211,10 +293,10 @@ describe('AsyncValidationService', () => {
 
       // Start validation
       const promise = asyncService.validateAsync('Price', 1);
-      
+
       // Wait for debounce + validation
-      await new Promise(r => setTimeout(r, 50));
-      
+      await new Promise((r) => setTimeout(r, 50));
+
       const result = await promise;
       expect(result.valid).toBe(true);
       expect(callCount).toBe(1);
@@ -222,7 +304,7 @@ describe('AsyncValidationService', () => {
 
     it('should debounce and validate latest value', async () => {
       const validatedValues: number[] = [];
-      
+
       const validator = async ({ value }: { value: number }) => {
         validatedValues.push(value);
         return { path: 'test', valid: true };
@@ -236,11 +318,11 @@ describe('AsyncValidationService', () => {
       const finalResult = await asyncService.validateAsync('Price', 3);
 
       // Wait for debounce
-      await new Promise(r => setTimeout(r, 50));
-      
+      await new Promise((r) => setTimeout(r, 50));
+
       // Final result should be valid
       expect(finalResult.valid).toBe(true);
-      
+
       // Due to debounce and superseding, we may not get all 3 validations
       // But we should definitely get the last one
       expect(validatedValues).toContain(3);
@@ -248,11 +330,11 @@ describe('AsyncValidationService', () => {
 
     it('should return neutral result for superseded request', async () => {
       const validator = async ({ value }: { value: number }) => {
-        await new Promise(r => setTimeout(r, value === 1 ? 80 : 10));
+        await new Promise((r) => setTimeout(r, value === 1 ? 80 : 10));
         return {
           path: 'Price',
           valid: value !== 1,
-          message: value === 1 ? 'stale error' : undefined
+          message: value === 1 ? 'stale error' : undefined,
         };
       };
 
@@ -274,9 +356,13 @@ describe('AsyncValidationService', () => {
         Price: {
           value: 10,
           validations: [
-            { rule: 'Price > 0', message: 'Price must be positive', severity: 'error' }
-          ]
-        }
+            {
+              rule: 'Price > 0',
+              message: 'Price must be positive',
+              severity: 'error',
+            },
+          ],
+        },
       });
 
       const validator = async () => ({ path: 'Price', valid: true });
@@ -300,19 +386,19 @@ describe('AsyncValidationService', () => {
   describe('cancellation', () => {
     it('should cancel pending validation', async () => {
       const validator = async ({ signal }: { signal: AbortSignal }) => {
-        await new Promise(r => setTimeout(r, 50));
-        
+        await new Promise((r) => setTimeout(r, 50));
+
         if (signal.aborted) {
           throw new Error('Validation aborted');
         }
-        
+
         return { path: 'test', valid: true };
       };
 
       asyncService.registerAsyncValidator('Price', validator as any);
 
       const validationPromise = asyncService.validateAsync('Price', 100);
-      
+
       // Cancel immediately
       asyncService.cancelPendingValidation('Price');
 
@@ -343,13 +429,13 @@ describe('AsyncValidationService', () => {
     it('should cancel validation on dispatch', async () => {
       // Setup engine with a simple schema
       engine.compile({
-        Price: { value: 100 }
+        Price: { value: 100 },
       });
 
       let validationStarted = false;
       const validator = async () => {
         validationStarted = true;
-        await new Promise(r => setTimeout(r, 100));
+        await new Promise((r) => setTimeout(r, 100));
         return { path: 'test', valid: true };
       };
 
@@ -357,20 +443,18 @@ describe('AsyncValidationService', () => {
 
       // Start validation
       asyncService.validateAsync('Price', 100);
-      
+
       // Wait for validation to start
-      await new Promise(r => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 20));
       expect(validationStarted).toBe(true);
 
       // Dispatch should cancel validation
-      const raceSafeDispatch = asyncService.createRaceSafeDispatch(
-        (cmd) => engine.dispatch(cmd)
-      );
+      const raceSafeDispatch = asyncService.createRaceSafeDispatch((cmd) => engine.dispatch(cmd));
 
       await raceSafeDispatch({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 50
+        payload: 50,
       } as SetValueCommand);
 
       // Validation should have been cancelled

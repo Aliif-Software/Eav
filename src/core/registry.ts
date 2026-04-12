@@ -19,7 +19,7 @@ export class FunctionRegistry implements IFunctionRegistry {
     if (this.frozen) {
       throw new Error(
         `Cannot register function "${def.name}": registry is frozen. ` +
-        'Registration must occur before compile().'
+          'Registration must occur before compile().',
       );
     }
 
@@ -53,12 +53,12 @@ export class FunctionRegistry implements IFunctionRegistry {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `ABS expected number, got ${typeof x}`
-            }
+              message: `ABS expected number, got ${typeof x}`,
+            },
           };
         }
         return { ok: true, value: Math.abs(x) };
-      }
+      },
     });
 
     // MIN(a, b)
@@ -72,12 +72,12 @@ export class FunctionRegistry implements IFunctionRegistry {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: 'MIN expects two numbers'
-            }
+              message: 'MIN expects two numbers',
+            },
           };
         }
         return { ok: true, value: Math.min(a, b) };
-      }
+      },
     });
 
     // MAX(a, b)
@@ -91,12 +91,12 @@ export class FunctionRegistry implements IFunctionRegistry {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: 'MAX expects two numbers'
-            }
+              message: 'MAX expects two numbers',
+            },
           };
         }
         return { ok: true, value: Math.max(a, b) };
-      }
+      },
     });
 
     // ROUND(x)
@@ -110,12 +110,12 @@ export class FunctionRegistry implements IFunctionRegistry {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `ROUND expected number, got ${typeof x}`
-            }
+              message: `ROUND expected number, got ${typeof x}`,
+            },
           };
         }
         return { ok: true, value: Math.round(x) };
-      }
+      },
     });
 
     return registry;

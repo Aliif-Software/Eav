@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { ValueNode } from '../src/core/model';
 
@@ -23,4 +24,3 @@ describe('InMemoryBlackboard', () => {
     expect(Object.isFrozen(snapshot)).toBe(true);
   });
 });
-

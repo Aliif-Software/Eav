@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { 
-  SchemaTransform, 
+
+import {
+  SchemaTransform,
   NgEavSchema,
   createCanonicalPath,
-  parseCanonicalPath 
+  parseCanonicalPath,
 } from '../src/angular/schema-transform';
 
 describe('SchemaTransform', () => {
@@ -14,14 +15,14 @@ describe('SchemaTransform', () => {
       const authoring: NgEavSchema = {
         version: '1.0',
         fields: {
-          Price: { type: 'number', value: 100 }
-        }
+          Price: { type: 'number', value: 100 },
+        },
       };
 
       const result = transform.transform(authoring);
 
       expect(result.coreSchema).toEqual({
-        Price: { value: 100 }
+        Price: { value: 100 },
       });
       expect(result.pathMaps.toCanonical.get('Price')).toBe('Price');
       expect(result.pathMaps.toAuthoring.get('Price')).toBe('Price');
@@ -35,16 +36,16 @@ describe('SchemaTransform', () => {
             type: 'number',
             value: 100,
             ui: { label: 'Price', placeholder: 'Enter price' },
-            validations: [{ rule: 'Price > 0', message: 'Must be positive' }]
-          }
-        }
+            validations: [{ rule: 'Price > 0', message: 'Must be positive' }],
+          },
+        },
       };
 
       const result = transform.transform(authoring);
 
       // Core should not have UI metadata
       expect(result.coreSchema.Price).toEqual({ value: 100 });
-      
+
       // UI schema should be preserved
       expect(result.uiSchema.fields.Price!.ui).toBeDefined();
     });
@@ -55,8 +56,8 @@ describe('SchemaTransform', () => {
         fields: {
           Price: { type: 'number', value: 100 },
           Tax: { type: 'number', value: 0.1 },
-          Total: { type: 'number', rule: 'Price * Tax' }
-        }
+          Total: { type: 'number', rule: 'Price * Tax' },
+        },
       };
 
       const result = transform.transform(authoring);
@@ -69,8 +70,8 @@ describe('SchemaTransform', () => {
       const authoring: NgEavSchema = {
         version: '1.0',
         fields: {
-          Price: { type: 'number', value: 100, precision: 'DECIMAL' }
-        }
+          Price: { type: 'number', value: 100, precision: 'DECIMAL' },
+        },
       };
 
       const result = transform.transform(authoring);
@@ -88,10 +89,10 @@ describe('SchemaTransform', () => {
             type: 'object',
             fields: {
               City: { type: 'text', value: 'NYC' },
-              Zip: { type: 'text', value: '10001' }
-            }
-          } as any
-        }
+              Zip: { type: 'text', value: '10001' },
+            },
+          } as any,
+        },
       };
 
       const result = transform.transform(authoring);
@@ -107,10 +108,10 @@ describe('SchemaTransform', () => {
           User: {
             type: 'object',
             fields: {
-              Name: { type: 'text', value: 'John' }
-            }
-          } as any
-        }
+              Name: { type: 'text', value: 'John' },
+            },
+          } as any,
+        },
       };
 
       const result = transform.transform(authoring);
@@ -125,8 +126,8 @@ describe('SchemaTransform', () => {
       const authoring: NgEavSchema = {
         version: '1.0',
         fields: {
-          'Invalid.Key': { type: 'text', value: 'x' }
-        } as any
+          'Invalid.Key': { type: 'text', value: 'x' },
+        } as any,
       };
 
       expect(() => transform.transform(authoring)).toThrow('Invalid field key');
@@ -136,8 +137,8 @@ describe('SchemaTransform', () => {
       const authoring: NgEavSchema = {
         version: '1.0',
         fields: {
-          'Invalid[Key]': { type: 'text', value: 'x' }
-        } as any
+          'Invalid[Key]': { type: 'text', value: 'x' },
+        } as any,
       };
 
       expect(() => transform.transform(authoring)).toThrow('Invalid field key');

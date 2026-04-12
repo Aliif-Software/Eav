@@ -1,6 +1,6 @@
 // Angular Adapter - M8 (Post-v0.1)
 // This module provides Angular integration types and will be fully implemented in M8
-// 
+//
 // M6 (Validation UX) is implemented in src/validation/
 // M8 will add:
 // - Angular component wrappers with @angular/core

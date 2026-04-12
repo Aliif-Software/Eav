@@ -1,3 +1,4 @@
+import { InMemoryBlackboard } from '../core/blackboard';
 import {
   IEavEngine,
   IExecutionEngine,
@@ -10,15 +11,14 @@ import {
   ValueNode,
   EvalError,
   PatchMetadataCommand,
-  EngineValue
+  EngineValue,
 } from '../core/model';
 import { IBlackboard } from '../core/model';
-import { InMemoryBlackboard } from '../core/blackboard';
-import { TransactionCoordinator } from '../core/transaction';
 import { FunctionRegistry, IFunctionRegistry } from '../core/registry';
-import { Parser } from '../parser/parser';
-import { Evaluator } from '../parser/evaluator';
+import { TransactionCoordinator } from '../core/transaction';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { Evaluator } from '../parser/evaluator';
+import { Parser } from '../parser/parser';
 
 interface CompiledField {
   path: string;
@@ -31,6 +31,7 @@ interface EngineStateBackup {
   schema: EavSchema;
   compiledFields: Map<string, CompiledField>;
   dependencyGraph: DependencyGraph;
+  validationRules: Map<string, ValidationRule[]>;
 }
 
 interface ValidationRule {
@@ -56,34 +57,30 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
   private listeners: Set<(cs: ChangeSet) => void> = new Set();
   private plugins: EavPlugin[] = [];
   private pluginContexts: Map<EavPlugin, EngineContext> = new Map();
-  
+
   // Rule engine components
   private parser: Parser;
   private evaluator: Evaluator;
   private dependencyGraph: DependencyGraph;
   private compiledFields: Map<string, CompiledField> = new Map();
-  
+
   // Track pending changes during transaction for recomputation
   private pendingContext: Record<string, ValueNode> = {};
-  
+
   // Validation tracking
   private validationRules: Map<string, ValidationRule[]> = new Map();
   private validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
 
-  constructor(
-    blackboard?: IBlackboard,
-    registry?: IFunctionRegistry
-  ) {
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
     this.blackboard = blackboard || new InMemoryBlackboard();
     this.functionRegistry = registry || FunctionRegistry.createWithBuiltins();
-    this.transactionCoordinator = new TransactionCoordinator(
-      this.blackboard,
-      () => this.generateTransactionId()
+    this.transactionCoordinator = new TransactionCoordinator(this.blackboard, () =>
+      this.generateTransactionId(),
     );
     this.parser = new Parser();
     this.evaluator = new Evaluator(this.functionRegistry);
     this.dependencyGraph = new DependencyGraph();
-    
+
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
   }
 
@@ -95,7 +92,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     this.clearState();
     this.validateSchema(schema);
     this.schema = { ...schema };
-    
+
     // Compile each field
     for (const [path, field] of Object.entries(schema)) {
       this.compileField(path, field);
@@ -104,7 +101,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
       throw new Error(
-        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map(c => c.join(' -> ')).join(', ')}`
+        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
       );
     }
 
@@ -195,7 +192,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
   validateField(path: string): ValidationResult {
     const rules = this.validationRules.get(path) || [];
     const valueNode = this.blackboard.get(path);
-    
+
     const errors: Array<{ message: string; rule: string }> = [];
     const warnings: Array<{ message: string; rule: string }> = [];
 
@@ -211,7 +208,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     const rules = this.validationRules.get(path) || [];
     const context: Record<string, ValueNode> = {
       ...this.blackboard.snapshot(),
-      [path]: { kind: 'value', value }
+      [path]: { kind: 'value', value },
     };
     return this.evaluateValidationRules(path, rules, context);
   }
@@ -219,17 +216,17 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
   private evaluateValidationRules(
     path: string,
     rules: ValidationRule[],
-    context: Record<string, ValueNode>
+    context: Record<string, ValueNode>,
   ): ValidationResult {
     const errors: Array<{ message: string; rule: string }> = [];
     const warnings: Array<{ message: string; rule: string }> = [];
-    
+
     for (const rule of rules) {
       const parseResult = this.parser.parse(rule.rule);
       if (!parseResult.ok) continue;
 
       const evalResult = this.evaluator.evaluate(parseResult.node, context);
-      
+
       if (!evalResult.ok) {
         if (rule.severity === 'error') {
           errors.push({ message: rule.message, rule: rule.rule });
@@ -249,13 +246,13 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
       path,
       valid: errors.length === 0,
       errors,
-      warnings
+      warnings,
     };
   }
 
   private runValidations(): void {
     const results: ValidationResult[] = [];
-    
+
     for (const path of this.validationRules.keys()) {
       results.push(this.validateField(path));
     }
@@ -285,7 +282,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
         } catch (error) {
           console.error('Plugin dispatch error:', error);
         }
-      }
+      },
     };
 
     this.plugins.push(plugin);
@@ -311,7 +308,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     for (const path of Object.keys(snapshot)) {
       this.blackboard.delete(path);
     }
-    
+
     this.compiledFields.clear();
     this.dependencyGraph = new DependencyGraph();
     this.pendingContext = {};
@@ -320,7 +317,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
 
   private initializeValidationRules(): void {
     this.validationRules.clear();
-    
+
     for (const [path, field] of Object.entries(this.schema)) {
       this.updateValidationRulesForPath(path, field);
     }
@@ -330,19 +327,19 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     const compiled: CompiledField = {
       path,
       field,
-      dependencies: []
+      dependencies: [],
     };
 
     if (field.rule) {
       const parseResult = this.parser.parse(field.rule);
       if (!parseResult.ok) {
         throw new Error(
-          `COMPILE_INVALID_SYNTAX: Failed to parse rule at "${path}": ${parseResult.error.message}`
+          `COMPILE_INVALID_SYNTAX: Failed to parse rule at "${path}": ${parseResult.error.message}`,
         );
       }
       compiled.ruleAST = parseResult;
       compiled.dependencies = extractDependencies(parseResult.node);
-      
+
       this.dependencyGraph.register(path, compiled.dependencies);
     }
 
@@ -357,19 +354,18 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     this.dependencyGraph.unregister(path);
     this.compiledFields.delete(path);
     this.compileField(path, field, false);
-    
+
     if (field.rule && this.compiledFields.get(path)?.ruleAST?.ok) {
       this.recomputeField(path);
     }
   }
 
   private initializeComputedValues(): void {
-    const fieldsWithRules = Array.from(this.compiledFields.values())
-      .filter(f => f.ruleAST?.ok);
-    
-    const paths = fieldsWithRules.map(f => f.path);
+    const fieldsWithRules = Array.from(this.compiledFields.values()).filter((f) => f.ruleAST?.ok);
+
+    const paths = fieldsWithRules.map((f) => f.path);
     const executionOrder = this.dependencyGraph.getExecutionPlan(paths);
-    
+
     for (const path of executionOrder) {
       const compiled = this.compiledFields.get(path);
       if (compiled?.ruleAST?.ok) {
@@ -380,20 +376,26 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
 
   private applyCommandWithRecomputation(command: ActionCommand): void {
     if (command.type === 'SET_VALUE') {
-      this.pendingContext[command.path] = { kind: 'value', value: command.payload };
+      this.pendingContext[command.path] = {
+        kind: 'value',
+        value: command.payload,
+      };
     } else if (command.type === 'PATCH_METADATA') {
       const existingField = this.schema[command.path] || {};
       const newField: EavField = {
         ...existingField,
-        ...command.payload
+        ...command.payload,
       };
-      
+
       this.schema[command.path] = newField;
       this.updateValidationRulesForPath(command.path, newField);
       this.recompileField(command.path, newField);
-      
+
       if (command.payload.value !== undefined) {
-        this.pendingContext[command.path] = { kind: 'value', value: command.payload.value };
+        this.pendingContext[command.path] = {
+          kind: 'value',
+          value: command.payload.value,
+        };
       }
     }
 
@@ -407,7 +409,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
 
   private recomputeDependents(changedPath: string): void {
     const executionPlan = this.dependencyGraph.getExecutionPlan([changedPath]);
-    
+
     for (const path of executionPlan) {
       if (path !== changedPath) {
         this.recomputeField(path);
@@ -421,9 +423,9 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
 
     const context: Record<string, ValueNode> = {
       ...this.blackboard.snapshot(),
-      ...this.pendingContext
+      ...this.pendingContext,
     };
-    
+
     const result = this.evaluator.evaluate(compiled.ruleAST.node, context);
 
     if (result.ok) {
@@ -459,7 +461,8 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     return {
       schema: schemaCopy,
       compiledFields: compiledFieldsCopy,
-      dependencyGraph: this.dependencyGraph.clone()
+      dependencyGraph: this.dependencyGraph.clone(),
+      validationRules: this.cloneValidationRules(this.validationRules),
     };
   }
 
@@ -477,13 +480,14 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
     this.schema = restoredSchema;
     this.compiledFields = restoredCompiledFields;
     this.dependencyGraph = backup.dependencyGraph.clone();
+    this.validationRules = this.cloneValidationRules(backup.validationRules);
   }
 
   private cloneCompiledField(compiled: CompiledField): CompiledField {
     const copy: CompiledField = {
       path: compiled.path,
       field: { ...compiled.field },
-      dependencies: [...compiled.dependencies]
+      dependencies: [...compiled.dependencies],
     };
 
     if (compiled.ruleAST !== undefined) {
@@ -502,7 +506,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
         const parseResult = this.parser.parse(field.rule);
         if (!parseResult.ok) {
           throw new Error(
-            `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`
+            `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
           );
         }
       }
@@ -525,7 +529,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
         return {
           code: 'COMPILE_INVALID_METADATA',
           message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
-          path: command.path
+          path: command.path,
         };
       }
       const parseResult = this.parser.parse(payload.rule);
@@ -533,7 +537,7 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
         return {
           code: 'COMPILE_INVALID_METADATA',
           message: `Invalid rule syntax: ${parseResult.error.message}`,
-          path: command.path
+          path: command.path,
         };
       }
     }
@@ -553,13 +557,31 @@ export class EavEngineWithValidation implements IEavEngine, IExecutionEngine {
       return;
     }
 
-    const rules: ValidationRule[] = field.validations.map(v => ({
+    const rules: ValidationRule[] = field.validations.map((v) => ({
       path,
       rule: v.rule,
       message: v.message,
-      severity: v.severity ?? 'error'
+      severity: v.severity ?? 'error',
     }));
     this.validationRules.set(path, rules);
+  }
+
+  private cloneValidationRules(
+    source: Map<string, ValidationRule[]>,
+  ): Map<string, ValidationRule[]> {
+    const copy = new Map<string, ValidationRule[]>();
+    for (const [path, rules] of source.entries()) {
+      copy.set(
+        path,
+        rules.map((rule) => ({
+          path: rule.path,
+          rule: rule.rule,
+          message: rule.message,
+          severity: rule.severity,
+        })),
+      );
+    }
+    return copy;
   }
 
   private emit(changeSet: ChangeSet): void {

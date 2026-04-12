@@ -1,4 +1,13 @@
-import { IBlackboard, ValueNode, ActionCommand, ChangeSet, EvalError, EngineValue, EavSchema, EavField } from './model';
+import {
+  IBlackboard,
+  ValueNode,
+  ActionCommand,
+  ChangeSet,
+  EvalError,
+  EngineValue,
+  EavSchema,
+  EavField,
+} from './model';
 
 export interface ITransactionCoordinator {
   begin(): void;
@@ -22,7 +31,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   constructor(
     private blackboard: IBlackboard,
-    private generateId: () => string = () => Math.random().toString(36).substring(2, 15)
+    private generateId: () => string = () => Math.random().toString(36).substring(2, 15),
   ) {}
 
   setSchemaProvider(provider: () => EavSchema): void {
@@ -74,7 +83,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       timestamp: this.startTime,
       changes,
       errors,
-      deletedPaths: Array.from(this.deletedPaths)
+      deletedPaths: Array.from(this.deletedPaths),
     };
 
     this.reset();
@@ -101,7 +110,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       case 'SET_VALUE':
         this.pendingChanges.set(command.path, {
           kind: 'value',
-          value: command.payload
+          value: command.payload,
         });
         this.deletedPaths.delete(command.path);
         break;
@@ -121,7 +130,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         if (command.payload.value !== undefined) {
           this.pendingChanges.set(command.path, {
             kind: 'value',
-            value: command.payload.value
+            value: command.payload.value,
           });
         }
         break;
@@ -145,7 +154,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     } else {
       // SUBTREE - handle path and all descendants
       const prefix = command.path + '.';
-      
+
       // Reset path itself
       this.resetSinglePath(command.path, mode);
 
@@ -193,12 +202,12 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       // TO_SCHEMA_DEFAULT - restore schema default value
       const schema = this.getSchema?.();
       const field = schema?.[path];
-      
+
       if (field?.value !== undefined) {
         // Restore to schema default
         this.pendingChanges.set(path, {
           kind: 'value',
-          value: field.value
+          value: field.value,
         });
         this.deletedPaths.delete(path);
         this.resetPaths.add(path);

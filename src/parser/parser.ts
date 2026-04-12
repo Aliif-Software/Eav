@@ -8,7 +8,7 @@ import {
   WildcardExpressionNode,
   CallExpressionNode,
   ParseResult,
-  ParseError
+  ParseError,
 } from './ast';
 
 export class Parser {
@@ -22,21 +22,21 @@ export class Parser {
     if (this.input === '') {
       return {
         ok: false,
-        error: { message: 'Empty expression', position: 0 }
+        error: { message: 'Empty expression', position: 0 },
       };
     }
 
     try {
       const node = this.parseExpression();
       this.skipWhitespace();
-      
+
       if (this.pos < this.input.length) {
         return {
           ok: false,
           error: {
             message: `Unexpected token at position ${this.pos}`,
-            position: this.pos
-          }
+            position: this.pos,
+          },
         };
       }
 
@@ -45,7 +45,7 @@ export class Parser {
       if (error instanceof ParseErrorException) {
         return {
           ok: false,
-          error: { message: error.message, position: error.position }
+          error: { message: error.message, position: error.position },
         };
       }
       throw error;
@@ -102,7 +102,7 @@ export class Parser {
     let left = this.parsePrimary();
 
     this.skipWhitespace();
-    
+
     // Check for comparison operators
     if (this.match('==')) {
       const right = this.parsePrimary();
@@ -152,17 +152,21 @@ export class Parser {
 
       // It's an identifier - check for member/index/wildcard access
       let node: ASTNode = { type: 'Identifier', name };
-      
+
       // Chain of accesses: Price, Items[0], Items[*].Amount, etc.
       node = this.parseAccessChain(node);
-      
+
       return node;
     }
 
     // Number literal (including negative numbers)
     if (this.isDigit(this.peek()) || this.peek() === '.' || this.peek() === '-') {
       // Check if it's a negative number (minus followed by digit)
-      if (this.peek() === '-' && this.pos + 1 < this.input.length && this.isDigit(this.input[this.pos + 1]!)) {
+      if (
+        this.peek() === '-' &&
+        this.pos + 1 < this.input.length &&
+        this.isDigit(this.input[this.pos + 1]!)
+      ) {
         return this.parseNumberLiteral();
       }
       // Otherwise it's a digit or decimal point
@@ -193,7 +197,7 @@ export class Parser {
     const args: ASTNode[] = [];
 
     this.skipWhitespace();
-    
+
     // Check for empty args
     if (this.peek() === ')') {
       this.consume(')');
@@ -204,12 +208,12 @@ export class Parser {
     while (true) {
       this.skipWhitespace();
       args.push(this.parseExpression());
-      
+
       this.skipWhitespace();
       if (this.match(')')) {
         break;
       }
-      
+
       if (!this.match(',')) {
         this.error('Expected comma or closing parenthesis');
       }
@@ -231,7 +235,7 @@ export class Parser {
       // Index access: [index]
       else if (this.match('[')) {
         this.skipWhitespace();
-        
+
         // Check for wildcard [*]
         if (this.match('*')) {
           this.skipWhitespace();
@@ -244,7 +248,7 @@ export class Parser {
         else if (this.isDigit(this.peek())) {
           const indexStr = this.parseNumberString();
           const index = parseInt(indexStr, 10);
-          
+
           // Validate index
           if (index < 0) {
             this.error('Negative indices not supported in v0.1');
@@ -252,12 +256,12 @@ export class Parser {
           if (!Number.isSafeInteger(index)) {
             this.error('Index exceeds safe integer range');
           }
-          
+
           this.skipWhitespace();
           if (!this.match(']')) {
             this.error('Expected closing bracket');
           }
-          
+
           node = { type: 'IndexExpression', object: node, index };
         }
         // Negative index - explicitly reject
@@ -267,12 +271,10 @@ export class Parser {
         // Variable index (not supported in v0.1)
         else if (this.isAlpha(this.peek())) {
           this.error('Dynamic indices not supported in v0.1');
-        }
-        else {
+        } else {
           this.error('Invalid index expression');
         }
-      }
-      else {
+      } else {
         break;
       }
     }
@@ -282,7 +284,7 @@ export class Parser {
 
   private parseIdentifier(): string {
     let result = '';
-    
+
     while (this.pos < this.input.length) {
       const char = this.peek();
       if (this.isAlpha(char) || this.isDigit(char) || char === '_') {
@@ -304,13 +306,13 @@ export class Parser {
     const start = this.pos;
     let hasDot = false;
     let hasMinus = false;
-    
+
     // Handle negative sign
     if (this.peek() === '-') {
       hasMinus = true;
       this.pos++;
     }
-    
+
     while (this.pos < this.input.length) {
       const char = this.peek();
       if (this.isDigit(char)) {
@@ -335,7 +337,7 @@ export class Parser {
 
   private parseNumberString(): string {
     const start = this.pos;
-    
+
     while (this.pos < this.input.length && this.isDigit(this.peek())) {
       this.pos++;
     }
@@ -346,28 +348,41 @@ export class Parser {
   private parseStringLiteral(): LiteralNode {
     const quote = this.peek();
     this.pos++; // consume opening quote
-    
+
     let value = '';
-    
+
     while (this.pos < this.input.length) {
       const char = this.peek();
-      
+
       if (char === quote) {
         this.pos++; // consume closing quote
         return { type: 'Literal', value };
       }
-      
+
       if (char === '\\') {
         this.pos++;
         const next = this.peek();
         switch (next) {
-          case 'n': value += '\n'; break;
-          case 't': value += '\t'; break;
-          case 'r': value += '\r'; break;
-          case '\\': value += '\\'; break;
-          case '"': value += '"'; break;
-          case "'": value += "'"; break;
-          default: value += next;
+          case 'n':
+            value += '\n';
+            break;
+          case 't':
+            value += '\t';
+            break;
+          case 'r':
+            value += '\r';
+            break;
+          case '\\':
+            value += '\\';
+            break;
+          case '"':
+            value += '"';
+            break;
+          case "'":
+            value += "'";
+            break;
+          default:
+            value += next;
         }
         this.pos++;
       } else {
@@ -425,7 +440,10 @@ export class Parser {
 }
 
 class ParseErrorException extends Error {
-  constructor(message: string, public position: number) {
+  constructor(
+    message: string,
+    public position: number,
+  ) {
     super(message);
     this.name = 'ParseErrorException';
   }

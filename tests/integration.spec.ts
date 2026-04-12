@@ -1,12 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { 
-  EavEngine, 
-  Parser, 
-  Evaluator, 
-  DependencyGraph, 
+
+import {
+  EavEngine,
+  Parser,
+  Evaluator,
+  DependencyGraph,
   extractDependencies,
   PrecisionPolicy,
-  EavSchema
+  EavSchema,
 } from '../src';
 
 describe('E2E Integration', () => {
@@ -28,7 +29,7 @@ describe('E2E Integration', () => {
       const schema: EavSchema = {
         Price: { value: 100 },
         Tax: { value: 0.1 },
-        Total: { rule: 'Price * Tax' }
+        Total: { rule: 'Price * Tax' },
       };
 
       engine.compile(schema);
@@ -42,7 +43,7 @@ describe('E2E Integration', () => {
         path: 'Price',
         type: 'SET_VALUE',
         payload: 200,
-        origin: 'USER'
+        origin: 'USER',
       });
 
       // Verify ChangeSet
@@ -54,7 +55,7 @@ describe('E2E Integration', () => {
 
     it('should notify subscribers of changes', () => {
       const schema: EavSchema = {
-        Price: { value: 100 }
+        Price: { value: 100 },
       };
 
       engine.compile(schema);
@@ -66,7 +67,7 @@ describe('E2E Integration', () => {
         path: 'Price',
         type: 'SET_VALUE',
         payload: 200,
-        origin: 'USER'
+        origin: 'USER',
       });
 
       expect(changesets).toHaveLength(1);
@@ -81,7 +82,7 @@ describe('E2E Integration', () => {
       const schema: EavSchema = {
         A: { value: 10 },
         B: { value: 20 },
-        Sum: { rule: 'A + B' }
+        Sum: { rule: 'A + B' },
       };
 
       engine.compile(schema);
@@ -93,7 +94,7 @@ describe('E2E Integration', () => {
       if (parseResult.ok) {
         // Create evaluator with engine's registry
         const evaluator = new Evaluator(engine.getFunctionRegistry());
-        
+
         // Evaluate against engine's blackboard
         const context = engine.getBlackboard().snapshot();
         const evalResult = evaluator.evaluate(parseResult.node, context);
@@ -187,7 +188,7 @@ describe('E2E Integration', () => {
       const schema: EavSchema = {
         A: { value: 1 },
         B: { value: 2 },
-        C: { value: 3 }
+        C: { value: 3 },
       };
 
       engine.compile(schema);
@@ -206,7 +207,7 @@ describe('E2E Integration', () => {
 
     it('should rollback batch on error', () => {
       const schema: EavSchema = {
-        A: { value: 1 }
+        A: { value: 1 },
       };
 
       engine.compile(schema);
@@ -229,7 +230,7 @@ describe('E2E Integration', () => {
         Price: { value: 100 },
         Quantity: { value: 5 },
         Discount: { value: 10 },
-        Total: { rule: 'Price * Quantity - Discount' }
+        Total: { rule: 'Price * Quantity - Discount' },
       };
 
       engine.compile(schema);

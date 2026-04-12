@@ -56,6 +56,4 @@ export interface ParseError {
   position: number;
 }
 
-export type ParseResult =
-  | { ok: true; node: ASTNode }
-  | { ok: false; error: ParseError };
+export type ParseResult = { ok: true; node: ASTNode } | { ok: false; error: ParseError };

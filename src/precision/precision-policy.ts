@@ -9,7 +9,7 @@ export interface IPrecisionPolicy {
 export class PrecisionPolicy implements IPrecisionPolicy {
   // Fixed promotion order: STANDARD < DECIMAL < SCIENTIFIC
   private static readonly ORDER: PrecisionMode[] = ['STANDARD', 'DECIMAL', 'SCIENTIFIC'];
-  
+
   constructor(public promotionEnabled: boolean = false) {}
 
   getResultPrecision(left: PrecisionMode, right: PrecisionMode): PrecisionMode | null {
@@ -25,7 +25,7 @@ export class PrecisionPolicy implements IPrecisionPolicy {
     const leftIndex = PrecisionPolicy.ORDER.indexOf(left);
     const rightIndex = PrecisionPolicy.ORDER.indexOf(right);
     const resultIndex = Math.max(leftIndex, rightIndex);
-    
+
     // Both left and right are valid PrecisionModes, so resultIndex is always valid
     return PrecisionPolicy.ORDER[resultIndex]!;
   }
@@ -58,14 +58,14 @@ export class PrecisionEvaluator {
       evaluate(ast: any, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
     },
     private precisionPolicy: IPrecisionPolicy,
-    private getFieldPrecision: (path: string) => PrecisionMode | undefined
+    private getFieldPrecision: (path: string) => PrecisionMode | undefined,
   ) {}
 
   evaluateWithPrecision(
     ast: any,
     context: Readonly<Record<string, ValueNode>>,
     leftPath?: string,
-    rightPath?: string
+    rightPath?: string,
   ): EvalResult<EngineValue> {
     // Check precision compatibility if paths are provided
     if (leftPath && rightPath) {
@@ -75,7 +75,7 @@ export class PrecisionEvaluator {
       if (leftPrecision !== rightPrecision) {
         const resultPrecision = this.precisionPolicy.getResultPrecision(
           leftPrecision,
-          rightPrecision
+          rightPrecision,
         );
 
         if (resultPrecision === null) {
@@ -83,8 +83,8 @@ export class PrecisionEvaluator {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `Cannot mix precision modes ${leftPrecision} and ${rightPrecision}`
-            }
+              message: `Cannot mix precision modes ${leftPrecision} and ${rightPrecision}`,
+            },
           };
         }
       }
@@ -96,21 +96,21 @@ export class PrecisionEvaluator {
 
   validateFinalAssignment(targetPath: string, resultPrecision: PrecisionMode): EvalResult<void> {
     const targetPrecision = this.getFieldPrecision(targetPath);
-    
+
     if (!targetPrecision) {
       return { ok: true, value: undefined };
     }
 
     const valid = this.precisionPolicy.validateAssignment(targetPrecision, resultPrecision);
-    
+
     if (!valid) {
       return {
         ok: false,
         error: {
           code: 'EVAL_TYPE_MISMATCH',
           message: `Cannot assign ${resultPrecision} precision value to ${targetPrecision} field`,
-          path: targetPath
-        }
+          path: targetPath,
+        },
       };
     }
 

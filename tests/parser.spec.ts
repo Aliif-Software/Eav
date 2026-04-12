@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest';
+
+import type {
+  BinaryExpressionNode,
+  MemberExpressionNode,
+  CallExpressionNode,
+  IndexExpressionNode,
+  WildcardExpressionNode,
+} from '../src/parser/ast';
 import { Parser } from '../src/parser/parser';
-import type { BinaryExpressionNode, MemberExpressionNode, CallExpressionNode, IndexExpressionNode, WildcardExpressionNode } from '../src/parser/ast';
 
 describe('Parser', () => {
   const parser = new Parser();
@@ -10,7 +17,7 @@ describe('Parser', () => {
       const result = parser.parse('42');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 42 }
+        node: { type: 'Literal', value: 42 },
       });
     });
 
@@ -18,7 +25,7 @@ describe('Parser', () => {
       const result = parser.parse('3.14');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 3.14 }
+        node: { type: 'Literal', value: 3.14 },
       });
     });
 
@@ -26,7 +33,7 @@ describe('Parser', () => {
       const result = parser.parse('"hello"');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 'hello' }
+        node: { type: 'Literal', value: 'hello' },
       });
     });
 
@@ -34,7 +41,7 @@ describe('Parser', () => {
       const result = parser.parse("'hello'");
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: 'hello' }
+        node: { type: 'Literal', value: 'hello' },
       });
     });
 
@@ -42,7 +49,7 @@ describe('Parser', () => {
       const result = parser.parse('""');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Literal', value: '' }
+        node: { type: 'Literal', value: '' },
       });
     });
   });
@@ -52,7 +59,7 @@ describe('Parser', () => {
       const result = parser.parse('Price');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Identifier', name: 'Price' }
+        node: { type: 'Identifier', name: 'Price' },
       });
     });
 
@@ -60,7 +67,7 @@ describe('Parser', () => {
       const result = parser.parse('total_price');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Identifier', name: 'total_price' }
+        node: { type: 'Identifier', name: 'total_price' },
       });
     });
 
@@ -68,7 +75,7 @@ describe('Parser', () => {
       const result = parser.parse('Price123');
       expect(result).toEqual({
         ok: true,
-        node: { type: 'Identifier', name: 'Price123' }
+        node: { type: 'Identifier', name: 'Price123' },
       });
     });
   });
@@ -125,8 +132,8 @@ describe('Parser', () => {
             type: 'BinaryExpression',
             operator: '*',
             left: { type: 'Literal', value: 2 },
-            right: { type: 'Literal', value: 3 }
-          }
+            right: { type: 'Literal', value: 3 },
+          },
         });
       }
     });
@@ -189,7 +196,7 @@ describe('Parser', () => {
           type: 'MemberExpression',
           object: { type: 'Identifier', name: 'Address' },
           property: 'City',
-          optional: false
+          optional: false,
         });
       }
     });
@@ -213,7 +220,7 @@ describe('Parser', () => {
         expect(result.node).toMatchObject({
           type: 'IndexExpression',
           object: { type: 'Identifier', name: 'Items' },
-          index: 0
+          index: 0,
         });
       }
     });
@@ -244,7 +251,7 @@ describe('Parser', () => {
       if (result.ok) {
         expect(result.node).toMatchObject({
           type: 'WildcardExpression',
-          object: { type: 'Identifier', name: 'Items' }
+          object: { type: 'Identifier', name: 'Items' },
         });
       }
     });
@@ -268,7 +275,7 @@ describe('Parser', () => {
         expect(result.node).toMatchObject({
           type: 'CallExpression',
           callee: 'FUNC',
-          args: []
+          args: [],
         });
       }
     });

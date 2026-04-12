@@ -1,6 +1,15 @@
-import { ASTNode, LiteralNode, IdentifierNode, BinaryExpressionNode, MemberExpressionNode, IndexExpressionNode, WildcardExpressionNode, CallExpressionNode } from './ast';
 import { EvalResult, EngineValue, EvalError, ValueNode } from '../core/model';
 import { IFunctionRegistry } from '../core/registry';
+import {
+  ASTNode,
+  LiteralNode,
+  IdentifierNode,
+  BinaryExpressionNode,
+  MemberExpressionNode,
+  IndexExpressionNode,
+  WildcardExpressionNode,
+  CallExpressionNode,
+} from './ast';
 
 export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
@@ -13,36 +22,39 @@ export class Evaluator implements IEvaluator {
     return this.evaluateNode(ast, context);
   }
 
-  private evaluateNode(node: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue> {
+  private evaluateNode(
+    node: ASTNode,
+    context: Readonly<Record<string, ValueNode>>,
+  ): EvalResult<EngineValue> {
     switch (node.type) {
       case 'Literal':
         return this.evaluateLiteral(node);
-      
+
       case 'Identifier':
         return this.evaluateIdentifier(node, context);
-      
+
       case 'BinaryExpression':
         return this.evaluateBinaryExpression(node, context);
-      
+
       case 'MemberExpression':
         return this.evaluateMemberExpression(node, context);
-      
+
       case 'IndexExpression':
         return this.evaluateIndexExpression(node, context);
-      
+
       case 'WildcardExpression':
         return this.evaluateWildcardExpression(node, context);
-      
+
       case 'CallExpression':
         return this.evaluateCallExpression(node, context);
-      
+
       default:
         return {
           ok: false,
           error: {
             code: 'EVAL_INVALID_ARGUMENTS',
-            message: `Unknown AST node type`
-          }
+            message: `Unknown AST node type`,
+          },
         };
     }
   }
@@ -52,26 +64,26 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateIdentifier(
-    node: IdentifierNode, 
-    context: Readonly<Record<string, ValueNode>>
+    node: IdentifierNode,
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     const valueNode = context[node.name];
-    
+
     if (valueNode === undefined) {
       return {
         ok: false,
         error: {
           code: 'EVAL_UNDEFINED_RUNTIME_VALUE',
           message: `Identifier "${node.name}" is not defined`,
-          path: node.name
-        }
+          path: node.name,
+        },
       };
     }
 
     if (valueNode.kind === 'error') {
       return {
         ok: false,
-        error: valueNode.error
+        error: valueNode.error,
       };
     }
 
@@ -80,7 +92,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateBinaryExpression(
     node: BinaryExpressionNode,
-    context: Readonly<Record<string, ValueNode>>
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     const leftResult = this.evaluateNode(node.left, context);
     if (!leftResult.ok) return leftResult;
@@ -120,8 +132,8 @@ export class Evaluator implements IEvaluator {
             ok: false,
             error: {
               code: 'EVAL_DIVISION_BY_ZERO',
-              message: 'Division by zero'
-            }
+              message: 'Division by zero',
+            },
           };
         }
         return { ok: true, value: left / right };
@@ -145,8 +157,8 @@ export class Evaluator implements IEvaluator {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `Cannot compare ${typeof left} with ${typeof right} using ==`
-            }
+              message: `Cannot compare ${typeof left} with ${typeof right} using ==`,
+            },
           };
         }
         return { ok: true, value: left === right };
@@ -158,8 +170,8 @@ export class Evaluator implements IEvaluator {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `Cannot compare ${typeof left} with ${typeof right} using !=`
-            }
+              message: `Cannot compare ${typeof left} with ${typeof right} using !=`,
+            },
           };
         }
         return { ok: true, value: left !== right };
@@ -169,15 +181,15 @@ export class Evaluator implements IEvaluator {
           ok: false,
           error: {
             code: 'EVAL_INVALID_ARGUMENTS',
-            message: `Unknown operator: ${node.operator}`
-          }
+            message: `Unknown operator: ${node.operator}`,
+          },
         };
     }
   }
 
   private evaluateMemberExpression(
     node: MemberExpressionNode,
-    context: Readonly<Record<string, ValueNode>>
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     // Evaluate the object part
     const objectResult = this.evaluateNode(node.object, context);
@@ -192,8 +204,8 @@ export class Evaluator implements IEvaluator {
         ok: false,
         error: {
           code: 'EVAL_NULL_ACCESS',
-          message: `Cannot access property "${node.property}" on ${typeof obj}`
-        }
+          message: `Cannot access property "${node.property}" on ${typeof obj}`,
+        },
       };
     }
 
@@ -207,8 +219,8 @@ export class Evaluator implements IEvaluator {
         error: {
           code: 'EVAL_UNDEFINED_RUNTIME_VALUE',
           message: `Property "${node.property}" is undefined`,
-          path: node.property
-        }
+          path: node.property,
+        },
       };
     }
 
@@ -217,7 +229,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateIndexExpression(
     node: IndexExpressionNode,
-    context: Readonly<Record<string, ValueNode>>
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     const objectResult = this.evaluateNode(node.object, context);
     if (!objectResult.ok) return objectResult;
@@ -229,8 +241,8 @@ export class Evaluator implements IEvaluator {
         ok: false,
         error: {
           code: 'EVAL_TYPE_MISMATCH',
-          message: `Cannot index ${typeof obj} with [${node.index}]`
-        }
+          message: `Cannot index ${typeof obj} with [${node.index}]`,
+        },
       };
     }
 
@@ -240,8 +252,8 @@ export class Evaluator implements IEvaluator {
         error: {
           code: 'EVAL_OUT_OF_BOUNDS',
           message: `Index ${node.index} is out of bounds for array of length ${obj.length}`,
-          path: `[${node.index}]`
-        }
+          path: `[${node.index}]`,
+        },
       };
     }
 
@@ -252,8 +264,8 @@ export class Evaluator implements IEvaluator {
         error: {
           code: 'EVAL_UNDEFINED_RUNTIME_VALUE',
           message: `Value at index ${node.index} is undefined`,
-          path: `[${node.index}]`
-        }
+          path: `[${node.index}]`,
+        },
       };
     }
     return { ok: true, value };
@@ -261,7 +273,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateWildcardExpression(
     node: WildcardExpressionNode,
-    context: Readonly<Record<string, ValueNode>>
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     // Wildcard expressions are handled at the dependency graph level
     // At evaluation time, they should have been expanded to specific indices
@@ -269,14 +281,14 @@ export class Evaluator implements IEvaluator {
       ok: false,
       error: {
         code: 'EVAL_INVALID_ARGUMENTS',
-        message: 'Wildcard expressions should be expanded before evaluation'
-      }
+        message: 'Wildcard expressions should be expanded before evaluation',
+      },
     };
   }
 
   private evaluateCallExpression(
     node: CallExpressionNode,
-    context: Readonly<Record<string, ValueNode>>
+    context: Readonly<Record<string, ValueNode>>,
   ): EvalResult<EngineValue> {
     const func = this.functionRegistry.get(node.callee);
 
@@ -286,8 +298,8 @@ export class Evaluator implements IEvaluator {
         error: {
           code: 'EVAL_UNKNOWN_FUNCTION',
           message: `Unknown function: ${node.callee}`,
-          path: node.callee
-        }
+          path: node.callee,
+        },
       };
     }
 
@@ -298,8 +310,8 @@ export class Evaluator implements IEvaluator {
         error: {
           code: 'EVAL_INVALID_ARGUMENTS',
           message: `Function ${node.callee} expects ${func.arity} arguments, got ${node.args.length}`,
-          path: node.callee
-        }
+          path: node.callee,
+        },
       };
     }
 
@@ -315,13 +327,17 @@ export class Evaluator implements IEvaluator {
     return func.evaluate(argValues);
   }
 
-  private typeMismatchError(operator: string, left: EngineValue, right: EngineValue): EvalResult<never> {
+  private typeMismatchError(
+    operator: string,
+    left: EngineValue,
+    right: EngineValue,
+  ): EvalResult<never> {
     return {
       ok: false,
       error: {
         code: 'EVAL_TYPE_MISMATCH',
-        message: `Operator ${operator} requires numbers, got ${typeof left} and ${typeof right}`
-      }
+        message: `Operator ${operator} requires numbers, got ${typeof left} and ${typeof right}`,
+      },
     };
   }
 }

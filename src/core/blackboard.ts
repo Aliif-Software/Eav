@@ -19,4 +19,3 @@ export class InMemoryBlackboard implements IBlackboard {
     return Object.freeze(Object.fromEntries(this.store.entries()));
   }
 }
-

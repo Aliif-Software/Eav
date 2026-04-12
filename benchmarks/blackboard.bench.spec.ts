@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+
 import { InMemoryBlackboard } from '../src/core/blackboard';
 
 describe('baseline benchmark smoke', () => {
@@ -16,4 +17,3 @@ describe('baseline benchmark smoke', () => {
     expect(elapsedMs).toBeLessThan(250);
   });
 });
-

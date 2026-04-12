@@ -1,5 +1,5 @@
-import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
 import { ActionCommand, EngineValue } from '../core/model';
+import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -48,7 +48,7 @@ export class AsyncValidationService {
 
     this.pendingValidations.set(path, {
       abortController,
-      requestId
+      requestId,
     });
 
     return this.runValidation(path, value, abortController, requestId).catch((error) => {
@@ -61,21 +61,21 @@ export class AsyncValidationService {
         path,
         valid: false,
         errors: [{ message: `Async validation error: ${message}`, rule: 'async' }],
-        warnings: []
+        warnings: [],
       };
     });
   }
 
   private async runValidation(
-    path: string, 
-    value: EngineValue, 
+    path: string,
+    value: EngineValue,
     abortController: AbortController,
-    requestId: number
+    requestId: number,
   ): Promise<ValidationResult> {
     try {
       // Debounce
       await this.sleep(this.debounceMs);
-      
+
       // Check if still valid (not superseded by newer validation)
       const pending = this.pendingValidations.get(path);
       if (!pending || pending.requestId !== requestId) {
@@ -101,7 +101,7 @@ export class AsyncValidationService {
           const result = await validator({
             path,
             value,
-            signal: abortController.signal
+            signal: abortController.signal,
           });
 
           if (!this.isCurrentRequest(path, requestId) || abortController.signal.aborted) {
@@ -111,7 +111,7 @@ export class AsyncValidationService {
           if (!result.valid) {
             errors.push({
               message: result.message ?? 'Async validation failed',
-              rule: 'async'
+              rule: 'async',
             });
           }
         } catch (error) {
@@ -120,7 +120,7 @@ export class AsyncValidationService {
           }
           errors.push({
             message: `Async validation error: ${error}`,
-            rule: 'async'
+            rule: 'async',
           });
         }
       }
@@ -136,7 +136,7 @@ export class AsyncValidationService {
         path,
         valid: errors.length === 0 && syncResult.valid,
         errors: [...syncResult.errors, ...errors],
-        warnings: [...syncResult.warnings, ...warnings]
+        warnings: [...syncResult.warnings, ...warnings],
       };
     } finally {
       // Clean up if this is still the current pending validation
@@ -163,7 +163,7 @@ export class AsyncValidationService {
   }
 
   createRaceSafeDispatch(
-    originalDispatch: (command: ActionCommand) => ReturnType<EavEngineWithValidation['dispatch']>
+    originalDispatch: (command: ActionCommand) => ReturnType<EavEngineWithValidation['dispatch']>,
   ): (command: ActionCommand) => Promise<ReturnType<EavEngineWithValidation['dispatch']>> {
     return async (command: ActionCommand) => {
       // Cancel any async validation for this path before dispatch
@@ -176,7 +176,7 @@ export class AsyncValidationService {
   }
 
   private sleep(ms: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private createNeutralResult(path: string): ValidationResult {
@@ -184,7 +184,7 @@ export class AsyncValidationService {
       path,
       valid: true,
       errors: [],
-      warnings: []
+      warnings: [],
     };
   }
 
@@ -213,7 +213,7 @@ export class AsyncValidationService {
 // Example async validators
 export const createRemoteValidator = (
   apiUrl: string,
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number } = {},
 ): AsyncValidator => {
   const timeoutMs = options.timeoutMs ?? 5000;
 
@@ -226,7 +226,7 @@ export const createRemoteValidator = (
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path, value }),
-        signal: AbortSignal.any ? AbortSignal.any([signal, controller.signal]) : signal
+        signal: AbortSignal.any ? AbortSignal.any([signal, controller.signal]) : signal,
       });
 
       clearTimeout(timeoutId);
@@ -239,15 +239,15 @@ export const createRemoteValidator = (
       return {
         path,
         valid: result.valid,
-        message: result.message
+        message: result.message,
       };
     } catch (error) {
       clearTimeout(timeoutId);
-      
+
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error('Validation aborted');
       }
-      
+
       return { path, valid: false, message: `Network error: ${error}` };
     }
   };
@@ -255,11 +255,11 @@ export const createRemoteValidator = (
 
 export const createUniqueValidator = (
   existingValues: Set<EngineValue>,
-  options: { caseSensitive?: boolean } = {}
+  options: { caseSensitive?: boolean } = {},
 ): AsyncValidator => {
   return async ({ path, value }) => {
     const checkValue = options.caseSensitive ? value : String(value).toLowerCase();
-    const exists = Array.from(existingValues).some(v => {
+    const exists = Array.from(existingValues).some((v) => {
       const compareV = options.caseSensitive ? v : String(v).toLowerCase();
       return compareV === checkValue;
     });

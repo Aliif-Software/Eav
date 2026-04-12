@@ -1,8 +1,4 @@
-import {
-  EavSchema,
-  EngineValue,
-  PrecisionMode
-} from '../core/model';
+import { EavSchema, EngineValue, PrecisionMode } from '../core/model';
 
 // Authoring schema types (rich UI metadata)
 export interface NgEavSchema {
@@ -70,18 +66,12 @@ export class SchemaTransform {
     const coreFields: EavSchema = {};
 
     // Transform fields recursively
-    this.transformFields(
-      authoring.fields,
-      '',
-      coreFields,
-      toCanonical,
-      toAuthoring
-    );
+    this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring);
 
     return {
       coreSchema: coreFields,
       uiSchema: authoring,
-      pathMaps: { toCanonical, toAuthoring }
+      pathMaps: { toCanonical, toAuthoring },
     };
   }
 
@@ -90,7 +80,7 @@ export class SchemaTransform {
     parentPath: string,
     coreFields: EavSchema,
     toCanonical: Map<string, string>,
-    toAuthoring: Map<string, string>
+    toAuthoring: Map<string, string>,
   ): void {
     for (const [key, field] of Object.entries(fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
@@ -99,19 +89,13 @@ export class SchemaTransform {
       if (key.includes('.') || key.includes('[') || key.includes(']')) {
         throw new Error(
           `Invalid field key "${key}" at path "${currentPath}". ` +
-          'Keys cannot contain ".", "[", or "]" in v0.1'
+            'Keys cannot contain ".", "[", or "]" in v0.1',
         );
       }
 
       if (field.collection) {
         // Collection field - transform item schema
-        this.transformCollection(
-          currentPath,
-          field,
-          coreFields,
-          toCanonical,
-          toAuthoring
-        );
+        this.transformCollection(currentPath, field, coreFields, toCanonical, toAuthoring);
       } else if ('fields' in field && field.fields) {
         // Nested object with fields - recursively transform
         this.transformFields(
@@ -119,12 +103,12 @@ export class SchemaTransform {
           currentPath,
           coreFields,
           toCanonical,
-          toAuthoring
+          toAuthoring,
         );
       } else {
         // Regular field
         const canonicalPath = currentPath;
-        
+
         // Add to core schema (strip UI metadata)
         const coreField: { value?: EngineValue; rule?: string; precision?: PrecisionMode } = {};
         if (field.value !== undefined) coreField.value = field.value;
@@ -144,7 +128,7 @@ export class SchemaTransform {
     field: NgEavField,
     coreFields: EavSchema,
     toCanonical: Map<string, string>,
-    toAuthoring: Map<string, string>
+    toAuthoring: Map<string, string>,
   ): void {
     // For collections, we register the collection path itself
     // Individual items will be created at runtime
@@ -165,17 +149,17 @@ export class SchemaTransform {
   canonicalize(path: string): string {
     // Normalize array notation: Items.0 -> Items[0]
     // But keep wildcard as-is: Items[*]
-    
+
     // Replace "Items.0.Price" with "Items[0].Price"
     // But don't change "Items.Name" or "Items[*]"
-    
+
     const parts = path.split(PATH_SEPARATOR);
     const canonicalParts: string[] = [];
 
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (part === undefined) continue;
-      
+
       // Check if next part is numeric (should be index)
       const nextPart = parts[i + 1];
       if (nextPart !== undefined && /^\d+$/.test(nextPart)) {
@@ -199,11 +183,11 @@ export class SchemaTransform {
 
     // Path segments should not contain special characters (except in brackets)
     const segments = path.split(PATH_SEPARATOR);
-    
+
     for (const segment of segments) {
       // Check for bracket syntax
       const bracketMatch = segment.match(/^(\w+)\[(\d+|\*)\]$/);
-      
+
       if (bracketMatch) {
         // Valid bracket notation: Items[0] or Items[*]
         continue;
@@ -221,16 +205,19 @@ export class SchemaTransform {
 
 // Helper to create canonical path from parts
 export function createCanonicalPath(parts: Array<string | number>): string {
-  return parts.map((part, index) => {
-    if (typeof part === 'number') {
-      // Previous part should use bracket notation
-      return `[${part}]`;
-    }
-    if (part === '*') {
-      return `[*]`;
-    }
-    return part;
-  }).join('.').replace(/\.\[/g, '['); // Fix: "Items.[0]" -> "Items[0]"
+  return parts
+    .map((part, index) => {
+      if (typeof part === 'number') {
+        // Previous part should use bracket notation
+        return `[${part}]`;
+      }
+      if (part === '*') {
+        return `[*]`;
+      }
+      return part;
+    })
+    .join('.')
+    .replace(/\.\[/g, '['); // Fix: "Items.[0]" -> "Items[0]"
 }
 
 // Helper to parse canonical path
@@ -240,19 +227,19 @@ export function parseCanonicalPath(path: string): Array<string | number> {
 
   for (const segment of segments) {
     const match = segment.match(/^(\w+)\[(\d+|\*)\]$/);
-    
+
     // Early return: if not a bracket notation, push as-is
     if (!match) {
       parts.push(segment);
       continue;
     }
-    
+
     const [, name, index] = match;
     if (!name || !index) {
       parts.push(segment);
       continue;
     }
-    
+
     parts.push(name);
     parts.push(index === '*' ? '*' : parseInt(index, 10));
   }

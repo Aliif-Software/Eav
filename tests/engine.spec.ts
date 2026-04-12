@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
 import { EavEngine } from '../src/core/engine';
 import {
-  EavSchema, 
-  SetValueCommand, 
-  DeleteCommand, 
+  EavSchema,
+  SetValueCommand,
+  DeleteCommand,
   ResetCommand,
-  PatchMetadataCommand 
+  PatchMetadataCommand,
 } from '../src/core/model';
 
 describe('EavEngine', () => {
@@ -28,18 +29,18 @@ describe('EavEngine', () => {
 
     it('should compile successfully with valid schema', () => {
       const schema: EavSchema = {
-        Price: { value: 100 }
+        Price: { value: 100 },
       };
 
       engine.compile(schema);
-      
+
       expect(engine.isCompiled()).toBe(true);
       expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
     });
 
     it('should reject empty rules during compile', () => {
       const schema: EavSchema = {
-        Total: { rule: '' }
+        Total: { rule: '' },
       };
 
       expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
@@ -47,7 +48,7 @@ describe('EavEngine', () => {
 
     it('should reject whitespace-only rules during compile', () => {
       const schema: EavSchema = {
-        Total: { rule: '   ' }
+        Total: { rule: '   ' },
       };
 
       expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
@@ -65,7 +66,7 @@ describe('EavEngine', () => {
     beforeEach(() => {
       engine.compile({
         Price: { value: 100 },
-        Tax: { value: 0.1 }
+        Tax: { value: 0.1 },
       });
     });
 
@@ -73,7 +74,7 @@ describe('EavEngine', () => {
       const changeSet = engine.dispatch({
         path: 'Price',
         type: 'SET_VALUE',
-        payload: 200
+        payload: 200,
       } as SetValueCommand);
 
       expect(changeSet.changes['Price']).toBe(200);
@@ -84,7 +85,7 @@ describe('EavEngine', () => {
     it('should dispatch DELETE and track in deletedPaths', () => {
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'DELETE'
+        type: 'DELETE',
       } as DeleteCommand);
 
       expect(changeSet.deletedPaths).toContain('Price');
@@ -96,7 +97,7 @@ describe('EavEngine', () => {
         path: 'Price',
         type: 'SET_VALUE',
         payload: 200,
-        origin: 'USER'
+        origin: 'USER',
       } as SetValueCommand);
 
       expect(changeSet.changes['Price']).toBe(200);
@@ -108,7 +109,7 @@ describe('EavEngine', () => {
       engine.compile({
         A: { value: 1 },
         B: { value: 2 },
-        C: { value: 3 }
+        C: { value: 3 },
       });
     });
 
@@ -158,7 +159,7 @@ describe('EavEngine', () => {
       engine = new EavEngine();
       engine.compile({
         A: { value: 1 },
-        C: { rule: 'A + 2' }
+        C: { rule: 'A + 2' },
       });
 
       expect(engine.getBlackboard().get('C')).toEqual({ kind: 'value', value: 3 });
@@ -189,15 +190,15 @@ describe('EavEngine', () => {
       expect(listener).toHaveBeenCalledTimes(1);
       expect(listener).toHaveBeenCalledWith(
         expect.objectContaining({
-          changes: expect.objectContaining({ Price: 200 })
-        })
+          changes: expect.objectContaining({ Price: 200 }),
+        }),
       );
     });
 
     it('should support multiple listeners', () => {
       const listener1 = vi.fn();
       const listener2 = vi.fn();
-      
+
       engine.subscribe(listener1);
       engine.subscribe(listener2);
 
@@ -221,7 +222,9 @@ describe('EavEngine', () => {
     });
 
     it('should handle listener errors gracefully', () => {
-      const errorListener = vi.fn(() => { throw new Error('Listener error'); });
+      const errorListener = vi.fn(() => {
+        throw new Error('Listener error');
+      });
       const goodListener = vi.fn();
 
       engine.subscribe(errorListener);
@@ -246,7 +249,7 @@ describe('EavEngine', () => {
         engine.dispatch({
           path: 'Price',
           type: 'PATCH_METADATA',
-          payload: { rule: '' }
+          payload: { rule: '' },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
     });
@@ -257,7 +260,7 @@ describe('EavEngine', () => {
         engine.dispatch({
           path: 'Price',
           type: 'PATCH_METADATA',
-          payload: { rule: 'Tax * 2' }
+          payload: { rule: 'Tax * 2' },
         } as PatchMetadataCommand);
       }).not.toThrow();
     });
@@ -268,13 +271,13 @@ describe('EavEngine', () => {
       engine.compile({
         A: { value: 1 },
         B: { value: 10 },
-        X: { rule: 'A' }
+        X: { rule: 'A' },
       });
 
       const patchResult = engine.dispatch({
         path: 'X',
         type: 'PATCH_METADATA',
-        payload: { rule: 'B' }
+        payload: { rule: 'B' },
       } as PatchMetadataCommand);
 
       expect(patchResult.changes['X']).toBe(10);
@@ -282,7 +285,7 @@ describe('EavEngine', () => {
       const aChange = engine.dispatch({
         path: 'A',
         type: 'SET_VALUE',
-        payload: 99
+        payload: 99,
       } as SetValueCommand);
 
       expect(aChange.changes['A']).toBe(99);
@@ -292,7 +295,7 @@ describe('EavEngine', () => {
       const bChange = engine.dispatch({
         path: 'B',
         type: 'SET_VALUE',
-        payload: 7
+        payload: 7,
       } as SetValueCommand);
 
       expect(bChange.changes['X']).toBe(7);
@@ -305,7 +308,7 @@ describe('EavEngine', () => {
       engine.compile({
         A: { value: 1 },
         B: { value: 10 },
-        X: { rule: 'A' }
+        X: { rule: 'A' },
       });
 
       expect(() => {
@@ -313,7 +316,7 @@ describe('EavEngine', () => {
           dispatch({
             path: 'X',
             type: 'PATCH_METADATA',
-            payload: { rule: 'B' }
+            payload: { rule: 'B' },
           } as PatchMetadataCommand);
           throw new Error('Intentional error');
         });
@@ -322,7 +325,7 @@ describe('EavEngine', () => {
       const aChange = engine.dispatch({
         path: 'A',
         type: 'SET_VALUE',
-        payload: 5
+        payload: 5,
       } as SetValueCommand);
       expect(aChange.changes['X']).toBe(5);
       expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 5 });
@@ -330,9 +333,49 @@ describe('EavEngine', () => {
       const bChange = engine.dispatch({
         path: 'B',
         type: 'SET_VALUE',
-        payload: 100
+        payload: 100,
       } as SetValueCommand);
       expect(bChange.changes['X']).toBeUndefined();
+    });
+
+    it('should reject metadata-introduced cycles and allow recovery', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        A: { value: 1 },
+        B: { rule: 'A' },
+        X: { rule: 'B' },
+      });
+
+      expect(() => {
+        engine.dispatch({
+          path: 'B',
+          type: 'PATCH_METADATA',
+          payload: { rule: 'X + 1' },
+        } as PatchMetadataCommand);
+      }).toThrow('Cycle detected in dependency graph');
+
+      // Rejection must leave prior state intact
+      expect(engine.getBlackboard().get('B')).toEqual({ kind: 'value', value: 1 });
+      expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 1 });
+
+      // Engine should continue processing new transactions
+      const postRejection = engine.dispatch({
+        path: 'A',
+        type: 'SET_VALUE',
+        payload: 2,
+      } as SetValueCommand);
+      expect(postRejection.changes['B']).toBe(2);
+      expect(postRejection.changes['X']).toBe(2);
+
+      // Metadata correction should succeed and unlock new dependency shape
+      const correction = engine.dispatch({
+        path: 'B',
+        type: 'PATCH_METADATA',
+        payload: { rule: 'A + 10' },
+      } as PatchMetadataCommand);
+      expect(correction.changes['B']).toBe(12);
+      expect(correction.changes['X']).toBe(12);
     });
   });
 
@@ -340,7 +383,7 @@ describe('EavEngine', () => {
     it('should initialize plugin with context', () => {
       const mockPlugin = {
         init: vi.fn(),
-        onDestroy: vi.fn()
+        onDestroy: vi.fn(),
       };
 
       engine.registerPlugin(mockPlugin);
@@ -351,15 +394,15 @@ describe('EavEngine', () => {
           getState: expect.any(Function),
           getSnapshot: expect.any(Function),
           dispatch: expect.any(Function),
-          metadata: expect.any(Object)
-        })
+          metadata: expect.any(Object),
+        }),
       );
     });
 
     it('should cleanup plugins on destroy', () => {
       const mockPlugin = {
         init: vi.fn(),
-        onDestroy: vi.fn()
+        onDestroy: vi.fn(),
       };
 
       engine.registerPlugin(mockPlugin);
@@ -379,7 +422,7 @@ describe('EavEngine', () => {
           // Plugin dispatches command
           ctx.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 999 } as SetValueCommand);
         }),
-        onDestroy: vi.fn()
+        onDestroy: vi.fn(),
       };
 
       engine.registerPlugin(mockPlugin);
@@ -399,7 +442,7 @@ describe('EavEngine', () => {
 
       expect(engine1.getBlackboard().get('A')).toEqual({ kind: 'value', value: 1 });
       expect(engine1.getBlackboard().get('B')).toBeUndefined();
-      
+
       expect(engine2.getBlackboard().get('B')).toEqual({ kind: 'value', value: 2 });
       expect(engine2.getBlackboard().get('A')).toBeUndefined();
 
@@ -412,12 +455,12 @@ describe('EavEngine', () => {
       const engine2 = new EavEngine();
 
       engine1.compile({});
-      
+
       // Register custom function on engine1 before compile
       const customFn = {
         name: 'CUSTOM',
         arity: 0,
-        evaluate: () => ({ ok: true, value: 'custom' })
+        evaluate: () => ({ ok: true, value: 'custom' }),
       };
 
       // Both should have built-ins

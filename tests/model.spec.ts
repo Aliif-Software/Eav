@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+
 import { ChangeSet, ErrorCode, ValueNode } from '../src/core/model';
 
 describe('core model contracts', () => {
@@ -6,7 +7,7 @@ describe('core model contracts', () => {
     const valueNode: ValueNode = { kind: 'value', value: 10 };
     const errorNode: ValueNode = {
       kind: 'error',
-      error: { code: 'EVAL_TYPE_MISMATCH', message: 'type mismatch' }
+      error: { code: 'EVAL_TYPE_MISMATCH', message: 'type mismatch' },
     };
 
     expect(valueNode.kind).toBe('value');
@@ -20,7 +21,7 @@ describe('core model contracts', () => {
       timestamp: Date.now(),
       changes: { Price: 10 },
       errors: { Tax: { code, message: 'invalid tax' } },
-      deletedPaths: []
+      deletedPaths: [],
     };
 
     expect(Object.keys(cs.changes)).toContain('Price');
@@ -28,4 +29,3 @@ describe('core model contracts', () => {
     expect(Object.keys(cs.changes)).not.toContain('Tax');
   });
 });
-

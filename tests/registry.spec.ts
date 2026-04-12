@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { FunctionRegistry } from '../src/core/registry';
+
 import type { FunctionDefinition } from '../src/core/model';
+import { FunctionRegistry } from '../src/core/registry';
 
 describe('FunctionRegistry', () => {
   let registry: FunctionRegistry;
@@ -14,7 +15,7 @@ describe('FunctionRegistry', () => {
       const fn: FunctionDefinition = {
         name: 'TEST',
         arity: 0,
-        evaluate: () => ({ ok: true, value: 'test' })
+        evaluate: () => ({ ok: true, value: 'test' }),
       };
 
       registry.register(fn);
@@ -31,13 +32,13 @@ describe('FunctionRegistry', () => {
       const fn1: FunctionDefinition = {
         name: 'DUPLICATE',
         arity: 0,
-        evaluate: () => ({ ok: true, value: 1 })
+        evaluate: () => ({ ok: true, value: 1 }),
       };
 
       const fn2: FunctionDefinition = {
         name: 'DUPLICATE',
         arity: 1,
-        evaluate: () => ({ ok: true, value: 2 })
+        evaluate: () => ({ ok: true, value: 2 }),
       };
 
       registry.register(fn1);
@@ -61,7 +62,7 @@ describe('FunctionRegistry', () => {
       const fn: FunctionDefinition = {
         name: 'LATE',
         arity: 0,
-        evaluate: () => ({ ok: true, value: 'late' })
+        evaluate: () => ({ ok: true, value: 'late' }),
       };
 
       expect(() => registry.register(fn)).toThrow('registry is frozen');
@@ -78,21 +79,21 @@ describe('FunctionRegistry', () => {
       it('should return absolute value of positive number', () => {
         const abs = registry.get('ABS')!;
         const result = abs.evaluate([5]);
-        
+
         expect(result).toEqual({ ok: true, value: 5 });
       });
 
       it('should return absolute value of negative number', () => {
         const abs = registry.get('ABS')!;
         const result = abs.evaluate([-5]);
-        
+
         expect(result).toEqual({ ok: true, value: 5 });
       });
 
       it('should return error for non-number', () => {
         const abs = registry.get('ABS')!;
         const result = abs.evaluate(['not a number']);
-        
+
         expect(result.ok).toBe(false);
         if (!result.ok) {
           expect(result.error.code).toBe('EVAL_TYPE_MISMATCH');
@@ -104,21 +105,21 @@ describe('FunctionRegistry', () => {
       it('should return minimum of two numbers', () => {
         const min = registry.get('MIN')!;
         const result = min.evaluate([5, 3]);
-        
+
         expect(result).toEqual({ ok: true, value: 3 });
       });
 
       it('should handle negative numbers', () => {
         const min = registry.get('MIN')!;
         const result = min.evaluate([-5, -3]);
-        
+
         expect(result).toEqual({ ok: true, value: -5 });
       });
 
       it('should return error for non-numbers', () => {
         const min = registry.get('MIN')!;
         const result = min.evaluate([1, 'two']);
-        
+
         expect(result.ok).toBe(false);
         if (!result.ok) {
           expect(result.error.code).toBe('EVAL_TYPE_MISMATCH');
@@ -130,14 +131,14 @@ describe('FunctionRegistry', () => {
       it('should return maximum of two numbers', () => {
         const max = registry.get('MAX')!;
         const result = max.evaluate([5, 3]);
-        
+
         expect(result).toEqual({ ok: true, value: 5 });
       });
 
       it('should handle negative numbers', () => {
         const max = registry.get('MAX')!;
         const result = max.evaluate([-5, -3]);
-        
+
         expect(result).toEqual({ ok: true, value: -3 });
       });
     });
@@ -146,14 +147,14 @@ describe('FunctionRegistry', () => {
       it('should round 1.4 down to 1', () => {
         const round = registry.get('ROUND')!;
         const result = round.evaluate([1.4]);
-        
+
         expect(result).toEqual({ ok: true, value: 1 });
       });
 
       it('should round 1.5 up to 2', () => {
         const round = registry.get('ROUND')!;
         const result = round.evaluate([1.5]);
-        
+
         expect(result).toEqual({ ok: true, value: 2 });
       });
 

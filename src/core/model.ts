@@ -23,13 +23,9 @@ export interface EvalError {
   dependencyPath?: string;
 }
 
-export type ValueNode =
-  | { kind: 'value'; value: EngineValue }
-  | { kind: 'error'; error: EvalError };
+export type ValueNode = { kind: 'value'; value: EngineValue } | { kind: 'error'; error: EvalError };
 
-export type EvalResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; error: EvalError };
+export type EvalResult<T> = { ok: true; value: T } | { ok: false; error: EvalError };
 
 export interface IBlackboard {
   get(path: string): ValueNode | undefined;
@@ -85,11 +81,7 @@ export interface PatchMetadataCommand extends BaseCommand {
   payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations'>>;
 }
 
-export type ActionCommand =
-  | SetValueCommand
-  | DeleteCommand
-  | ResetCommand
-  | PatchMetadataCommand;
+export type ActionCommand = SetValueCommand | DeleteCommand | ResetCommand | PatchMetadataCommand;
 
 export interface ChangeSet {
   transactionId: string;
@@ -128,4 +120,3 @@ export interface FunctionDefinition {
   arity: number | 'variadic';
   evaluate(args: EngineValue[]): EvalResult<EngineValue>;
 }
-

@@ -1,3 +1,7 @@
+import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { Evaluator } from '../parser/evaluator';
+import { Parser } from '../parser/parser';
+import { InMemoryBlackboard } from './blackboard';
 import {
   IEavEngine,
   IExecutionEngine,
@@ -10,15 +14,11 @@ import {
   ValueNode,
   EvalError,
   PatchMetadataCommand,
-  EngineValue
+  EngineValue,
 } from './model';
 import { IBlackboard } from './model';
-import { InMemoryBlackboard } from './blackboard';
-import { TransactionCoordinator } from './transaction';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
-import { Parser } from '../parser/parser';
-import { Evaluator } from '../parser/evaluator';
-import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { TransactionCoordinator } from './transaction';
 
 interface CompiledField {
   path: string;
@@ -42,30 +42,26 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   private listeners: Set<(cs: ChangeSet) => void> = new Set();
   private plugins: EavPlugin[] = [];
   private pluginContexts: Map<EavPlugin, EngineContext> = new Map();
-  
+
   // Rule engine components
   private parser: Parser;
   private evaluator: Evaluator;
   private dependencyGraph: DependencyGraph;
   private compiledFields: Map<string, CompiledField> = new Map();
-  
+
   // Track pending changes during transaction for recomputation
   private pendingContext: Record<string, ValueNode> = {};
 
-  constructor(
-    blackboard?: IBlackboard,
-    registry?: IFunctionRegistry
-  ) {
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
     this.blackboard = blackboard || new InMemoryBlackboard();
     this.functionRegistry = registry || FunctionRegistry.createWithBuiltins();
-    this.transactionCoordinator = new TransactionCoordinator(
-      this.blackboard,
-      () => this.generateTransactionId()
+    this.transactionCoordinator = new TransactionCoordinator(this.blackboard, () =>
+      this.generateTransactionId(),
     );
     this.parser = new Parser();
     this.evaluator = new Evaluator(this.functionRegistry);
     this.dependencyGraph = new DependencyGraph();
-    
+
     // Provide schema access to transaction coordinator for RESET operations
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
   }
@@ -82,7 +78,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     // Validate and compile schema
     this.validateSchema(schema);
     this.schema = { ...schema };
-    
+
     // Compile each field
     for (const [path, field] of Object.entries(schema)) {
       this.compileField(path, field);
@@ -92,7 +88,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
       throw new Error(
-        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map(c => c.join(' -> ')).join(', ')}`
+        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
       );
     }
 
@@ -189,7 +185,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         } catch (error) {
           console.error('Plugin dispatch error:', error);
         }
-      }
+      },
     };
 
     this.plugins.push(plugin);
@@ -215,7 +211,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     for (const path of Object.keys(snapshot)) {
       this.blackboard.delete(path);
     }
-    
+
     // Clear compiled fields and dependency graph (including static edges)
     this.compiledFields.clear();
     this.dependencyGraph = new DependencyGraph(); // Create fresh graph
@@ -226,7 +222,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const compiled: CompiledField = {
       path,
       field,
-      dependencies: []
+      dependencies: [],
     };
 
     // Parse rule if present
@@ -234,12 +230,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       const parseResult = this.parser.parse(field.rule);
       if (!parseResult.ok) {
         throw new Error(
-          `COMPILE_INVALID_SYNTAX: Failed to parse rule at "${path}": ${parseResult.error.message}`
+          `COMPILE_INVALID_SYNTAX: Failed to parse rule at "${path}": ${parseResult.error.message}`,
         );
       }
       compiled.ruleAST = parseResult;
       compiled.dependencies = extractDependencies(parseResult.node);
-      
+
       // Register in dependency graph
       this.dependencyGraph.register(path, compiled.dependencies);
     }
@@ -255,13 +251,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   private recompileField(path: string, field: EavField): void {
     // Remove existing dependencies for this field
     this.dependencyGraph.unregister(path);
-    
+
     // Remove old compiled field
     this.compiledFields.delete(path);
-    
+
     // Recompile with new field definition without mutating blackboard directly
     this.compileField(path, field, false);
-    
+
     // Recompute the field
     if (field.rule && this.compiledFields.get(path)?.ruleAST?.ok) {
       this.recomputeField(path);
@@ -270,13 +266,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   private initializeComputedValues(): void {
     // Compute values for all fields with rules
-    const fieldsWithRules = Array.from(this.compiledFields.values())
-      .filter(f => f.ruleAST?.ok);
-    
+    const fieldsWithRules = Array.from(this.compiledFields.values()).filter((f) => f.ruleAST?.ok);
+
     // Topological sort by dependencies
-    const paths = fieldsWithRules.map(f => f.path);
+    const paths = fieldsWithRules.map((f) => f.path);
     const executionOrder = this.dependencyGraph.getExecutionPlan(paths);
-    
+
     for (const path of executionOrder) {
       const compiled = this.compiledFields.get(path);
       if (compiled?.ruleAST?.ok) {
@@ -288,24 +283,30 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   private applyCommandWithRecomputation(command: ActionCommand): void {
     // Track pending change for context building
     if (command.type === 'SET_VALUE') {
-      this.pendingContext[command.path] = { kind: 'value', value: command.payload };
+      this.pendingContext[command.path] = {
+        kind: 'value',
+        value: command.payload,
+      };
     } else if (command.type === 'PATCH_METADATA') {
       // Recompile field with new metadata
       const existingField = this.schema[command.path] || {};
       const newField: EavField = {
         ...existingField,
-        ...command.payload
+        ...command.payload,
       };
-      
+
       // Update schema
       this.schema[command.path] = newField;
-      
+
       // Recompile the field
       this.recompileField(command.path, newField);
-      
+
       // Update pending context if value changed
       if (command.payload.value !== undefined) {
-        this.pendingContext[command.path] = { kind: 'value', value: command.payload.value };
+        this.pendingContext[command.path] = {
+          kind: 'value',
+          value: command.payload.value,
+        };
       }
     }
 
@@ -322,7 +323,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   private recomputeDependents(changedPath: string): void {
     // Get execution plan for changed path
     const executionPlan = this.dependencyGraph.getExecutionPlan([changedPath]);
-    
+
     // Recompute each field in order
     for (const path of executionPlan) {
       if (path !== changedPath) {
@@ -338,9 +339,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     // Build context from blackboard + pending changes
     const context: Record<string, ValueNode> = {
       ...this.blackboard.snapshot(),
-      ...this.pendingContext
+      ...this.pendingContext,
     };
-    
+
     const result = this.evaluator.evaluate(compiled.ruleAST.node, context);
 
     // Update pending context so subsequent recomputations see this value
@@ -377,7 +378,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return {
       schema: schemaCopy,
       compiledFields: compiledFieldsCopy,
-      dependencyGraph: this.dependencyGraph.clone()
+      dependencyGraph: this.dependencyGraph.clone(),
     };
   }
 
@@ -401,7 +402,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const copy: CompiledField = {
       path: compiled.path,
       field: { ...compiled.field },
-      dependencies: [...compiled.dependencies]
+      dependencies: [...compiled.dependencies],
     };
 
     if (compiled.ruleAST !== undefined) {
@@ -420,7 +421,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         const parseResult = this.parser.parse(field.rule);
         if (!parseResult.ok) {
           throw new Error(
-            `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`
+            `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
           );
         }
       }
@@ -443,7 +444,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         return {
           code: 'COMPILE_INVALID_METADATA',
           message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
-          path: command.path
+          path: command.path,
         };
       }
       const parseResult = this.parser.parse(payload.rule);
@@ -451,7 +452,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         return {
           code: 'COMPILE_INVALID_METADATA',
           message: `Invalid rule syntax: ${parseResult.error.message}`,
-          path: command.path
+          path: command.path,
         };
       }
     }

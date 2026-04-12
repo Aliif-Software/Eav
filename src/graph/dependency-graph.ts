@@ -1,4 +1,11 @@
-import { ASTNode, IdentifierNode, MemberExpressionNode, IndexExpressionNode, WildcardExpressionNode, CallExpressionNode } from '../parser/ast';
+import {
+  ASTNode,
+  IdentifierNode,
+  MemberExpressionNode,
+  IndexExpressionNode,
+  WildcardExpressionNode,
+  CallExpressionNode,
+} from '../parser/ast';
 
 export interface IDependencyGraph {
   register(target: string, dependencies: string[]): void;
@@ -12,10 +19,10 @@ export interface IDependencyGraph {
 export class DependencyGraph implements IDependencyGraph {
   // Static dependencies (known at compile time)
   private staticEdges = new Map<string, Set<string>>();
-  
+
   // Dynamic dependencies (runtime-expanded wildcards)
   private dynamicEdges = new Map<string, Set<string>>();
-  
+
   // Track which paths have wildcards
   private wildcardPaths = new Set<string>();
 
@@ -25,7 +32,7 @@ export class DependencyGraph implements IDependencyGraph {
     this.dynamicEdges.delete(target);
 
     // Track wildcard usage for target
-    const hasWildcard = dependencies.some(dep => dep.includes('[*]'));
+    const hasWildcard = dependencies.some((dep) => dep.includes('[*]'));
     if (hasWildcard) {
       this.wildcardPaths.add(target);
     } else {
@@ -44,12 +51,12 @@ export class DependencyGraph implements IDependencyGraph {
   getExecutionPlan(changedPaths: string[]): string[] {
     // Combine all edges
     const allEdges = new Map<string, Set<string>>();
-    
+
     // Add static edges
     for (const [target, deps] of this.staticEdges) {
       allEdges.set(target, new Set(deps));
     }
-    
+
     // Add dynamic edges
     for (const [target, deps] of this.dynamicEdges) {
       if (!allEdges.has(target)) {
@@ -63,10 +70,10 @@ export class DependencyGraph implements IDependencyGraph {
     // Find all affected nodes
     const affected = new Set<string>(changedPaths);
     const toProcess = [...changedPaths];
-    
+
     while (toProcess.length > 0) {
       const current = toProcess.pop()!;
-      
+
       // Find all nodes that depend on current
       for (const [target, deps] of allEdges) {
         if (deps.has(current) && !affected.has(target)) {
@@ -109,7 +116,7 @@ export class DependencyGraph implements IDependencyGraph {
   getDependencies(path: string): string[] {
     const staticDeps = this.staticEdges.get(path);
     const dynamicDeps = this.dynamicEdges.get(path);
-    
+
     const all = new Set<string>();
     if (staticDeps) {
       for (const dep of staticDeps) all.add(dep);
@@ -117,7 +124,7 @@ export class DependencyGraph implements IDependencyGraph {
     if (dynamicDeps) {
       for (const dep of dynamicDeps) all.add(dep);
     }
-    
+
     return Array.from(all);
   }
 
@@ -125,7 +132,7 @@ export class DependencyGraph implements IDependencyGraph {
   expandWildcard(wildcardPath: string, concretePaths: string[]): void {
     // wildcardPath is like "Items[*].Price"
     // concretePaths are like ["Items[0].Price", "Items[1].Price"]
-    
+
     // Find all targets that depend on this wildcard
     for (const [target, deps] of this.staticEdges) {
       if (deps.has(wildcardPath)) {
@@ -133,7 +140,7 @@ export class DependencyGraph implements IDependencyGraph {
         if (!this.dynamicEdges.has(target)) {
           this.dynamicEdges.set(target, new Set());
         }
-        
+
         for (const concrete of concretePaths) {
           this.dynamicEdges.get(target)!.add(concrete);
         }
@@ -209,12 +216,12 @@ export class DependencyGraph implements IDependencyGraph {
 
   private topologicalSort(nodes: string[], edges: Map<string, Set<string>>): string[] {
     const inDegree = new Map<string, number>();
-    
+
     // Initialize in-degrees
     for (const node of nodes) {
       inDegree.set(node, 0);
     }
-    
+
     // Calculate in-degrees
     for (const node of nodes) {
       const deps = edges.get(node);
@@ -226,40 +233,40 @@ export class DependencyGraph implements IDependencyGraph {
         }
       }
     }
-    
+
     // Kahn's algorithm
     const queue: string[] = [];
     const result: string[] = [];
-    
+
     // Start with nodes that have no dependencies
     for (const [node, degree] of inDegree) {
       if (degree === 0) {
         queue.push(node);
       }
     }
-    
+
     while (queue.length > 0) {
       const current = queue.shift()!;
       result.push(current);
-      
+
       // Find nodes that depend on current
       for (const [target, deps] of edges) {
         if (deps.has(current) && nodes.includes(target)) {
           const newDegree = (inDegree.get(target) || 0) - 1;
           inDegree.set(target, newDegree);
-          
+
           if (newDegree === 0) {
             queue.push(target);
           }
         }
       }
     }
-    
+
     // Check for cycles (shouldn't happen if detectCycles was called)
     if (result.length !== nodes.length) {
       throw new Error('Cycle detected in dependency graph');
     }
-    
+
     return result;
   }
 }
@@ -267,48 +274,48 @@ export class DependencyGraph implements IDependencyGraph {
 // Extract dependencies from AST
 export function extractDependencies(ast: ASTNode): string[] {
   const deps = new Set<string>();
-  
+
   const extract = (node: ASTNode, currentPath: string = ''): void => {
     switch (node.type) {
       case 'Identifier':
         deps.add(node.name);
         break;
-        
+
       case 'MemberExpression':
         // Build path: Address.City
         const parentPath = getPathFromNode(node.object);
         deps.add(`${parentPath}.${node.property}`);
         break;
-        
+
       case 'IndexExpression':
         // Build path: Items[0]
         const objPath = getPathFromNode(node.object);
         deps.add(`${objPath}[${node.index}]`);
         break;
-        
+
       case 'WildcardExpression':
         // Build path: Items[*]
         const wildcardObjPath = getPathFromNode(node.object);
         deps.add(`${wildcardObjPath}[*]`);
         break;
-        
+
       case 'BinaryExpression':
         extract(node.left);
         extract(node.right);
         break;
-        
+
       case 'CallExpression':
         for (const arg of node.args) {
           extract(arg);
         }
         break;
-        
+
       case 'Literal':
         // Literals have no dependencies
         break;
     }
   };
-  
+
   const getPathFromNode = (node: ASTNode): string => {
     switch (node.type) {
       case 'Identifier':
@@ -323,7 +330,7 @@ export function extractDependencies(ast: ASTNode): string[] {
         return '';
     }
   };
-  
+
   extract(ast);
   return Array.from(deps);
 }

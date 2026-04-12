@@ -1,0 +1,339 @@
+import { describe, expect, test } from 'vitest';
+
+import { InMemoryBlackboard } from '../src/core/blackboard';
+import { EavEngine } from '../src/core/engine';
+import { EavSchema } from '../src/core/model';
+import { FunctionRegistry } from '../src/core/registry';
+import { Evaluator } from '../src/parser/evaluator';
+import { Parser } from '../src/parser/parser';
+
+describe('benchmarks', () => {
+  describe('blackboard baseline', () => {
+    test('handles 1000 set/get operations within budget', () => {
+      const bb = new InMemoryBlackboard();
+      const start = performance.now();
+
+      for (let i = 0; i < 1000; i += 1) {
+        const path = `Items[${i}].Price`;
+        bb.set(path, { kind: 'value', value: i });
+        bb.get(path);
+      }
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(250);
+    });
+  });
+
+  describe('engine evaluation', () => {
+    test('compiles and evaluates 100 field schema within budget', () => {
+      const schema: EavSchema = {};
+
+      // Create 100 fields with interdependent rules
+      for (let i = 0; i < 50; i++) {
+        schema[`Input${i}`] = { value: i };
+        schema[`Computed${i}`] = { rule: `Input${i} * 2 + ${i}` };
+      }
+
+      const engine = new EavEngine();
+      const start = performance.now();
+
+      engine.compile(schema);
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(500);
+
+      engine.destroy();
+    });
+
+    test('handles 1000 dispatch operations within budget', () => {
+      const schema: EavSchema = {
+        Base: { value: 0 },
+        Derived: { rule: 'Base * 2' },
+      };
+
+      const engine = new EavEngine();
+      engine.compile(schema);
+
+      const start = performance.now();
+
+      for (let i = 0; i < 1000; i++) {
+        engine.dispatch({
+          path: 'Base',
+          type: 'SET_VALUE',
+          payload: i,
+          origin: 'USER',
+        });
+      }
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(1000);
+
+      engine.destroy();
+    });
+
+    test('handles cascading recomputation with 50 dependent fields', () => {
+      const schema: EavSchema = {
+        Root: { value: 1 },
+      };
+
+      // Create chain: Root -> L1 -> L2 -> L3 ... -> L50
+      for (let i = 1; i <= 50; i++) {
+        schema[`L${i}`] = { rule: `L${i - 1} + 1` };
+      }
+
+      const engine = new EavEngine();
+      engine.compile(schema);
+
+      const start = performance.now();
+
+      // Trigger cascading update
+      engine.dispatch({
+        path: 'Root',
+        type: 'SET_VALUE',
+        payload: 100,
+        origin: 'USER',
+      });
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(100);
+
+      engine.destroy();
+    });
+
+    test('handles wildcard expansion with 100 array items', () => {
+      const schema: EavSchema = {
+        'Items[0].Price': { value: 10 },
+        Total: { rule: 'SUM(Items[*].Price)' },
+      };
+
+      // Add 99 more items
+      for (let i = 1; i < 100; i++) {
+        schema[`Items[${i}].Price`] = { value: i };
+      }
+
+      const engine = new EavEngine();
+      engine.compile(schema);
+
+      const start = performance.now();
+
+      // Update middle item triggers wildcard recomputation
+      engine.dispatch({
+        path: 'Items[50].Price',
+        type: 'SET_VALUE',
+        payload: 999,
+        origin: 'USER',
+      });
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(50);
+
+      engine.destroy();
+    });
+  });
+
+  describe('transaction batching', () => {
+    test('processes 500 commands in batch within budget', () => {
+      const engine = new EavEngine();
+      const schema: EavSchema = {};
+
+      for (let i = 0; i < 100; i++) {
+        schema[`Field${i}`] = { value: 0 };
+      }
+
+      engine.compile(schema);
+
+      const commands = [];
+      for (let i = 0; i < 500; i++) {
+        commands.push({
+          path: `Field${i % 100}`,
+          type: 'SET_VALUE' as const,
+          payload: i,
+          origin: 'USER' as const,
+        });
+      }
+
+      const start = performance.now();
+
+      engine.batch((dispatch) => {
+        for (const cmd of commands) {
+          dispatch(cmd);
+        }
+      });
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(500);
+
+      engine.destroy();
+    });
+
+    test('handles large transaction rollback within budget', () => {
+      const engine = new EavEngine();
+      const schema: EavSchema = {};
+
+      for (let i = 0; i < 100; i++) {
+        schema[`Field${i}`] = { value: i };
+      }
+
+      engine.compile(schema);
+
+      const start = performance.now();
+
+      // Should fail and rollback all changes
+      expect(() => {
+        engine.batch((dispatch) => {
+          for (let i = 0; i < 99; i++) {
+            dispatch({
+              path: `Field${i}`,
+              type: 'SET_VALUE' as const,
+              payload: i * 10,
+              origin: 'USER' as const,
+            });
+          }
+          // Invalid PATCH_METADATA payload will cause rollback
+          dispatch({
+            path: 'Field0',
+            type: 'PATCH_METADATA' as const,
+            payload: { rule: '' },
+            origin: 'USER' as const,
+          });
+        });
+      }).toThrow();
+
+      // Verify rollback: transaction-side updates were not committed
+      expect(engine.getBlackboard().get('Field50')).toEqual({ kind: 'value', value: 50 });
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(100);
+
+      engine.destroy();
+    });
+  });
+
+  describe('parser stress tests', () => {
+    test('parses 1000 expressions within budget', () => {
+      const parser = new Parser();
+      const expressions = [
+        'a + b * c',
+        'MIN(x, y, z)',
+        'Items[0].Price * Quantity',
+        'SUM(Items[*].Price) * Tax',
+        '((a + b) * (c - d)) / e',
+        'ABS(ROUND(value, 2))',
+        'Price > 100 ? Price * 0.9 : Price',
+      ];
+
+      const start = performance.now();
+
+      for (let i = 0; i < 1000; i++) {
+        const expr = expressions[i % expressions.length];
+        parser.parse(expr);
+      }
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(500);
+    });
+
+    test('parses deeply nested expression within budget', () => {
+      const parser = new Parser();
+
+      // Create deeply nested expression: ((((((1))))))
+      let expr = '1';
+      for (let i = 0; i < 50; i++) {
+        expr = `(${expr})`;
+      }
+
+      const start = performance.now();
+
+      parser.parse(expr);
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(50);
+    });
+  });
+
+  describe('evaluator stress tests', () => {
+    test('evaluates 1000 AST nodes within budget', () => {
+      const parser = new Parser();
+      const registry = new FunctionRegistry();
+      const evaluator = new Evaluator(registry);
+
+      const ast = parser.parse('a + b * c + d / e');
+      const context = {
+        a: { kind: 'value' as const, value: 10 },
+        b: { kind: 'value' as const, value: 20 },
+        c: { kind: 'value' as const, value: 30 },
+        d: { kind: 'value' as const, value: 100 },
+        e: { kind: 'value' as const, value: 5 },
+      };
+
+      const start = performance.now();
+
+      for (let i = 0; i < 1000; i++) {
+        evaluator.evaluate(ast, context);
+      }
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(200);
+    });
+
+    test('evaluates complex nested function calls within budget', () => {
+      const parser = new Parser();
+      const registry = new FunctionRegistry();
+      registry.freeze();
+      const evaluator = new Evaluator(registry);
+
+      const ast = parser.parse('ROUND(MIN(MAX(a, b), c), 2)');
+      const context = {
+        a: { kind: 'value' as const, value: 10.555 },
+        b: { kind: 'value' as const, value: 20.333 },
+        c: { kind: 'value' as const, value: 15.777 },
+      };
+
+      const start = performance.now();
+
+      for (let i = 0; i < 1000; i++) {
+        evaluator.evaluate(ast, context);
+      }
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(300);
+    });
+  });
+
+  describe('memory benchmarks', () => {
+    test('snapshot creation for 100 fields within budget', () => {
+      const bb = new InMemoryBlackboard();
+
+      for (let i = 0; i < 100; i++) {
+        bb.set(`Field${i}`, { kind: 'value', value: i });
+      }
+
+      const start = performance.now();
+
+      bb.snapshot();
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(50);
+    });
+
+    test('dependency graph with 500 edges within budget', () => {
+      const engine = new EavEngine();
+      const schema: EavSchema = {};
+
+      // Create graph with many edges
+      schema['Root'] = { value: 1 };
+      for (let i = 0; i < 500; i++) {
+        schema[`Node${i}`] = { rule: `Root + ${i}` };
+      }
+
+      const start = performance.now();
+
+      engine.compile(schema);
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(1000);
+
+      engine.destroy();
+    });
+  });
+});
