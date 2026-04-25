@@ -286,4 +286,209 @@ describe('E2E Integration', () => {
       engine2.destroy();
     });
   });
+
+  describe('Dynamic Arrays', () => {
+    it('should append item to collection', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 10 },
+              Qty: { value: 1 },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+
+      const changeSet = engine.appendItem('Items');
+
+      expect(engine.getBlackboard().get('Items[0].Price')).toEqual({ kind: 'value', value: 10 });
+      expect(engine.getBlackboard().get('Items[0].Qty')).toEqual({ kind: 'value', value: 1 });
+      expect(changeSet.changes['Items[0].Price']).toBe(10);
+    });
+
+    it('should append item with overrides', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+              Qty: { value: 1 },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+
+      engine.appendItem('Items', { Price: 25, Qty: 3 });
+
+      expect(engine.getBlackboard().get('Items[0].Price')).toEqual({ kind: 'value', value: 25 });
+      expect(engine.getBlackboard().get('Items[0].Qty')).toEqual({ kind: 'value', value: 3 });
+    });
+
+    it('should append multiple items with incrementing indices', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+
+      engine.appendItem('Items', { Price: 10 });
+      engine.appendItem('Items', { Price: 20 });
+
+      expect(engine.getBlackboard().get('Items[0].Price')).toEqual({ kind: 'value', value: 10 });
+      expect(engine.getBlackboard().get('Items[1].Price')).toEqual({ kind: 'value', value: 20 });
+    });
+
+    it('should compute line totals for appended items', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+              Qty: { value: 1 },
+              Total: { rule: 'Price * Qty' },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+      engine.appendItem('Items', { Price: 10, Qty: 2 });
+
+      expect(engine.getBlackboard().get('Items[0].Total')).toEqual({ kind: 'value', value: 20 });
+    });
+
+    it('should recompute aggregate when items appended', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+              Total: { rule: 'Price' },
+            },
+          },
+        },
+        GrandTotal: { rule: 'SUM(Items[*].Total)' },
+      };
+
+      engine.compile(schema);
+      engine.appendItem('Items', { Price: 10 });
+
+      expect(engine.getBlackboard().get('GrandTotal')).toEqual({ kind: 'value', value: 10 });
+
+      engine.appendItem('Items', { Price: 20 });
+
+      expect(engine.getBlackboard().get('GrandTotal')).toEqual({ kind: 'value', value: 30 });
+    });
+
+    it('should remove item from collection', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+      engine.appendItem('Items', { Price: 10 });
+      engine.appendItem('Items', { Price: 20 });
+
+      const changeSet = engine.removeItem('Items', 0);
+
+      expect(engine.getBlackboard().get('Items[0].Price')).toBeUndefined();
+      expect(engine.getBlackboard().get('Items[1].Price')).toEqual({ kind: 'value', value: 20 });
+      expect(changeSet.deletedPaths).toContain('Items[0].Price');
+    });
+
+    it('should recompute aggregate when items removed', () => {
+      const schema: EavSchema = {
+        Items: {
+          collection: {
+            itemSchema: {
+              Price: { value: 0 },
+              Total: { rule: 'Price' },
+            },
+          },
+        },
+        GrandTotal: { rule: 'SUM(Items[*].Total)' },
+      };
+
+      engine.compile(schema);
+      engine.appendItem('Items', { Price: 10 });
+      engine.appendItem('Items', { Price: 20 });
+
+      expect(engine.getBlackboard().get('GrandTotal')).toEqual({ kind: 'value', value: 30 });
+
+      engine.removeItem('Items', 0);
+
+      expect(engine.getBlackboard().get('GrandTotal')).toEqual({ kind: 'value', value: 20 });
+    });
+
+    it('should throw when appending to non-collection', () => {
+      const schema: EavSchema = {
+        Price: { value: 10 },
+      };
+
+      engine.compile(schema);
+
+      expect(() => engine.appendItem('Price')).toThrow('No collection schema defined');
+    });
+  });
+
+  describe('Visibility', () => {
+    it('should evaluate visibility rules', () => {
+      const schema: EavSchema = {
+        Price: { value: 100 },
+        Discount: {
+          value: 0,
+          visibility: { rule: 'Price > 50' },
+        },
+        PremiumFeature: {
+          value: 0,
+          visibility: { rule: 'Price > 500' },
+        },
+      };
+
+      engine.compile(schema);
+      const visibility = engine.evaluateVisibility();
+
+      expect(visibility['Price']).toBe(true); // No rule = always visible
+      expect(visibility['Discount']).toBe(true); // 100 > 50
+      expect(visibility['PremiumFeature']).toBe(false); // 100 > 500 is false
+    });
+
+    it('should update visibility when values change', () => {
+      const schema: EavSchema = {
+        Price: { value: 100 },
+        Discount: {
+          value: 0,
+          visibility: { rule: 'Price > 150' },
+        },
+      };
+
+      engine.compile(schema);
+      expect(engine.evaluateVisibility()['Discount']).toBe(false);
+
+      engine.dispatch({
+        path: 'Price',
+        type: 'SET_VALUE',
+        payload: 200,
+      });
+
+      expect(engine.evaluateVisibility()['Discount']).toBe(true);
+    });
+  });
 });

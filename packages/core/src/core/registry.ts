@@ -1,3 +1,4 @@
+import { ErrorCode } from '../constants';
 import { FunctionDefinition, EvalResult, EngineValue } from './model';
 
 export interface IFunctionRegistry {
@@ -52,7 +53,7 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: `ABS expected number, got ${typeof x}`,
             },
           };
@@ -71,7 +72,7 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: 'MIN expects two numbers',
             },
           };
@@ -90,7 +91,7 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: 'MAX expects two numbers',
             },
           };
@@ -108,7 +109,7 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_INVALID_ARGUMENTS',
+              code: ErrorCode.EvalInvalidArguments,
               message: `ROUND expects 1-2 arguments, got ${args.length}`,
             },
           };
@@ -119,7 +120,7 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: `ROUND expected numbers, got ${typeof x}, ${typeof digits}`,
             },
           };
@@ -129,7 +130,7 @@ export class FunctionRegistry implements IFunctionRegistry {
       },
     });
 
-    // SUM(a, b, ...)
+    // SUM(a, b, ...) - supports arrays from wildcards
     registry.register({
       name: 'SUM',
       arity: 'variadic',
@@ -138,25 +139,141 @@ export class FunctionRegistry implements IFunctionRegistry {
           return {
             ok: false,
             error: {
-              code: 'EVAL_INVALID_ARGUMENTS',
+              code: ErrorCode.EvalInvalidArguments,
               message: 'SUM expects at least 1 argument',
             },
           };
         }
         let total = 0;
         for (const arg of args) {
-          if (typeof arg !== 'number') {
+          if (Array.isArray(arg)) {
+            for (const item of arg) {
+              if (typeof item !== 'number') {
+                return {
+                  ok: false,
+                  error: {
+                    code: ErrorCode.EvalTypeMismatch,
+                    message: `SUM expected numbers, got ${typeof item} in array`,
+                  },
+                };
+              }
+              total += item;
+            }
+          } else if (typeof arg === 'number') {
+            total += arg;
+          } else {
             return {
               ok: false,
               error: {
-                code: 'EVAL_TYPE_MISMATCH',
+                code: ErrorCode.EvalTypeMismatch,
                 message: `SUM expected numbers, got ${typeof arg}`,
               },
             };
           }
-          total += arg;
         }
         return { ok: true, value: total };
+      },
+    });
+
+    // COUNT(array) - Count items in array or arguments
+    registry.register({
+      name: 'COUNT',
+      arity: 'variadic',
+      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+        if (args.length === 0) {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalInvalidArguments,
+              message: 'COUNT expects at least 1 argument',
+            },
+          };
+        }
+        let count = 0;
+        for (const arg of args) {
+          if (Array.isArray(arg)) {
+            count += arg.length;
+          } else {
+            count += 1;
+          }
+        }
+        return { ok: true, value: count };
+      },
+    });
+
+    // AVG(array) - Average of numbers
+    registry.register({
+      name: 'AVG',
+      arity: 'variadic',
+      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+        if (args.length === 0) {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalInvalidArguments,
+              message: 'AVG expects at least 1 argument',
+            },
+          };
+        }
+        let total = 0;
+        let count = 0;
+        for (const arg of args) {
+          if (Array.isArray(arg)) {
+            for (const item of arg) {
+              if (typeof item !== 'number') {
+                return {
+                  ok: false,
+                  error: {
+                    code: ErrorCode.EvalTypeMismatch,
+                    message: `AVG expected numbers, got ${typeof item} in array`,
+                  },
+                };
+              }
+              total += item;
+              count++;
+            }
+          } else if (typeof arg === 'number') {
+            total += arg;
+            count++;
+          } else {
+            return {
+              ok: false,
+              error: {
+                code: ErrorCode.EvalTypeMismatch,
+                message: `AVG expected numbers, got ${typeof arg}`,
+              },
+            };
+          }
+        }
+        if (count === 0) {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalInvalidArguments,
+              message: 'AVG cannot compute average of empty set',
+            },
+          };
+        }
+        return { ok: true, value: total / count };
+      },
+    });
+
+    // IF(condition, trueValue, falseValue)
+    registry.register({
+      name: 'IF',
+      arity: 3,
+      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+        const [condition, trueValue, falseValue] = args;
+        if (typeof condition !== 'boolean') {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalTypeMismatch,
+              message: `IF expected boolean condition, got ${typeof condition}`,
+            },
+          };
+        }
+        return { ok: true, value: condition ? trueValue : falseValue };
       },
     });
 

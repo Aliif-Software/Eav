@@ -1,3 +1,4 @@
+import { ErrorCode } from '../constants';
 import { PrecisionMode, EvalResult, EngineValue, ValueNode } from '../core/model';
 
 export interface IPrecisionPolicy {
@@ -60,7 +61,7 @@ export class PrecisionEvaluator {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: `Cannot mix precision modes ${leftPrecision} and ${rightPrecision}`,
             },
           };

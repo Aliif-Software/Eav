@@ -2,10 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { EavSchema, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
-import {
-  EavEngineWithValidation,
-  ValidationResult,
-} from '../src/validation/engine-with-validation';
+import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
 
 describe('EavEngineWithValidation', () => {
   let engine: EavEngineWithValidation;

@@ -1,0 +1,44 @@
+// Single source of truth for AST node types
+export const AstNodeType = {
+  Literal: 'Literal',
+  Identifier: 'Identifier',
+  BinaryExpression: 'BinaryExpression',
+  MemberExpression: 'MemberExpression',
+  IndexExpression: 'IndexExpression',
+  WildcardExpression: 'WildcardExpression',
+  CallExpression: 'CallExpression',
+  ConditionalExpression: 'ConditionalExpression',
+} as const;
+
+export type AstNodeType = (typeof AstNodeType)[keyof typeof AstNodeType];
+
+// Error codes
+export const ErrorCode = {
+  CompileUndefinedIdentifier: 'COMPILE_UNDEFINED_IDENTIFIER',
+  CompileCycleDetected: 'COMPILE_CYCLE_DETECTED',
+  CompileInvalidSyntax: 'COMPILE_INVALID_SYNTAX',
+  CompileInvalidMetadata: 'COMPILE_INVALID_METADATA',
+  CompileUnsupportedOperator: 'COMPILE_UNSUPPORTED_OPERATOR',
+  EvalTypeMismatch: 'EVAL_TYPE_MISMATCH',
+  EvalDivisionByZero: 'EVAL_DIVISION_BY_ZERO',
+  EvalNullAccess: 'EVAL_NULL_ACCESS',
+  EvalOutOfBounds: 'EVAL_OUT_OF_BOUNDS',
+  EvalUndefinedRuntimeValue: 'EVAL_UNDEFINED_RUNTIME_VALUE',
+  EvalUnknownFunction: 'EVAL_UNKNOWN_FUNCTION',
+  EvalInvalidArguments: 'EVAL_INVALID_ARGUMENTS',
+  EvalDynamicCycleDetected: 'EVAL_DYNAMIC_CYCLE_DETECTED',
+} as const;
+
+export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+// Commands
+export const CommandType = {
+  SetValue: 'SET_VALUE',
+  Delete: 'DELETE',
+  Reset: 'RESET',
+  PatchMetadata: 'PATCH_METADATA',
+  AppendItem: 'APPEND_ITEM',
+  RemoveItem: 'REMOVE_ITEM',
+} as const;
+
+export type CommandType = (typeof CommandType)[keyof typeof CommandType];

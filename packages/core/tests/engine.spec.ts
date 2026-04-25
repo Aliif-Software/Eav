@@ -1,13 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
-import {
-  EavSchema,
-  SetValueCommand,
-  DeleteCommand,
-  ResetCommand,
-  PatchMetadataCommand,
-} from '../src/core/model';
+import { EavSchema, SetValueCommand, DeleteCommand, PatchMetadataCommand } from '../src/core/model';
 
 describe('EavEngine', () => {
   let engine: EavEngine;
@@ -455,13 +449,6 @@ describe('EavEngine', () => {
       const engine2 = new EavEngine();
 
       engine1.compile({});
-
-      // Register custom function on engine1 before compile
-      const customFn = {
-        name: 'CUSTOM',
-        arity: 0,
-        evaluate: () => ({ ok: true, value: 'custom' }),
-      };
 
       // Both should have built-ins
       expect(engine1.getFunctionRegistry().get('ABS')).toBeDefined();

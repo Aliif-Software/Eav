@@ -1,7 +1,6 @@
 import { Injectable, OnDestroy, Provider } from '@angular/core';
 import { EavEngine, EavSchema, ChangeSet, ActionCommand } from '@eav/core';
-import { BehaviorSubject, Observable, Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { BehaviorSubject, Subject } from 'rxjs';
 
 /**
  * Injectable service wrapping the EAV Engine for Angular. Manages engine lifecycle and exposes
@@ -90,6 +89,30 @@ export class EavEngineService implements OnDestroy {
   /** Check if engine is compiled */
   public isCompiled(): boolean {
     return this.engine !== null;
+  }
+
+  /** Append item to a collection */
+  public appendItem(collectionPath: string, overrides?: Record<string, unknown>): void {
+    if (!this.engine) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    this.engine.appendItem(collectionPath, overrides as Record<string, any>);
+  }
+
+  /** Remove item from a collection */
+  public removeItem(collectionPath: string, index: number): void {
+    if (!this.engine) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    this.engine.removeItem(collectionPath, index);
+  }
+
+  /** Evaluate visibility rules for all fields */
+  public evaluateVisibility(): Record<string, boolean> {
+    if (!this.engine) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    return this.engine.evaluateVisibility();
   }
 
   private updateState(): void {

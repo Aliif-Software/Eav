@@ -4,8 +4,6 @@ import type {
   BinaryExpressionNode,
   MemberExpressionNode,
   CallExpressionNode,
-  IndexExpressionNode,
-  WildcardExpressionNode,
 } from '../src/parser/ast';
 import { Parser } from '../src/parser/parser';
 
@@ -364,6 +362,35 @@ describe('Parser', () => {
       if (!result.ok) {
         expect(result.error.message).toContain('Dynamic indices not supported');
       }
+    });
+  });
+
+  describe('ternary operator', () => {
+    it('should parse simple ternary', () => {
+      const result = parser.parse('a > 1 ? 2 : 3');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('ConditionalExpression');
+        const node = result.node as import('../src/parser/ast').ConditionalExpressionNode;
+        expect(node.test.type).toBe('BinaryExpression');
+        expect(node.consequent.type).toBe('Literal');
+        expect(node.alternate.type).toBe('Literal');
+      }
+    });
+
+    it('should parse nested ternary', () => {
+      const result = parser.parse('a > 1 ? b > 2 ? 3 : 4 : 5');
+      expect(result.ok).toBe(true);
+    });
+
+    it('should parse ternary with expressions', () => {
+      const result = parser.parse('Price > 100 ? Price * 0.9 : Price');
+      expect(result.ok).toBe(true);
+    });
+
+    it('should reject ternary without colon', () => {
+      const result = parser.parse('a > 1 ? 2');
+      expect(result.ok).toBe(false);
     });
   });
 });

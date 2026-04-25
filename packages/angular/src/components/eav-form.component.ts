@@ -1,5 +1,4 @@
-import { CommonModule } from '@angular/common';
-import { Component, Input, OnInit, OnDestroy, Provider } from '@angular/core';
+import { Component, Input, OnInit, OnDestroy } from '@angular/core';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
@@ -12,7 +11,7 @@ import { EavFormService } from '../services/eav-form.service';
 @Component({
   selector: 'eav-form',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
+  imports: [ReactiveFormsModule],
   providers: [EavFormService],
   template: `
     <form [formGroup]="form" (ngSubmit)="onSubmit()" class="eav-form">

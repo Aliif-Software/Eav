@@ -1,9 +1,5 @@
-import {
-  ASTNode,
-  LiteralNode,
-  CallExpressionNode,
-  ParseResult,
-} from './ast';
+import { AstNodeType } from '../constants';
+import { ASTNode, LiteralNode, CallExpressionNode, ParseResult } from './ast';
 
 export class Parser {
   private input: string = '';
@@ -47,11 +43,29 @@ export class Parser {
   }
 
   // Expression parsing with operator precedence
-  // Lowest precedence: +, -
+  // Lowest precedence: ? : (ternary)
+  // Next: +, -
   // Medium precedence: *, /
   // High precedence: comparisons, member access, calls
   private parseExpression(): ASTNode {
-    return this.parseAdditive();
+    return this.parseConditional();
+  }
+
+  private parseConditional(): ASTNode {
+    let test = this.parseAdditive();
+
+    this.skipWhitespace();
+    if (this.match('?')) {
+      const consequent = this.parseConditional();
+      this.skipWhitespace();
+      if (!this.match(':')) {
+        this.error('Expected ":" in ternary expression');
+      }
+      const alternate = this.parseConditional();
+      return { type: AstNodeType.ConditionalExpression, test, consequent, alternate };
+    }
+
+    return test;
   }
 
   private parseAdditive(): ASTNode {
@@ -61,10 +75,10 @@ export class Parser {
       this.skipWhitespace();
       if (this.match('+')) {
         const right = this.parseMultiplicative();
-        left = { type: 'BinaryExpression', operator: '+', left, right };
+        left = { type: AstNodeType.BinaryExpression, operator: '+', left, right };
       } else if (this.match('-')) {
         const right = this.parseMultiplicative();
-        left = { type: 'BinaryExpression', operator: '-', left, right };
+        left = { type: AstNodeType.BinaryExpression, operator: '-', left, right };
       } else {
         break;
       }
@@ -80,10 +94,10 @@ export class Parser {
       this.skipWhitespace();
       if (this.match('*')) {
         const right = this.parseComparison();
-        left = { type: 'BinaryExpression', operator: '*', left, right };
+        left = { type: AstNodeType.BinaryExpression, operator: '*', left, right };
       } else if (this.match('/')) {
         const right = this.parseComparison();
-        left = { type: 'BinaryExpression', operator: '/', left, right };
+        left = { type: AstNodeType.BinaryExpression, operator: '/', left, right };
       } else {
         break;
       }
@@ -100,21 +114,22 @@ export class Parser {
     // Check for comparison operators
     if (this.match('==')) {
       const right = this.parsePrimary();
-      return { type: 'BinaryExpression', operator: '==', left, right };
+      return { type: AstNodeType.BinaryExpression, operator: '==', left, right };
     } else if (this.match('!=')) {
       const right = this.parsePrimary();
-      return { type: 'BinaryExpression', operator: '!=', left, right };
+      return { type: AstNodeType.BinaryExpression, operator: '!=', left, right };
     } else if (this.match('>=')) {
-      // >= is not in v0.1 spec, but let's handle it or reject
-      this.error('Operator >= not supported in v0.1');
+      const right = this.parsePrimary();
+      return { type: AstNodeType.BinaryExpression, operator: '>=', left, right };
     } else if (this.match('<=')) {
-      this.error('Operator <= not supported in v0.1');
+      const right = this.parsePrimary();
+      return { type: AstNodeType.BinaryExpression, operator: '<=', left, right };
     } else if (this.match('>')) {
       const right = this.parsePrimary();
-      return { type: 'BinaryExpression', operator: '>', left, right };
+      return { type: AstNodeType.BinaryExpression, operator: '>', left, right };
     } else if (this.match('<')) {
       const right = this.parsePrimary();
-      return { type: 'BinaryExpression', operator: '<', left, right };
+      return { type: AstNodeType.BinaryExpression, operator: '<', left, right };
     }
 
     return left;
@@ -135,17 +150,17 @@ export class Parser {
 
       // Check for boolean/null literals
       if (name === 'true') {
-        return { type: 'Literal', value: true };
+        return { type: AstNodeType.Literal, value: true };
       }
       if (name === 'false') {
-        return { type: 'Literal', value: false };
+        return { type: AstNodeType.Literal, value: false };
       }
       if (name === 'null') {
-        return { type: 'Literal', value: null };
+        return { type: AstNodeType.Literal, value: null };
       }
 
       // It's an identifier - check for member/index/wildcard access
-      let node: ASTNode = { type: 'Identifier', name };
+      let node: ASTNode = { type: AstNodeType.Identifier, name };
 
       // Chain of accesses: Price, Items[0], Items[*].Amount, etc.
       node = this.parseAccessChain(node);
@@ -195,7 +210,7 @@ export class Parser {
     // Check for empty args
     if (this.peek() === ')') {
       this.consume(')');
-      return { type: 'CallExpression', callee, args };
+      return { type: AstNodeType.CallExpression, callee, args };
     }
 
     // Parse arguments
@@ -213,7 +228,7 @@ export class Parser {
       }
     }
 
-    return { type: 'CallExpression', callee, args };
+    return { type: AstNodeType.CallExpression, callee, args };
   }
 
   private parseAccessChain(node: ASTNode): ASTNode {
@@ -224,7 +239,7 @@ export class Parser {
       if (this.match('.')) {
         this.skipWhitespace();
         const property = this.parseIdentifier();
-        node = { type: 'MemberExpression', object: node, property, optional: false };
+        node = { type: AstNodeType.MemberExpression, object: node, property, optional: false };
       }
       // Index access: [index]
       else if (this.match('[')) {
@@ -236,7 +251,7 @@ export class Parser {
           if (!this.match(']')) {
             this.error('Expected closing bracket after wildcard');
           }
-          node = { type: 'WildcardExpression', object: node };
+          node = { type: AstNodeType.WildcardExpression, object: node };
         }
         // Numeric index
         else if (this.isDigit(this.peek())) {
@@ -256,7 +271,7 @@ export class Parser {
             this.error('Expected closing bracket');
           }
 
-          node = { type: 'IndexExpression', object: node, index };
+          node = { type: AstNodeType.IndexExpression, object: node, index };
         }
         // Negative index - explicitly reject
         else if (this.peek() === '-') {
@@ -299,11 +314,9 @@ export class Parser {
   private parseNumberLiteral(): LiteralNode {
     const start = this.pos;
     let hasDot = false;
-    let hasMinus = false;
 
     // Handle negative sign
     if (this.peek() === '-') {
-      hasMinus = true;
       this.pos++;
     }
 
@@ -326,7 +339,7 @@ export class Parser {
       this.error('Invalid number literal');
     }
 
-    return { type: 'Literal', value };
+    return { type: AstNodeType.Literal, value };
   }
 
   private parseNumberString(): string {
@@ -350,7 +363,7 @@ export class Parser {
 
       if (char === quote) {
         this.pos++; // consume closing quote
-        return { type: 'Literal', value };
+        return { type: AstNodeType.Literal, value };
       }
 
       if (char === '\\') {

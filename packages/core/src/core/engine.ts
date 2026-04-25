@@ -1,7 +1,8 @@
+import { ErrorCode, CommandType } from '../constants';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
-import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
+import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
 import { InMemoryBlackboard } from './blackboard';
 import {
   IEavEngine,
@@ -301,12 +302,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   protected applyCommandWithRecomputation(command: ActionCommand): void {
     // Track pending change for context building
-    if (command.type === 'SET_VALUE') {
+    if (command.type === CommandType.SetValue) {
       this.pendingContext[command.path] = {
         kind: 'value',
         value: command.payload,
       };
-    } else if (command.type === 'PATCH_METADATA') {
+    } else if (command.type === CommandType.PatchMetadata) {
       // Recompile field with new metadata
       const existingField = this.schema[command.path] || {};
       const newField: EavField = {
@@ -327,16 +328,76 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
           value: command.payload.value,
         };
       }
+    } else if (command.type === CommandType.AppendItem) {
+      this.handleAppendItem(command);
+      // Recompute all fields that depend on this collection's wildcards
+      this.recomputeCollectionDependents(command.path);
+      return; // handleAppendItem already stages in transaction
+    } else if (command.type === CommandType.RemoveItem) {
+      this.handleRemoveItem(command);
+      // Recompute all fields that depend on this collection's wildcards
+      this.recomputeCollectionDependents(command.path);
+      return; // handleRemoveItem already stages in transaction
     }
 
     // Apply the command to transaction
     this.transactionCoordinator.applyCommand(command);
 
     // Recompute dependent fields
-    if (command.type === 'SET_VALUE' || command.type === 'PATCH_METADATA') {
+    if (command.type === CommandType.SetValue || command.type === CommandType.PatchMetadata) {
       const changedPath = command.path;
       this.recomputeDependents(changedPath);
     }
+  }
+
+  protected recomputeCollectionDependents(collectionPath: string): void {
+    // Find all fields that depend on wildcards in this collection
+    const affectedPaths: string[] = [];
+    const prefix = `${collectionPath}[`;
+
+    for (const [targetPath, compiled] of this.compiledFields) {
+      if (!compiled.ruleAST?.ok) continue;
+
+      const deps = compiled.dependencies;
+      const hasCollectionDep = deps.some((dep) => dep.startsWith(prefix));
+      if (hasCollectionDep) {
+        affectedPaths.push(targetPath);
+      }
+    }
+
+    // Get execution plan and recompute
+    if (affectedPaths.length > 0) {
+      const executionPlan = this.dependencyGraph.getExecutionPlan(affectedPaths);
+      for (const path of executionPlan) {
+        this.recomputeField(path);
+      }
+    }
+  }
+
+  protected buildEvaluationContext(path: string): Record<string, ValueNode> {
+    const context: Record<string, ValueNode> = {
+      ...this.blackboard.snapshot(),
+      ...this.pendingContext,
+    };
+
+    // If this is a collection item field (e.g., Items[0].Total),
+    // add sibling field aliases so rules can reference them by short name
+    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+    if (itemMatch) {
+      const itemPrefix = itemMatch[1]; // e.g., "Items[0]"
+      const siblingPrefix = `${itemPrefix}.`;
+
+      for (const [fullPath, node] of Object.entries(context)) {
+        if (fullPath.startsWith(siblingPrefix)) {
+          const shortName = fullPath.slice(siblingPrefix.length);
+          if (!context[shortName]) {
+            context[shortName] = node;
+          }
+        }
+      }
+    }
+
+    return context;
   }
 
   protected recomputeDependents(changedPath: string): void {
@@ -355,11 +416,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const compiled = this.compiledFields.get(path);
     if (!compiled?.ruleAST?.ok) return;
 
-    // Build context from blackboard + pending changes
-    const context: Record<string, ValueNode> = {
-      ...this.blackboard.snapshot(),
-      ...this.pendingContext,
-    };
+    // Build context from blackboard + pending changes + collection item aliases
+    const context = this.buildEvaluationContext(path);
 
     // Use precision-aware evaluator if configured
     const result = this.precisionEvaluator
@@ -464,7 +522,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (payload.rule !== undefined) {
       if (payload.rule === '' || payload.rule.trim() === '') {
         return {
-          code: 'COMPILE_INVALID_METADATA',
+          code: ErrorCode.CompileInvalidMetadata,
           message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
           path: command.path,
         };
@@ -472,7 +530,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       const parseResult = this.parser.parse(payload.rule);
       if (!parseResult.ok) {
         return {
-          code: 'COMPILE_INVALID_METADATA',
+          code: ErrorCode.CompileInvalidMetadata,
           message: `Invalid rule syntax: ${parseResult.error.message}`,
           path: command.path,
         };
@@ -483,8 +541,180 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   protected assertValidCommand(command: ActionCommand): void {
     const validationError = this.validateCommand(command);
-    if (validationError && command.type === 'PATCH_METADATA') {
+    if (validationError && command.type === CommandType.PatchMetadata) {
       throw new Error(`Invalid PATCH_METADATA: ${validationError.message}`);
+    }
+  }
+
+  evaluateVisibility(): Record<string, boolean> {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+
+    const context = this.buildEvaluationContext('');
+    const result: Record<string, boolean> = {};
+
+    for (const [path, field] of Object.entries(this.schema)) {
+      if (!field.visibility?.rule) {
+        result[path] = true;
+        continue;
+      }
+
+      const parseResult = this.parser.parse(field.visibility.rule);
+      if (!parseResult.ok) {
+        result[path] = false;
+        continue;
+      }
+
+      const evalResult = this.evaluator.evaluate(parseResult.node, context);
+      result[path] = evalResult.ok ? Boolean(evalResult.value) : false;
+    }
+
+    return result;
+  }
+
+  appendItem(collectionPath: string, overrides: Record<string, EngineValue> = {}): ChangeSet {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+
+    return this.execute([{ type: 'APPEND_ITEM', path: collectionPath, payload: overrides }]);
+  }
+
+  removeItem(collectionPath: string, index: number): ChangeSet {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+
+    return this.execute([{ type: 'REMOVE_ITEM', path: collectionPath, index }]);
+  }
+
+  protected handleAppendItem(command: AppendItemCommand): void {
+    const collectionField = this.schema[command.path];
+    if (!collectionField?.collection?.itemSchema) {
+      throw new Error(
+        `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
+      );
+    }
+
+    const nextIndex = this.getNextCollectionIndex(command.path);
+    const itemSchema = collectionField.collection.itemSchema;
+    const overrides = command.payload || {};
+
+    // Create new item fields
+    const newPaths: string[] = [];
+    for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
+      const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
+      const newField: EavField = {
+        ...fieldDef,
+        value: overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value,
+      };
+
+      this.schema[itemPath] = newField;
+      this.compileField(itemPath, newField);
+      newPaths.push(itemPath);
+    }
+
+    // Expand wildcards for all affected paths
+    this.expandCollectionWildcards(command.path);
+
+    // Initialize computed values for new fields
+    for (const path of newPaths) {
+      const compiled = this.compiledFields.get(path);
+      if (compiled?.ruleAST?.ok) {
+        this.recomputeField(path);
+      }
+    }
+
+    // Stage new values in transaction
+    for (const path of newPaths) {
+      const node = this.blackboard.get(path);
+      if (node) {
+        this.transactionCoordinator.stageNode(path, node);
+      }
+    }
+  }
+
+  protected handleRemoveItem(command: RemoveItemCommand): void {
+    const collectionField = this.schema[command.path];
+    if (!collectionField?.collection?.itemSchema) {
+      throw new Error(
+        `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
+      );
+    }
+
+    const index = command.index;
+    const itemSchema = collectionField.collection.itemSchema;
+    const removedPaths: string[] = [];
+
+    // Remove all fields for this index
+    for (const fieldName of Object.keys(itemSchema)) {
+      const itemPath = `${command.path}[${index}].${fieldName}`;
+      removedPaths.push(itemPath);
+
+      // Unregister from dependency graph
+      this.dependencyGraph.unregister(itemPath);
+
+      // Remove from compiled fields and schema
+      this.compiledFields.delete(itemPath);
+      delete this.schema[itemPath];
+
+      // Remove from blackboard
+      this.blackboard.delete(itemPath);
+    }
+
+    // Re-expand wildcards to update dependency graph
+    this.expandCollectionWildcards(command.path);
+
+    // Stage deletions in transaction
+    for (const path of removedPaths) {
+      this.transactionCoordinator.stageDeletion(path);
+    }
+  }
+
+  protected getNextCollectionIndex(collectionPath: string): number {
+    const prefix = `${collectionPath}[`;
+    let maxIndex = -1;
+
+    for (const path of Object.keys(this.schema)) {
+      if (path.startsWith(prefix)) {
+        // Match the index part after the collection path, e.g., "Items[0].Price" -> "0"
+        const remainder = path.slice(prefix.length);
+        const match = remainder.match(/^(\d+)/);
+        if (match) {
+          const idx = parseInt(match[1], 10);
+          if (idx > maxIndex) maxIndex = idx;
+        }
+      }
+    }
+
+    return maxIndex + 1;
+  }
+
+  protected expandCollectionWildcards(collectionPath: string): void {
+    const prefix = `${collectionPath}[`;
+
+    // Find all concrete paths in this collection
+    const concretePaths = new Set<string>();
+    for (const path of Object.keys(this.schema)) {
+      if (path.startsWith(prefix) && !path.includes('[*]')) {
+        concretePaths.add(path);
+      }
+    }
+
+    // Group by wildcard pattern (e.g., Items[*].Price)
+    const wildcardGroups = new Map<string, string[]>();
+    for (const path of concretePaths) {
+      const wildcardPath = path.replace(/\[\d+\]/, '[*]');
+      if (!wildcardGroups.has(wildcardPath)) {
+        wildcardGroups.set(wildcardPath, []);
+      }
+      wildcardGroups.get(wildcardPath)!.push(path);
+    }
+
+    // Expand each wildcard
+    for (const [wildcardPath, paths] of wildcardGroups) {
+      this.dependencyGraph.expandWildcard(wildcardPath, paths);
     }
   }
 

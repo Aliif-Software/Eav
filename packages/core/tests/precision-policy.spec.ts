@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+
 import { PrecisionPolicy, PrecisionEvaluator } from '../src/precision';
 
 describe('PrecisionPolicy', () => {
@@ -21,11 +22,7 @@ describe('PrecisionEvaluator', () => {
       evaluate: () => ({ ok: true, value: 42 }),
     };
     const policy = new PrecisionPolicy(true);
-    const evaluator = new PrecisionEvaluator(
-      mockEvaluator as any,
-      policy,
-      () => 'STANDARD',
-    );
+    const evaluator = new PrecisionEvaluator(mockEvaluator as any, policy, () => 'STANDARD');
 
     const result = evaluator.evaluateWithPrecision(null as any, {});
     expect(result.ok).toBe(true);

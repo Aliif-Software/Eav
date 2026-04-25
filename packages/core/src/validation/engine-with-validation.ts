@@ -1,12 +1,6 @@
-import {
-  EavSchema,
-  EavField,
-  ActionCommand,
-  ChangeSet,
-  EngineValue,
-  ValueNode,
-} from '../core/model';
+import { CommandType } from '../constants';
 import { EavEngine } from '../core/engine';
+import { EavSchema, EavField, ActionCommand, ChangeSet, EngineValue } from '../core/model';
 
 interface ValidationRule {
   path: string;
@@ -100,7 +94,7 @@ export class EavEngineWithValidation extends EavEngine {
   protected applyCommandWithRecomputation(command: ActionCommand): void {
     super.applyCommandWithRecomputation(command);
 
-    if (command.type === 'PATCH_METADATA' && command.payload.validations !== undefined) {
+    if (command.type === CommandType.PatchMetadata && command.payload.validations !== undefined) {
       const existing = this.schema[command.path] || {};
       this.updateValidationRulesForPath(command.path, {
         ...existing,
@@ -124,7 +118,9 @@ export class EavEngineWithValidation extends EavEngine {
     }
   }
 
-  private cloneValidationRules(source: Map<string, ValidationRule[]>): Map<string, ValidationRule[]> {
+  private cloneValidationRules(
+    source: Map<string, ValidationRule[]>,
+  ): Map<string, ValidationRule[]> {
     const copy = new Map<string, ValidationRule[]>();
     for (const [path, rules] of source.entries()) {
       copy.set(

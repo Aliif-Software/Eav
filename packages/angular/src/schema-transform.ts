@@ -216,7 +216,7 @@ export class SchemaTransform {
 // Helper to create canonical path from parts
 export function createCanonicalPath(parts: Array<string | number>): string {
   return parts
-    .map((part, index) => {
+    .map((part, _index) => {
       if (typeof part === 'number') {
         // Previous part should use bracket notation
         return `[${part}]`;

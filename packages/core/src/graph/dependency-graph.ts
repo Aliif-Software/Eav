@@ -268,7 +268,7 @@ export class DependencyGraph implements IDependencyGraph {
 export function extractDependencies(ast: ASTNode): string[] {
   const deps = new Set<string>();
 
-  const extract = (node: ASTNode, currentPath: string = ''): void => {
+  const extract = (node: ASTNode, _currentPath: string = ''): void => {
     switch (node.type) {
       case 'Identifier':
         deps.add(node.name);
@@ -295,6 +295,12 @@ export function extractDependencies(ast: ASTNode): string[] {
       case 'BinaryExpression':
         extract(node.left);
         extract(node.right);
+        break;
+
+      case 'ConditionalExpression':
+        extract(node.test);
+        extract(node.consequent);
+        extract(node.alternate);
         break;
 
       case 'CallExpression':

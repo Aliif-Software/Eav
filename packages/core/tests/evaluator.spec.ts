@@ -342,4 +342,133 @@ describe('Evaluator', () => {
       }
     });
   });
+
+  describe('ternary operator', () => {
+    it('should evaluate true branch', () => {
+      const parseResult = parser.parse('Price > 100 ? 10 : 20');
+      const context = createContext({ Price: 150 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 10 });
+      }
+    });
+
+    it('should evaluate false branch', () => {
+      const parseResult = parser.parse('Price > 100 ? 10 : 20');
+      const context = createContext({ Price: 50 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 20 });
+      }
+    });
+
+    it('should evaluate nested ternary', () => {
+      const parseResult = parser.parse('a > 1 ? b > 2 ? 30 : 40 : 50');
+      const context = createContext({ a: 2, b: 3 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 30 });
+      }
+    });
+
+    it('should support expressions in branches', () => {
+      const parseResult = parser.parse('Price > 100 ? Price * 0.9 : Price');
+      const context = createContext({ Price: 200 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 180 });
+      }
+    });
+
+    it('should propagate undefined from test', () => {
+      const parseResult = parser.parse('A > 1 ? 10 : 20');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+        }
+      }
+    });
+  });
+
+  describe('built-in functions', () => {
+    it('should evaluate IF with true condition', () => {
+      const parseResult = parser.parse('IF(Price > 100, 10, 20)');
+      const context = createContext({ Price: 150 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 10 });
+      }
+    });
+
+    it('should evaluate IF with false condition', () => {
+      const parseResult = parser.parse('IF(Price > 100, 10, 20)');
+      const context = createContext({ Price: 50 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 20 });
+      }
+    });
+
+    it('should reject IF with non-boolean condition', () => {
+      const parseResult = parser.parse('IF(Price, 10, 20)');
+      const context = createContext({ Price: 50 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+
+    it('should evaluate COUNT with numbers', () => {
+      const parseResult = parser.parse('COUNT(1, 2, 3)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 3 });
+      }
+    });
+
+    it('should evaluate COUNT with arrays', () => {
+      const parseResult = parser.parse('COUNT(Items)');
+      const context = createContext({ Items: [1, 2, 3, 4, 5] });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 5 });
+      }
+    });
+
+    it('should evaluate AVG', () => {
+      const parseResult = parser.parse('AVG(10, 20, 30)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 20 });
+      }
+    });
+
+    it('should reject AVG with non-numbers', () => {
+      const parseResult = parser.parse('AVG(10, "bad", 30)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+  });
 });

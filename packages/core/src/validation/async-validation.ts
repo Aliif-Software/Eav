@@ -1,3 +1,4 @@
+import { CommandType } from '../constants';
 import { ActionCommand, EngineValue } from '../core/model';
 import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
 
@@ -184,7 +185,7 @@ export class AsyncValidationService {
   ): (command: ActionCommand) => Promise<ReturnType<EavEngineWithValidation['dispatch']>> {
     return async (command: ActionCommand) => {
       // Cancel any async validation for this path before dispatch
-      if (command.type === 'SET_VALUE') {
+      if (command.type === CommandType.SetValue) {
         this.cancelPendingValidation(command.path);
       }
 

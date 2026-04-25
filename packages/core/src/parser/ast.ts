@@ -12,7 +12,7 @@ export interface IdentifierNode {
 
 export interface BinaryExpressionNode {
   type: 'BinaryExpression';
-  operator: '+' | '-' | '*' | '/' | '>' | '<' | '==' | '!=';
+  operator: '+' | '-' | '*' | '/' | '>' | '<' | '>=' | '<=' | '==' | '!=';
   left: ASTNode;
   right: ASTNode;
 }
@@ -41,6 +41,13 @@ export interface CallExpressionNode {
   args: ASTNode[];
 }
 
+export interface ConditionalExpressionNode {
+  type: 'ConditionalExpression';
+  test: ASTNode;
+  consequent: ASTNode;
+  alternate: ASTNode;
+}
+
 export type ASTNode =
   | LiteralNode
   | IdentifierNode
@@ -48,7 +55,8 @@ export type ASTNode =
   | MemberExpressionNode
   | IndexExpressionNode
   | WildcardExpressionNode
-  | CallExpressionNode;
+  | CallExpressionNode
+  | ConditionalExpressionNode;
 
 // Parse result type
 export interface ParseError {
