@@ -1,4 +1,4 @@
-import { EvalResult, EngineValue, EvalError, ValueNode } from '../core/model';
+import { EvalResult, EngineValue, ValueNode } from '../core/model';
 import { IFunctionRegistry } from '../core/registry';
 import {
   ASTNode,

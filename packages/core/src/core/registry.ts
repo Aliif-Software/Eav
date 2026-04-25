@@ -99,22 +99,64 @@ export class FunctionRegistry implements IFunctionRegistry {
       },
     });
 
-    // ROUND(x)
+    // ROUND(x, digits?)
     registry.register({
       name: 'ROUND',
-      arity: 1,
+      arity: 'variadic',
       evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+        if (args.length === 0 || args.length > 2) {
+          return {
+            ok: false,
+            error: {
+              code: 'EVAL_INVALID_ARGUMENTS',
+              message: `ROUND expects 1-2 arguments, got ${args.length}`,
+            },
+          };
+        }
         const x = args[0];
-        if (typeof x !== 'number') {
+        const digits = args.length === 2 ? args[1] : 0;
+        if (typeof x !== 'number' || typeof digits !== 'number') {
           return {
             ok: false,
             error: {
               code: 'EVAL_TYPE_MISMATCH',
-              message: `ROUND expected number, got ${typeof x}`,
+              message: `ROUND expected numbers, got ${typeof x}, ${typeof digits}`,
             },
           };
         }
-        return { ok: true, value: Math.round(x) };
+        const factor = Math.pow(10, digits);
+        return { ok: true, value: Math.round(x * factor) / factor };
+      },
+    });
+
+    // SUM(a, b, ...)
+    registry.register({
+      name: 'SUM',
+      arity: 'variadic',
+      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+        if (args.length === 0) {
+          return {
+            ok: false,
+            error: {
+              code: 'EVAL_INVALID_ARGUMENTS',
+              message: 'SUM expects at least 1 argument',
+            },
+          };
+        }
+        let total = 0;
+        for (const arg of args) {
+          if (typeof arg !== 'number') {
+            return {
+              ok: false,
+              error: {
+                code: 'EVAL_TYPE_MISMATCH',
+                message: `SUM expected numbers, got ${typeof arg}`,
+              },
+            };
+          }
+          total += arg;
+        }
+        return { ok: true, value: total };
       },
     });
 

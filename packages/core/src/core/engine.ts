@@ -1,4 +1,5 @@
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
 import { InMemoryBlackboard } from './blackboard';
@@ -14,7 +15,6 @@ import {
   ValueNode,
   EvalError,
   PatchMetadataCommand,
-  EngineValue,
 } from './model';
 import { IBlackboard } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
@@ -34,23 +34,25 @@ interface EngineStateBackup {
 }
 
 export class EavEngine implements IEavEngine, IExecutionEngine {
-  private blackboard: IBlackboard;
-  private transactionCoordinator: TransactionCoordinator;
-  private functionRegistry: IFunctionRegistry;
-  private schema: EavSchema = {};
-  private compiled = false;
-  private listeners: Set<(cs: ChangeSet) => void> = new Set();
-  private plugins: EavPlugin[] = [];
-  private pluginContexts: Map<EavPlugin, EngineContext> = new Map();
+  protected blackboard: IBlackboard;
+  protected transactionCoordinator: TransactionCoordinator;
+  protected functionRegistry: IFunctionRegistry;
+  protected schema: EavSchema = {};
+  protected compiled = false;
+  protected listeners: Set<(cs: ChangeSet) => void> = new Set();
+  protected plugins: EavPlugin[] = [];
+  protected pluginContexts: Map<EavPlugin, EngineContext> = new Map();
 
   // Rule engine components
-  private parser: Parser;
-  private evaluator: Evaluator;
-  private dependencyGraph: DependencyGraph;
-  private compiledFields: Map<string, CompiledField> = new Map();
+  protected parser: Parser;
+  protected evaluator: Evaluator;
+  protected dependencyGraph: DependencyGraph;
+  protected compiledFields: Map<string, CompiledField> = new Map();
+  protected precisionPolicy: PrecisionPolicy | null = null;
+  protected precisionEvaluator: PrecisionEvaluator | null = null;
 
   // Track pending changes during transaction for recomputation
-  private pendingContext: Record<string, ValueNode> = {};
+  protected pendingContext: Record<string, ValueNode> = {};
 
   constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
     this.blackboard = blackboard || new InMemoryBlackboard();
@@ -94,6 +96,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
     // Initialize computed values
     this.initializeComputedValues();
+
+    // Initialize precision policy if any field has precision
+    this.initializePrecision();
 
     this.compiled = true;
   }
@@ -205,7 +210,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.clearState();
   }
 
-  private clearState(): void {
+  protected clearState(): void {
     // Clear blackboard
     const snapshot = this.blackboard.snapshot();
     for (const path of Object.keys(snapshot)) {
@@ -218,7 +223,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.pendingContext = {};
   }
 
-  private compileField(path: string, field: EavField, initializeValue: boolean = true): void {
+  protected compileField(path: string, field: EavField, initializeValue: boolean = true): void {
     const compiled: CompiledField = {
       path,
       field,
@@ -248,7 +253,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private recompileField(path: string, field: EavField): void {
+  protected recompileField(path: string, field: EavField): void {
     // Remove existing dependencies for this field
     this.dependencyGraph.unregister(path);
 
@@ -264,7 +269,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private initializeComputedValues(): void {
+  protected initializeComputedValues(): void {
     // Compute values for all fields with rules
     const fieldsWithRules = Array.from(this.compiledFields.values()).filter((f) => f.ruleAST?.ok);
 
@@ -280,7 +285,21 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private applyCommandWithRecomputation(command: ActionCommand): void {
+  protected initializePrecision(): void {
+    const hasPrecision = Array.from(this.compiledFields.values()).some(
+      (f) => f.field.precision !== undefined,
+    );
+    if (hasPrecision) {
+      this.precisionPolicy = new PrecisionPolicy(true);
+      this.precisionEvaluator = new PrecisionEvaluator(
+        this.evaluator,
+        this.precisionPolicy,
+        (path) => this.compiledFields.get(path)?.field.precision,
+      );
+    }
+  }
+
+  protected applyCommandWithRecomputation(command: ActionCommand): void {
     // Track pending change for context building
     if (command.type === 'SET_VALUE') {
       this.pendingContext[command.path] = {
@@ -320,7 +339,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private recomputeDependents(changedPath: string): void {
+  protected recomputeDependents(changedPath: string): void {
     // Get execution plan for changed path
     const executionPlan = this.dependencyGraph.getExecutionPlan([changedPath]);
 
@@ -332,7 +351,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private recomputeField(path: string): void {
+  protected recomputeField(path: string): void {
     const compiled = this.compiledFields.get(path);
     if (!compiled?.ruleAST?.ok) return;
 
@@ -342,7 +361,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       ...this.pendingContext,
     };
 
-    const result = this.evaluator.evaluate(compiled.ruleAST.node, context);
+    // Use precision-aware evaluator if configured
+    const result = this.precisionEvaluator
+      ? this.precisionEvaluator.evaluateWithPrecision(compiled.ruleAST.node, context)
+      : this.evaluator.evaluate(compiled.ruleAST.node, context);
 
     // Update pending context so subsequent recomputations see this value
     if (result.ok) {
@@ -364,7 +386,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private createStateBackup(): EngineStateBackup {
+  protected createStateBackup(): EngineStateBackup {
     const schemaCopy: EavSchema = {};
     for (const [path, field] of Object.entries(this.schema)) {
       schemaCopy[path] = { ...field };
@@ -382,7 +404,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     };
   }
 
-  private restoreStateBackup(backup: EngineStateBackup): void {
+  protected restoreStateBackup(backup: EngineStateBackup): void {
     const restoredSchema: EavSchema = {};
     for (const [path, field] of Object.entries(backup.schema)) {
       restoredSchema[path] = { ...field };
@@ -398,7 +420,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.dependencyGraph = backup.dependencyGraph.clone();
   }
 
-  private cloneCompiledField(compiled: CompiledField): CompiledField {
+  protected cloneCompiledField(compiled: CompiledField): CompiledField {
     const copy: CompiledField = {
       path: compiled.path,
       field: { ...compiled.field },
@@ -412,7 +434,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return copy;
   }
 
-  private validateSchema(schema: EavSchema): void {
+  protected validateSchema(schema: EavSchema): void {
     for (const [path, field] of Object.entries(schema)) {
       if (field.rule !== undefined) {
         if (field.rule === '' || field.rule.trim() === '') {
@@ -428,7 +450,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private validateCommand(command: ActionCommand): EvalError | null {
+  protected validateCommand(command: ActionCommand): EvalError | null {
     switch (command.type) {
       case 'PATCH_METADATA':
         return this.validatePatchMetadata(command);
@@ -437,7 +459,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private validatePatchMetadata(command: PatchMetadataCommand): EvalError | null {
+  protected validatePatchMetadata(command: PatchMetadataCommand): EvalError | null {
     const { payload } = command;
     if (payload.rule !== undefined) {
       if (payload.rule === '' || payload.rule.trim() === '') {
@@ -459,14 +481,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return null;
   }
 
-  private assertValidCommand(command: ActionCommand): void {
+  protected assertValidCommand(command: ActionCommand): void {
     const validationError = this.validateCommand(command);
     if (validationError && command.type === 'PATCH_METADATA') {
       throw new Error(`Invalid PATCH_METADATA: ${validationError.message}`);
     }
   }
 
-  private emit(changeSet: ChangeSet): void {
+  protected emit(changeSet: ChangeSet): void {
     for (const listener of this.listeners) {
       try {
         listener(changeSet);
@@ -476,7 +498,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private generateTransactionId(): string {
+  protected generateTransactionId(): string {
     return `txn-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
   }
 

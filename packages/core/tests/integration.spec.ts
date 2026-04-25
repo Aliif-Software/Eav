@@ -166,20 +166,26 @@ describe('E2E Integration', () => {
   describe('Precision Policy Integration', () => {
     it('should enforce precision without promotion', () => {
       const policy = new PrecisionPolicy(false);
-
-      // Same precision should work
       expect(policy.getResultPrecision('STANDARD', 'STANDARD')).toBe('STANDARD');
-
-      // Mixed precision should fail
       expect(policy.getResultPrecision('STANDARD', 'DECIMAL')).toBeNull();
     });
 
     it('should promote precision when enabled', () => {
       const policy = new PrecisionPolicy(true);
-
-      // Should promote to higher precision
       expect(policy.getResultPrecision('STANDARD', 'DECIMAL')).toBe('DECIMAL');
       expect(policy.getResultPrecision('DECIMAL', 'SCIENTIFIC')).toBe('SCIENTIFIC');
+    });
+
+    it('should wire precision into engine evaluation', () => {
+      const schema: EavSchema = {
+        Price: { value: 10.5, precision: 'DECIMAL' },
+        Tax: { value: 0.08, precision: 'DECIMAL' },
+        Total: { rule: 'Price * (1 + Tax)', precision: 'DECIMAL' },
+      };
+
+      engine.compile(schema);
+      const state = engine.getBlackboard().snapshot();
+      expect(state['Total']?.kind).toBe('value');
     });
   });
 

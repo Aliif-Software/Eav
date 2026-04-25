@@ -1,5 +1,5 @@
 import { Injectable, OnDestroy } from '@angular/core';
-import { FormGroup, FormControl, AbstractControl } from '@angular/forms';
+import { FormGroup, FormControl, AbstractControl, Validators } from '@angular/forms';
 import { EavField } from '@eav/core';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
@@ -174,9 +174,80 @@ export class EavFormService implements OnDestroy {
   }
 
   private createValidator(validation: { rule: string; message: string }): any {
-    // Simplified validator mapping
-    // In real implementation, parse the rule and return appropriate validator
-    return () => null;
+    const rule = validation.rule.trim();
+
+    // Map common EAV validation rules to Angular validators
+    // required
+    if (rule === 'required') {
+      return Validators.required;
+    }
+
+    // email
+    if (rule === 'email') {
+      return Validators.email;
+    }
+
+    // min: value >= N  or  value > N
+    const minMatch = rule.match(/^value\s*>=?\s*(\d+(?:\.\d+)?)$/);
+    if (minMatch) {
+      return Validators.min(Number(minMatch[1]));
+    }
+
+    // max: value <= N  or  value < N
+    const maxMatch = rule.match(/^value\s*<=?\s*(\d+(?:\.\d+)?)$/);
+    if (maxMatch) {
+      return Validators.max(Number(maxMatch[1]));
+    }
+
+    // minLength: length >= N
+    const minLenMatch = rule.match(/^length\s*>=?\s*(\d+)$/);
+    if (minLenMatch) {
+      return Validators.minLength(Number(minLenMatch[1]));
+    }
+
+    // maxLength: length <= N
+    const maxLenMatch = rule.match(/^length\s*<=?\s*(\d+)$/);
+    if (maxLenMatch) {
+      return Validators.maxLength(Number(maxLenMatch[1]));
+    }
+
+    const patternMatch = rule.match(/^matches\s*\(\s*['"`](.+?)['"`]\s*\)$/);
+    if (patternMatch && patternMatch[1]) {
+      return Validators.pattern(new RegExp(patternMatch[1]));
+    }
+
+    const comparisonMatch = rule.match(/^(\w+)\s*(>=|<=|>|<)\s*(.+)$/);
+    if (comparisonMatch) {
+      const operator = comparisonMatch[2];
+      const rawValue = comparisonMatch[3];
+      if (!rawValue) return Validators.nullValidator;
+      const compareValue = isNaN(Number(rawValue)) ? rawValue : Number(rawValue);
+
+      return (control: AbstractControl) => {
+        if (!control.value) return null;
+        let valid = false;
+        const value = control.value;
+
+        switch (operator) {
+          case '>':
+            valid = value > compareValue;
+            break;
+          case '>=':
+            valid = value >= compareValue;
+            break;
+          case '<':
+            valid = value < compareValue;
+            break;
+          case '<=':
+            valid = value <= compareValue;
+            break;
+        }
+
+        return valid ? null : { eav: { message: validation.message, rule } };
+      };
+    }
+
+    return Validators.nullValidator;
   }
 
   private syncToEngine(values: Record<string, unknown>): void {
@@ -192,8 +263,17 @@ export class EavFormService implements OnDestroy {
   private syncFromEngine(): void {
     if (!this.formGroup) return;
 
-    // Update computed field values in form (if needed)
-    // Most computed fields are display-only, so this might not be necessary
+    // Update any form controls that correspond to computed fields
+    // (fields with both a rule and an initial value)
+    for (const [safeKey, canonicalPath] of this.safeKeyToCanonical) {
+      const control = this.formGroup.get(safeKey);
+      if (!control) continue;
+
+      const currentValue = this.engineService.getValue(canonicalPath);
+      if (currentValue !== undefined && currentValue !== control.value) {
+        control.setValue(currentValue, { emitEvent: false });
+      }
+    }
   }
 
   ngOnDestroy(): void {

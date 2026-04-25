@@ -6,6 +6,7 @@ import { takeUntil } from 'rxjs/operators';
 
 import { NgEavField } from '../schema-transform';
 import { EavFormService } from '../services/eav-form.service';
+import { EavEngineService } from '../services/eav-engine.service';
 
 /** Dynamic form field component with daisyUI styling. Renders appropriate input based on field type. */
 @Component({
@@ -142,13 +143,17 @@ export class EavFieldComponent implements OnInit, OnDestroy {
   computedValue: unknown;
   private destroy$ = new Subject<void>();
 
-  constructor(private formService: EavFormService) {}
+  constructor(
+    private formService: EavFormService,
+    private engineService: EavEngineService,
+  ) {}
 
   ngOnInit(): void {
     if (this.field.rule) {
-      // Computed field - subscribe to changes
-      // In real implementation, this would subscribe to engine state
       this.computedValue = this.formService.getFieldValue(this.fieldName);
+      this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+        this.computedValue = this.formService.getFieldValue(this.fieldName);
+      });
     }
   }
 

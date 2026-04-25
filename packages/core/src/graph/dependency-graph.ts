@@ -1,11 +1,4 @@
-import {
-  ASTNode,
-  IdentifierNode,
-  MemberExpressionNode,
-  IndexExpressionNode,
-  WildcardExpressionNode,
-  CallExpressionNode,
-} from '../parser/ast';
+import { ASTNode } from '../parser/ast';
 
 export interface IDependencyGraph {
   register(target: string, dependencies: string[]): void;
