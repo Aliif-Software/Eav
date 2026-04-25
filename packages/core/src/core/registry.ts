@@ -263,7 +263,9 @@ export class FunctionRegistry implements IFunctionRegistry {
       name: 'IF',
       arity: 3,
       evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-        const [condition, trueValue, falseValue] = args;
+        const condition = args[0]!;
+        const trueValue = args[1]!;
+        const falseValue = args[2]!;
         if (typeof condition !== 'boolean') {
           return {
             ok: false,

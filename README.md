@@ -12,8 +12,12 @@ This separation is a deliberate decision to keep core stable, portable, and adap
 
 ## Workspace packages
 
+### Libraries
 - `packages/core` -> `@eav/core`
 - `packages/angular` -> `@eav/angular`
+
+### Demo Apps
+- `apps/angular/invoice-demo` -> Angular invoice form demo
 
 ## Monorepo commands
 
@@ -21,3 +25,112 @@ This separation is a deliberate decision to keep core stable, portable, and adap
 - `pnpm run test` - run package tests
 - `pnpm run build` - build all packages
 
+## Running the Angular Invoice Demo
+
+A complete invoice form demo is available in `apps/angular/invoice-demo`. It showcases:
+
+- Dynamic collections (add/remove line items)
+- Computed fields (line totals, subtotals, tax, total)
+- Conditional visibility (discount field only shows when subtotal > $1000)
+- Real-time validation
+
+### Prerequisites
+
+```bash
+# Install dependencies (from repo root)
+pnpm install
+```
+
+### Serve the demo
+
+```bash
+cd apps/angular/invoice-demo
+pnpm run start
+# or
+npx ng serve --open
+```
+
+The app will be served at `http://localhost:4200`.
+
+### Build the demo
+
+```bash
+cd apps/angular/invoice-demo
+pnpm run build
+```
+
+Output goes to `apps/angular/invoice-demo/dist/invoice-demo/`.
+
+## Demo Features
+
+The invoice demo uses the full EAV stack:
+
+```typescript
+// apps/angular/invoice-demo/src/app/app.component.ts
+import { InvoiceDemoComponent } from '@eav/angular/runtime';
+```
+
+**Schema features demonstrated:**
+- `collection` - Dynamic line items with `appendItem()` / `removeItem()`
+- `rule` - Computed fields like `quantity * unitPrice`
+- `visibility` - Conditional display based on engine state
+- `validations` - Required fields, email format, min/max values
+- Built-in functions: `SUM()`, `COUNT()`, `IF()`, `AVG()`
+
+**Angular features demonstrated:**
+- `eav-form` - Host component with reactive forms
+- `eav-field` - Dynamic input rendering (text, number, email, computed)
+- `eav-collection` - Add/remove items with `@for` control flow
+- `eavVisibility` - Directive for conditional show/hide
+
+## Development
+
+### Adding packages to the demo
+
+The demo app is part of the pnpm workspace, so `@eav/core` and `@eav/angular` are already linked:
+
+```json
+// apps/angular/invoice-demo/package.json
+{
+  "dependencies": {
+    "@eav/angular": "workspace:*",
+    "@eav/core": "workspace:*"
+  }
+}
+```
+
+Changes to the library packages are immediately reflected in the demo (no rebuild needed thanks to Vite).
+
+### Hot reload
+
+The Angular dev server (`ng serve`) watches for file changes and reloads automatically. This includes:
+- Changes in `apps/angular/invoice-demo/src/`
+- Changes in `packages/angular/src/` (via workspace link)
+- Changes in `packages/core/src/` (via workspace link)
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│  apps/                                          │
+│  ├─ angular/                                    │
+│  │  └─ invoice-demo/    # Angular CLI app       │
+│  │                      # Invoice form demo     │
+│  │                                              │
+│  ├─ react/              # (future demos)        │
+│  └─ vue/                # (future demos)        │
+├─────────────────────────────────────────────────┤
+│  packages/                                      │
+│  ├─ angular/                                    │
+│  │  ├─ Schema transform                         │
+│  │  ├─ Components (eav-form, eav-field, etc.)   │
+│  │  ├─ Directives (eavVisibility)               │
+│  │  └─ Services (EavEngineService, etc.)        │
+│  │                                              │
+│  └─ core/                                       │
+│     ├─ Parser & Evaluator                       │
+│     ├─ Engine (transactions, recomputation)     │
+│     ├─ Built-in functions (SUM, COUNT, etc.)    │
+│     └─ Dynamic arrays (appendItem, removeItem)  │
+└─────────────────────────────────────────────────┘
+```

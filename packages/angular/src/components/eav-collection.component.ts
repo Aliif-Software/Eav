@@ -98,7 +98,7 @@ import { EavFormService } from '../services/eav-form.service';
 export class EavCollectionComponent implements OnInit, OnDestroy {
   @Input() field!: NgEavField;
   @Input() collectionPath!: string;
-  @Input() form!: FormGroup;
+  @Input() form?: FormGroup;
 
   items: Array<Record<string, unknown>> = [];
   canAdd = true;
@@ -146,7 +146,7 @@ export class EavCollectionComponent implements OnInit, OnDestroy {
         // After prefix "Items[", remainder is like "0].Price"
         const remainder = path.slice(prefix.length);
         const match = remainder.match(/^(\d+)/);
-        if (match) {
+        if (match && match[1]) {
           indices.add(parseInt(match[1], 10));
         }
       }

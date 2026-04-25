@@ -32,7 +32,7 @@ export const invoiceSchema: NgEavSchema = {
     },
     invoiceDate: {
       type: 'text',
-      value: new Date().toISOString().split('T')[0],
+      value: new Date().toISOString().split('T')[0] ?? '',
       ui: {
         label: 'Invoice Date',
       },

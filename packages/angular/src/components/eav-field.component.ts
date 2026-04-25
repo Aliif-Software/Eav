@@ -141,7 +141,7 @@ import { EavFormService } from '../services/eav-form.service';
 export class EavFieldComponent implements OnInit, OnDestroy {
   @Input() fieldName!: string;
   @Input() field!: NgEavField;
-  @Input() form!: FormGroup;
+  @Input() form?: FormGroup;
 
   computedValue: unknown;
   private destroy$ = new Subject<void>();
@@ -150,6 +150,10 @@ export class EavFieldComponent implements OnInit, OnDestroy {
     private formService: EavFormService,
     private engineService: EavEngineService,
   ) {}
+
+  private getForm(): FormGroup | null {
+    return this.form ?? this.formService.getForm();
+  }
 
   ngOnInit(): void {
     if (this.field.rule) {

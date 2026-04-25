@@ -16,6 +16,9 @@ import {
   ValueNode,
   EvalError,
   PatchMetadataCommand,
+  EngineValue,
+  AppendItemCommand,
+  RemoveItemCommand,
 } from './model';
 import { IBlackboard } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
@@ -605,10 +608,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const newPaths: string[] = [];
     for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
       const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
-      const newField: EavField = {
-        ...fieldDef,
-        value: overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value,
-      };
+      const newValue = overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value;
+      const newField: EavField = { ...fieldDef };
+      if (newValue !== undefined) {
+        newField.value = newValue;
+      }
 
       this.schema[itemPath] = newField;
       this.compileField(itemPath, newField);
@@ -681,7 +685,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         // Match the index part after the collection path, e.g., "Items[0].Price" -> "0"
         const remainder = path.slice(prefix.length);
         const match = remainder.match(/^(\d+)/);
-        if (match) {
+        if (match && match[1]) {
           const idx = parseInt(match[1], 10);
           if (idx > maxIndex) maxIndex = idx;
         }

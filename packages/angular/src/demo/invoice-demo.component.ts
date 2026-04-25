@@ -38,16 +38,8 @@ import { invoiceSchema } from './invoice.schema';
           <div class="card-body">
             <h2 class="card-title text-xl mb-4">Customer Information</h2>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <eav-field
-                fieldName="customerName"
-                [field]="schema.fields['customerName']"
-                [form]="form"
-              />
-              <eav-field
-                fieldName="customerEmail"
-                [field]="schema.fields['customerEmail']"
-                [form]="form"
-              />
+              <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
+              <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
             </div>
           </div>
         </div>
@@ -56,7 +48,7 @@ import { invoiceSchema } from './invoice.schema';
         <div class="card bg-base-100 shadow-xl">
           <div class="card-body">
             <h2 class="card-title text-xl mb-4">Line Items</h2>
-            <eav-collection [field]="schema.fields['items']" collectionPath="items" [form]="form" />
+            <eav-collection [field]="schema.fields['items']" collectionPath="items" />
           </div>
         </div>
 
@@ -114,7 +106,4 @@ export class InvoiceDemoComponent {
   taxableAmount = 1125.0;
   taxAmount = 90.0;
   total = 1215.0;
-
-  // Placeholder form for type compatibility
-  form = {} as any;
 }
