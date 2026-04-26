@@ -1,8 +1,7 @@
 import { DecimalPipe, PercentPipe, KeyValuePipe } from '@angular/common';
-import { Component, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
+import { Component, OnInit, ChangeDetectionStrategy, computed, inject } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { toSignal } from '@angular/core/rxjs-interop';
 
 import { EavCollectionComponent } from '../components/eav-collection.component';
 import { EavFieldComponent } from '../components/eav-field.component';
@@ -19,6 +18,7 @@ import { invoiceSchema } from './invoice.schema';
 @Component({
   selector: 'eav-invoice-demo',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     ReactiveFormsModule,
     DecimalPipe,
@@ -95,13 +95,13 @@ import { invoiceSchema } from './invoice.schema';
               >Engine Blackboard (Internal State)</span
             >
             <span class="badge badge-ghost badge-xs"
-              >{{ (engineState | keyvalue).length }} nodes</span
+              >{{ (engineState() | keyvalue).length }} nodes</span
             >
           </div>
           <div
             class="p-4 grid grid-cols-2 md:grid-cols-4 gap-2 max-h-60 overflow-y-auto font-mono text-[10px]"
           >
-            @for (item of engineState | keyvalue; track item.key) {
+            @for (item of engineState() | keyvalue; track item.key) {
               <div class="flex flex-col p-2 bg-base-100 rounded border border-base-content/5">
                 <span class="opacity-40 truncate" [title]="item.key">{{ item.key }}</span>
                 <span class="font-bold text-primary truncate" [title]="getNodeValue(item.value)">{{
@@ -185,7 +185,7 @@ import { invoiceSchema } from './invoice.schema';
               <div class="p-5 space-y-4">
                 <div class="flex justify-between items-center text-xs">
                   <span class="opacity-50 font-bold uppercase tracking-wider">Subtotal</span>
-                  <span class="font-mono font-bold text-sm">{{ subtotal | number: '1.2-2' }}</span>
+                  <span class="font-mono font-bold text-sm">{{ subtotal() | number: '1.2-2' }}</span>
                 </div>
 
                 <div
@@ -197,10 +197,10 @@ import { invoiceSchema } from './invoice.schema';
                   >
                     <div class="flex flex-col">
                       <span class="font-black uppercase text-[10px]">Loyalty Discount</span>
-                      <span class="opacity-70">{{ discountRate | percent: '1.0-0' }} Applied</span>
+                      <span class="opacity-70">{{ discountRate() | percent: '1.0-0' }} Applied</span>
                     </div>
                     <span class="font-mono font-black text-sm"
-                      >-{{ discountAmount | number: '1.2-2' }}</span
+                      >-{{ discountAmount() | number: '1.2-2' }}</span
                     >
                   </div>
                 </div>
@@ -210,14 +210,14 @@ import { invoiceSchema } from './invoice.schema';
                 <div class="flex justify-between items-center text-xs">
                   <span class="opacity-50 font-bold uppercase tracking-wider">Taxable</span>
                   <span class="font-mono font-bold text-sm">{{
-                    taxableAmount | number: '1.2-2'
+                    taxableAmount() | number: '1.2-2'
                   }}</span>
                 </div>
 
                 <div class="flex justify-between items-center text-xs">
                   <span class="opacity-50 font-bold uppercase tracking-wider">Tax (8%)</span>
                   <span class="font-mono text-error font-bold text-sm">{{
-                    taxAmount | number: '1.2-2'
+                    taxAmount() | number: '1.2-2'
                   }}</span>
                 </div>
 
@@ -228,7 +228,7 @@ import { invoiceSchema } from './invoice.schema';
                         >Total Amount</span
                       >
                       <div class="text-3xl font-black text-primary tracking-tighter">
-                        {{ total | number: '1.2-2' }}
+                        {{ total() | number: '1.2-2' }}
                       </div>
                     </div>
                     <div class="text-right">
@@ -257,36 +257,43 @@ import { invoiceSchema } from './invoice.schema';
     </div>
   `,
 })
-export class InvoiceDemoComponent implements OnInit, OnDestroy {
+export class InvoiceDemoComponent implements OnInit {
   schema = invoiceSchema;
   showBlackboard = false;
-  engineState: Record<string, unknown> = {};
 
-  private destroy$ = new Subject<void>();
+  private engineService = inject(EavEngineService);
 
-  subtotal = 0;
-  discountRate = 0;
-  discountAmount = 0;
-  taxableAmount = 0;
-  taxAmount = 0;
-  total = 0;
+  engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
-  constructor(
-    private engineService: EavEngineService,
-    private cdr: ChangeDetectorRef,
-  ) {}
+  subtotal = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('subtotal') as number) || 0;
+  });
+  discountRate = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('discountRate') as number) || 0;
+  });
+  discountAmount = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('discountAmount') as number) || 0;
+  });
+  taxableAmount = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('taxableAmount') as number) || 0;
+  });
+  taxAmount = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('taxAmount') as number) || 0;
+  });
+  total = computed(() => {
+    this.engineState();
+    return (this.engineService.getValue('total') as number) || 0;
+  });
+
+
 
   ngOnInit(): void {
-    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe((state) => {
-      this.engineState = state;
-      this.subtotal = (this.engineService.getValue('subtotal') as number) || 0;
-      this.discountRate = (this.engineService.getValue('discountRate') as number) || 0;
-      this.discountAmount = (this.engineService.getValue('discountAmount') as number) || 0;
-      this.taxableAmount = (this.engineService.getValue('taxableAmount') as number) || 0;
-      this.taxAmount = (this.engineService.getValue('taxAmount') as number) || 0;
-      this.total = (this.engineService.getValue('total') as number) || 0;
-      this.cdr.markForCheck();
-    });
+    // Initialized by default via signals
   }
 
   getNodeValue(node: unknown): string {
@@ -298,7 +305,7 @@ export class InvoiceDemoComponent implements OnInit, OnDestroy {
 
   clearItems(): void {
     const indices = new Set<number>();
-    Object.keys(this.engineState).forEach((path) => {
+    Object.keys(this.engineState()).forEach((path) => {
       if (path.startsWith(ARRAY_PATH_PREFIX)) {
         const match = path.match(ARRAY_INDEX_REGEX);
         if (match && match[1]) indices.add(parseInt(match[1], 10));
@@ -313,8 +320,4 @@ export class InvoiceDemoComponent implements OnInit, OnDestroy {
       });
   }
 
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
-  }
 }

@@ -1,11 +1,16 @@
-import { Component, Input, OnInit, OnDestroy } from '@angular/core';
+import { Component, Input, OnInit, ChangeDetectionStrategy, computed, inject } from '@angular/core';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { toSignal } from '@angular/core/rxjs-interop';
 
 import { NgEavField } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFormService } from '../services/eav-form.service';
+import { EavFieldComponent } from './eav-field.component';
+import { ARRAY_INDEX_REGEX } from '../constants';
+
+interface CollectionItem {
+  engineIndex: number;
+}
 
 /**
  * Component for rendering and managing dynamic collections (arrays) of items. Supports add/remove
@@ -14,210 +19,244 @@ import { EavFormService } from '../services/eav-form.service';
 @Component({
   selector: 'eav-collection',
   standalone: true,
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, EavFieldComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (field && collectionPath) {
-      <div class="eav-collection">
+      <div
+        class="eav-collection overflow-hidden border border-base-300 rounded-lg bg-base-100 shadow-sm"
+      >
         <!-- Collection Header -->
-        <div class="flex justify-between items-center mb-2">
-          @if (field.ui?.label) {
-            <label class="label">
-              <span class="label-text font-semibold">{{ field.ui.label }}</span>
-            </label>
-          }
+        <div class="flex justify-between items-center p-3 bg-base-200/50 border-b border-base-300">
+          <div class="flex items-center gap-2">
+            <div class="p-1.5 bg-primary/10 text-primary rounded">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="16"
+                height="16"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                class="h-4 w-4"
+              >
+                <path
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  stroke-width="2"
+                  d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"
+                />
+              </svg>
+            </div>
+            @if (field.ui?.label) {
+              <span class="text-xs font-black uppercase tracking-widest opacity-60">{{
+                field.ui.label
+              }}</span>
+            }
+          </div>
           <button
             type="button"
-            class="btn btn-sm btn-primary"
+            class="btn btn-xs btn-primary gap-1 px-3"
             (click)="addItem()"
             [disabled]="!canAdd"
           >
-            + Add {{ itemLabel }}
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="12"
+              height="12"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              class="h-3 w-3"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M12 4v16m8-8H4"
+              />
+            </svg>
+            Add Item
           </button>
         </div>
 
-        <!-- Items List -->
-        <div class="space-y-3">
-          @for (item of items; track $index) {
-            <div class="card bg-base-200 p-4 relative">
-              <!-- Remove button -->
-              <button
-                type="button"
-                class="btn btn-xs btn-ghost btn-circle absolute top-2 right-2"
-                (click)="removeItem($index)"
-                title="Remove item"
-              >
-                ✕
-              </button>
-
-              <!-- Item Index Badge -->
-              <div class="badge badge-sm mb-2">{{ itemLabel }} #{{ $index + 1 }}</div>
-
-              <!-- Item Fields -->
-              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <!-- Items Table -->
+        <div class="overflow-x-auto">
+          <table class="table table-sm table-zebra w-full">
+            <thead>
+              <tr class="bg-base-200/30">
+                <th class="w-12 text-center text-[10px] opacity-40">#</th>
                 @for (itemFieldKey of itemFieldKeys; track itemFieldKey) {
-                  <div class="form-control">
-                    @if (getItemField(itemFieldKey)?.ui?.label) {
-                      <label class="label">
-                        <span class="label-text text-sm">{{
-                          getItemField(itemFieldKey)!.ui!.label
-                        }}</span>
-                      </label>
-                    }
-                    <input
-                      [type]="getInputType(getItemField(itemFieldKey))"
-                      class="input input-sm input-bordered w-full"
-                      [value]="getItemValue($index, itemFieldKey)"
-                      (input)="updateItemValue($index, itemFieldKey, $event)"
-                    />
-                  </div>
+                  <th class="text-[10px] uppercase tracking-wider opacity-50">
+                    {{ getItemField(itemFieldKey)?.ui?.label || itemFieldKey }}
+                  </th>
                 }
-              </div>
-            </div>
-          }
+                <th class="w-12 text-center text-[10px] opacity-40"></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of items(); track item.engineIndex) {
+                <tr class="hover group transition-colors">
+                  <td class="text-center font-mono text-[10px] opacity-30">{{ $index + 1 }}</td>
+                  @for (itemFieldKey of itemFieldKeys; track itemFieldKey) {
+                    <td class="py-1">
+                      <eav-field
+                        [fieldName]="getItemFieldPath(item.engineIndex, itemFieldKey)"
+                        [field]="getItemField(itemFieldKey)!"
+                        [hideLabel]="true"
+                      />
+                    </td>
+                  }
+                  <td class="text-center p-0">
+                    <button
+                      type="button"
+                      class="btn btn-xs btn-ghost btn-circle text-error/40 hover:text-error hover:bg-error/10 opacity-0 group-hover:opacity-100 transition-all"
+                      (click)="removeItem(item.engineIndex)"
+                      title="Remove item"
+                    >
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="14"
+                        height="14"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        class="h-3.5 w-3.5"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                        />
+                      </svg>
+                    </button>
+                  </td>
+                </tr>
+              }
+              @if (items().length === 0) {
+                <tr>
+                  <td [attr.colspan]="itemFieldKeys.length + 2" class="text-center py-10">
+                    <div class="flex flex-col items-center gap-1 opacity-20">
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="32"
+                        height="32"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        class="h-8 w-8"
+                      >
+                        <path
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                          stroke-width="2"
+                          d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
+                        />
+                      </svg>
+                      <span class="text-xs font-bold uppercase tracking-tighter">No Items</span>
+                      <button
+                        class="btn btn-link btn-xs no-underline font-normal p-0 h-auto"
+                        (click)="addItem()"
+                      >
+                        Click to add row
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
         </div>
-
-        <!-- Empty State -->
-        @if (items.length === 0) {
-          <div class="text-center py-4 text-base-content/60">
-            No {{ itemLabel }}s yet. Click "Add {{ itemLabel }}" to create one.
-          </div>
-        }
       </div>
     }
   `,
   styles: [
     `
-      .eav-collection {
-        border: 1px dashed hsl(var(--bc) / 0.2);
-        border-radius: 0.5rem;
-        padding: 1rem;
+      :host ::ng-deep .form-control .label {
+        display: none;
+      }
+      :host ::ng-deep .input {
+        border-radius: 0.25rem;
+        height: 1.75rem;
+        font-size: 0.75rem;
       }
     `,
   ],
 })
-export class EavCollectionComponent implements OnInit, OnDestroy {
+export class EavCollectionComponent implements OnInit {
   @Input() field!: NgEavField;
   @Input() collectionPath!: string;
   @Input() form?: FormGroup;
 
-  items: Array<Record<string, unknown>> = [];
   canAdd = true;
   itemLabel = 'Item';
   itemFieldKeys: string[] = [];
 
-  private destroy$ = new Subject<void>();
+  private engineService = inject(EavEngineService);
+  private formService = inject(EavFormService);
 
-  constructor(
-    private engineService: EavEngineService,
-    private formService: EavFormService,
-  ) {}
+  engineState = toSignal(this.engineService.state$, { initialValue: {} });
+
+  items = computed(() => {
+    const state = this.engineState();
+    const prefix = this.collectionPath;
+    const indices = new Set<number>();
+
+    if (prefix) {
+      Object.keys(state).forEach((path) => {
+        if (path.startsWith(prefix)) {
+          const remainder = path.slice(prefix.length);
+          const match = remainder.match(ARRAY_INDEX_REGEX);
+          if (match && match[1]) indices.add(parseInt(match[1], 10));
+        }
+      });
+    }
+
+    return Array.from(indices)
+      .sort((a, b) => a - b)
+      .map((idx) => ({ engineIndex: idx }));
+  });
+
+
 
   ngOnInit(): void {
-    if (!this.collectionPath) {
+    if (!this.collectionPath)
       throw new Error('EavCollectionComponent requires a collectionPath input');
-    }
 
     this.itemLabel = this.field.ui?.label || 'Item';
 
-    // Extract item schema fields
-    if (this.field.collection?.itemSchema) {
-      const itemSchema = this.field.collection.itemSchema;
-      if (typeof itemSchema === 'object' && 'fields' in itemSchema) {
-        this.itemFieldKeys = Object.keys(itemSchema.fields || {});
-      }
+    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
+      this.itemFieldKeys = Object.keys(this.field.collection.itemSchema.fields || {});
     }
-
-    // Subscribe to engine state to update items
-    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.refreshItems();
-    });
-
-    this.refreshItems();
-  }
-
-  refreshItems(): void {
-    // Count items by looking at engine state for paths matching collectionPath[N].*
-    const state = this.engineService.getState();
-    const prefix = `${this.collectionPath}[`;
-    const indices = new Set<number>();
-
-    for (const path of Object.keys(state)) {
-      if (path.startsWith(prefix)) {
-        // After prefix "Items[", remainder is like "0].Price"
-        const remainder = path.slice(prefix.length);
-        const match = remainder.match(/^(\d+)/);
-        if (match && match[1]) {
-          indices.add(parseInt(match[1], 10));
-        }
-      }
-    }
-
-    // Build items array, filtering out gaps
-    const sortedIndices = Array.from(indices).sort((a, b) => a - b);
-    this.items = sortedIndices.map(() => ({}));
   }
 
   addItem(): void {
-    // Create default values from item schema
-    const defaults: Record<string, unknown> = {};
-    if (this.field.collection?.itemSchema) {
-      const itemSchema = this.field.collection.itemSchema;
-      if (typeof itemSchema === 'object' && 'fields' in itemSchema) {
-        const fields = itemSchema.fields as Record<string, NgEavField>;
-        for (const [key, fieldDef] of Object.entries(fields)) {
-          defaults[key] = fieldDef.value ?? '';
-        }
-      }
+    const defaults: Record<string, any> = {};
+    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
+      const fields = this.field.collection.itemSchema.fields;
+      Object.entries(fields).forEach(([key, f]) => (defaults[key] = f.value ?? ''));
     }
 
-    this.engineService.appendItem(this.collectionPath, defaults as Record<string, any>);
+    this.engineService.appendItem(this.collectionPath, defaults);
+
+    const uiSchema = this.formService.getUiSchema();
+    if (uiSchema) this.formService.createForm(uiSchema);
   }
 
   removeItem(index: number): void {
     this.engineService.removeItem(this.collectionPath, index);
+    const uiSchema = this.formService.getUiSchema();
+    if (uiSchema) this.formService.createForm(uiSchema);
   }
 
   getItemField(key: string): NgEavField | undefined {
-    if (!this.field.collection?.itemSchema) return undefined;
-    const itemSchema = this.field.collection.itemSchema;
-    if (typeof itemSchema === 'object' && 'fields' in itemSchema) {
-      return (itemSchema.fields as Record<string, NgEavField>)[key];
+    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
+      return this.field.collection.itemSchema.fields[key];
     }
     return undefined;
   }
 
-  getItemValue(itemIndex: number, fieldKey: string): unknown {
-    const path = `${this.collectionPath}[${itemIndex}].${fieldKey}`;
-    return this.engineService.getValue(path);
-  }
-
-  updateItemValue(itemIndex: number, fieldKey: string, event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const path = `${this.collectionPath}[${itemIndex}].${fieldKey}`;
-    const field = this.getItemField(fieldKey);
-    let value: unknown = input.value;
-
-    if (field?.type === 'number') {
-      value = input.value === '' ? 0 : Number(input.value);
-    }
-
-    this.engineService.setValue(path, value);
-  }
-
-  getInputType(field: NgEavField | undefined): string {
-    if (!field) return 'text';
-    switch (field.type) {
-      case 'number':
-        return 'number';
-      case 'email':
-        return 'email';
-      default:
-        return 'text';
-    }
-  }
-
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
+  getItemFieldPath(index: number, key: string): string {
+    return `${this.collectionPath}[${index}].${key}`;
   }
 }
