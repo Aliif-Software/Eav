@@ -1,5 +1,5 @@
 import { Injectable, OnDestroy, Provider } from '@angular/core';
-import { EavEngine, EavSchema, ChangeSet, ActionCommand } from '@eav/core';
+import { EavEngine, EavSchema, ChangeSet, ActionCommand, IBlackboard } from '@eav/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 
 /**
@@ -39,12 +39,28 @@ export class EavEngineService implements OnDestroy {
     this.updateState();
   }
 
+  /** Get engine blackboard */
+  public getBlackboard(): IBlackboard | null {
+    if (!this.engine) {
+      return null;
+    }
+    return this.engine.getBlackboard();
+  }
+
   /** Get current state snapshot */
   public getState(): Record<string, unknown> {
     if (!this.engine) {
       return {};
     }
     return this.engine.getBlackboard().snapshot();
+  }
+
+  /** Get current schema snapshot */
+  public getSchema(): EavSchema {
+    if (!this.engine) {
+      return {};
+    }
+    return this.engine.getSchema();
   }
 
   /** Get value at specific path */
