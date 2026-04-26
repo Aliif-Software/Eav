@@ -1,10 +1,11 @@
 import { Injectable, OnDestroy } from '@angular/core';
-import { FormGroup, FormControl, AbstractControl, Validators } from '@angular/forms';
+import { FormGroup, FormControl, AbstractControl, Validators, ValidatorFn, ValidationErrors } from '@angular/forms';
 import { EavField } from '@eav/core';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 
 import { NgEavSchema, NgEavField, SchemaTransform } from '../schema-transform';
+import { EavValidationRule } from '../constants';
 import { EavEngineService } from './eav-engine.service';
 
 /**
@@ -24,255 +25,216 @@ export class EavFormService implements OnDestroy {
   private canonicalToSafeKey = new Map<string, string>();
   /** Maps authoring paths to canonical paths */
   private fieldPathMap = new Map<string, string>();
+  private uiSchema?: NgEavSchema;
+  private isSyncing = false;
 
   constructor(private engineService: EavEngineService) {}
+
+  /** Get the current UI schema */
+  public getUiSchema(): NgEavSchema | undefined {
+    return this.uiSchema;
+  }
 
   /**
    * Create a FormGroup from an NgEavSchema. Control names use safe keys (underscores instead of
    * dots) to support nested paths.
    */
   public createForm(schema: NgEavSchema): FormGroup {
-    // Transform to core schema and compile
-    const transformer = new SchemaTransform();
-    const result = transformer.transform(schema);
-    this.engineService.compile(result.coreSchema);
-    this.fieldPathMap = result.pathMaps.toCanonical;
+    this.uiSchema = schema;
+
+    // 1. Compile engine if needed
+    if (!this.engineService.isCompiled()) {
+      const transformer = new SchemaTransform();
+      const result = transformer.transform(schema);
+      this.engineService.compile(result.coreSchema);
+      this.fieldPathMap = result.pathMaps.toCanonical;
+    }
+
+    // 2. Discover all current fields from engine (including dynamic ones)
+    const engineSchema = this.engineService.getSchema();
 
     // Clear previous mappings
     this.safeKeyToCanonical.clear();
     this.canonicalToSafeKey.clear();
 
-    // Create form controls for all value fields (including nested)
     const controls: Record<string, AbstractControl> = {};
 
-    // Use flattened coreSchema which includes all fields (including nested)
-    Object.entries(result.coreSchema).forEach(([canonicalPath, coreField]) => {
-      // Get authoring field metadata if available
-      const authoringPath = result.pathMaps.toAuthoring.get(canonicalPath);
-      const authoringField = authoringPath ? this.getFieldByPath(schema, authoringPath) : undefined;
+    Object.entries(engineSchema).forEach(([canonicalPath, coreField]) => {
+      // Find matching UI field if possible
+      const authoringField = this.resolveUiField(schema, canonicalPath);
 
+      // Only create form controls for non-computed value fields
       if (coreField.value !== undefined && !coreField.rule) {
-        // Only create form controls for non-computed fields
-        const initialValue = coreField.value;
-        // Create a safe key by replacing dots with double underscores
         const safeKey = this.toSafeKey(canonicalPath);
         this.safeKeyToCanonical.set(safeKey, canonicalPath);
         this.canonicalToSafeKey.set(canonicalPath, safeKey);
+
+        // Use existing value from engine as primary source of truth
+        const engineVal = this.engineService.getValue(canonicalPath);
+        const initialValue = engineVal !== undefined ? engineVal : coreField.value;
+
         controls[safeKey] = new FormControl(initialValue, {
           validators: this.createValidators(authoringField, coreField),
         });
       }
     });
 
-    this.formGroup = new FormGroup(controls);
+    // 3. Update or create the FormGroup
+    if (this.formGroup) {
+      const currentControls = Object.keys(this.formGroup.controls);
+      const nextControls = Object.keys(controls);
 
-    // Sync form changes to engine
-    this.formGroup.valueChanges.pipe(takeUntil(this.destroy$)).subscribe((values) => {
-      this.syncToEngine(values);
-    });
+      nextControls.forEach((key) => {
+        if (!this.formGroup!.contains(key)) {
+          this.formGroup!.addControl(key, controls[key], { emitEvent: false });
+        } else {
+          // Sync existing control with engine value if it differs
+          const control = this.formGroup!.get(key);
+          const newVal = (controls[key] as FormControl).value;
+          if (control && control.value !== newVal) {
+            control.setValue(newVal, { emitEvent: false });
+          }
+        }
+      });
 
-    // Sync engine changes to form
-    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.syncFromEngine();
-    });
+      currentControls.forEach((key) => {
+        if (!controls[key]) {
+          this.formGroup!.removeControl(key, { emitEvent: false });
+        }
+      });
+    } else {
+      this.formGroup = new FormGroup(controls);
+
+      // 4. Set up bidirectional sync
+      this.formGroup.valueChanges.pipe(takeUntil(this.destroy$)).subscribe((values) => {
+        if (!this.isSyncing) {
+          this.syncToEngine(values);
+        }
+      });
+
+      this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+        if (!this.isSyncing) {
+          this.syncFromEngine();
+        }
+      });
+    }
 
     return this.formGroup;
   }
 
-  /** Convert canonical path (e.g., "Address.City") to safe key (e.g., "Address__City") */
+  /** Resolve UI field definition for any path (handles indices like items[0].quantity) */
+  private resolveUiField(schema: NgEavSchema, path: string): NgEavField | undefined {
+    // 1. Try exact match in fieldPathMap (authoring name -> canonical path)
+    // Actually we need the reverse: canonical path -> authoring definition
+
+    // Normalize path by stripping indices: items[0].quantity -> items.quantity
+    const normalizedPath = path.replace(/\[\d+\]/g, '');
+    const parts = normalizedPath.split('.');
+
+    let current: NgEavField | undefined;
+    let currentFields = schema.fields;
+
+    for (const part of parts) {
+      current = currentFields[part];
+      if (!current) return undefined;
+
+      if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
+        currentFields = (current.collection.itemSchema as NgEavSchema).fields;
+      } else if ((current as any).fields) {
+        currentFields = (current as any).fields;
+      }
+    }
+
+    return current;
+  }
+
   private toSafeKey(canonicalPath: string): string {
-    return canonicalPath.replace(/\./g, '__');
+    return canonicalPath.replace(/\./g, '__').replace(/\[/g, '_').replace(/\]/g, '_');
   }
 
-  /** Convert safe key back to canonical path */
-  private toCanonicalPath(safeKey: string): string {
-    return safeKey.replace(/__/g, '.');
+  public getControlName(path: string): string {
+    return this.toSafeKey(path);
   }
 
-  /** Get the underlying FormGroup */
   public getForm(): FormGroup | null {
     return this.formGroup;
   }
 
-  /** Get field value from engine (including computed fields) */
   public getFieldValue(fieldName: string): unknown {
-    const path = this.fieldPathMap.get(fieldName);
-    if (!path) return undefined;
+    const path = this.fieldPathMap.get(fieldName) || fieldName;
     return this.engineService.getValue(path);
   }
 
-  /** Check if field has a validation error */
   public hasError(fieldName: string): boolean {
-    if (!this.formGroup) return false;
-    // fieldName could be authoring path or safe key - try both
-    const canonicalPath = this.fieldPathMap.get(fieldName) || fieldName;
-    const safeKey = this.canonicalToSafeKey.get(canonicalPath) || fieldName;
-    const control = this.formGroup.get(safeKey);
-    return control ? control.invalid && control.touched : false;
+    const control = this.getControl(fieldName);
+    return control ? control.invalid && (control.touched || control.dirty) : false;
   }
 
-  /** Get validation errors for a field */
-  public getErrors(fieldName: string): Record<string, unknown> | null {
-    if (!this.formGroup) return null;
-    // fieldName could be authoring path or safe key - try both
-    const canonicalPath = this.fieldPathMap.get(fieldName) || fieldName;
-    const safeKey = this.canonicalToSafeKey.get(canonicalPath) || fieldName;
-    const control = this.formGroup.get(safeKey);
+  public getErrors(fieldName: string): ValidationErrors | null {
+    const control = this.getControl(fieldName);
     return control?.errors || null;
   }
 
-  /** Get control by field name (handles both authoring paths and safe keys) */
   public getControl(fieldName: string): AbstractControl | null {
     if (!this.formGroup) return null;
-    const canonicalPath = this.fieldPathMap.get(fieldName) || fieldName;
-    const safeKey = this.canonicalToSafeKey.get(canonicalPath) || fieldName;
+    const safeKey = this.toSafeKey(fieldName);
     return this.formGroup.get(safeKey);
   }
 
-  private createValidators(authoringField?: NgEavField, coreField?: EavField): any[] {
-    const validators: any[] = [];
-
-    // Use validations from authoring field or core field
+  private createValidators(authoringField?: NgEavField, coreField?: EavField): ValidatorFn[] {
+    const validators: ValidatorFn[] = [];
     const validations = authoringField?.validations || coreField?.validations;
     if (validations) {
-      validations.forEach((validation) => {
-        // Map validation rules to Angular validators
-        // This is a simplified version - real implementation would be more sophisticated
-        validators.push(this.createValidator(validation));
-      });
+      validations.forEach((v) => validators.push(this.createValidator(v)));
     }
-
     return validators;
   }
 
-  /** Helper to get a field from the authoring schema by path */
-  private getFieldByPath(schema: NgEavSchema, path: string): NgEavField | undefined {
-    if (!path) return undefined;
-    const parts = path.split('.');
-    let current: Record<string, NgEavField> | undefined = schema.fields;
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      if (!part || !current) return undefined;
-
-      const field = current[part];
-      if (!field) return undefined;
-
-      if (i === parts.length - 1) {
-        return field;
-      }
-
-      // Handle nested fields - check if it has sub-fields
-      if ('fields' in field && field.fields) {
-        current = field.fields as Record<string, NgEavField>;
-      } else {
-        return undefined;
-      }
-    }
-
-    return undefined;
-  }
-
-  private createValidator(validation: { rule: string; message: string }): any {
+  private createValidator(validation: { rule: string; message: string }): ValidatorFn {
     const rule = validation.rule.trim();
+    if (rule === EavValidationRule.Required) return Validators.required;
+    if (rule === EavValidationRule.Email) return Validators.email;
 
-    // Map common EAV validation rules to Angular validators
-    // required
-    if (rule === 'required') {
-      return Validators.required;
-    }
-
-    // email
-    if (rule === 'email') {
-      return Validators.email;
-    }
-
-    // min: value >= N  or  value > N
     const minMatch = rule.match(/^value\s*>=?\s*(\d+(?:\.\d+)?)$/);
-    if (minMatch) {
-      return Validators.min(Number(minMatch[1]));
-    }
+    if (minMatch) return Validators.min(Number(minMatch[1]));
 
-    // max: value <= N  or  value < N
     const maxMatch = rule.match(/^value\s*<=?\s*(\d+(?:\.\d+)?)$/);
-    if (maxMatch) {
-      return Validators.max(Number(maxMatch[1]));
-    }
-
-    // minLength: length >= N
-    const minLenMatch = rule.match(/^length\s*>=?\s*(\d+)$/);
-    if (minLenMatch) {
-      return Validators.minLength(Number(minLenMatch[1]));
-    }
-
-    // maxLength: length <= N
-    const maxLenMatch = rule.match(/^length\s*<=?\s*(\d+)$/);
-    if (maxLenMatch) {
-      return Validators.maxLength(Number(maxLenMatch[1]));
-    }
-
-    const patternMatch = rule.match(/^matches\s*\(\s*['"`](.+?)['"`]\s*\)$/);
-    if (patternMatch && patternMatch[1]) {
-      return Validators.pattern(new RegExp(patternMatch[1]));
-    }
-
-    const comparisonMatch = rule.match(/^(\w+)\s*(>=|<=|>|<)\s*(.+)$/);
-    if (comparisonMatch) {
-      const operator = comparisonMatch[2];
-      const rawValue = comparisonMatch[3];
-      if (!rawValue) return Validators.nullValidator;
-      const compareValue = isNaN(Number(rawValue)) ? rawValue : Number(rawValue);
-
-      return (control: AbstractControl) => {
-        if (!control.value) return null;
-        let valid = false;
-        const value = control.value;
-
-        switch (operator) {
-          case '>':
-            valid = value > compareValue;
-            break;
-          case '>=':
-            valid = value >= compareValue;
-            break;
-          case '<':
-            valid = value < compareValue;
-            break;
-          case '<=':
-            valid = value <= compareValue;
-            break;
-        }
-
-        return valid ? null : { eav: { message: validation.message, rule } };
-      };
-    }
+    if (maxMatch) return Validators.max(Number(maxMatch[1]));
 
     return Validators.nullValidator;
   }
 
   private syncToEngine(values: Record<string, unknown>): void {
-    // Values are keyed by safe keys - convert back to canonical paths
-    Object.entries(values).forEach(([safeKey, value]) => {
-      const canonicalPath = this.safeKeyToCanonical.get(safeKey);
-      if (canonicalPath) {
-        this.engineService.setValue(canonicalPath, value);
-      }
-    });
+    this.isSyncing = true;
+    try {
+      this.engineService.batch(() => {
+        Object.entries(values).forEach(([safeKey, value]) => {
+          const path = this.safeKeyToCanonical.get(safeKey);
+          if (path) {
+            this.engineService.setValue(path, value);
+          }
+        });
+      });
+    } finally {
+      this.isSyncing = false;
+    }
   }
 
   private syncFromEngine(): void {
     if (!this.formGroup) return;
-
-    // Update any form controls that correspond to computed fields
-    // (fields with both a rule and an initial value)
-    for (const [safeKey, canonicalPath] of this.safeKeyToCanonical) {
-      const control = this.formGroup.get(safeKey);
-      if (!control) continue;
-
-      const currentValue = this.engineService.getValue(canonicalPath);
-      if (currentValue !== undefined && currentValue !== control.value) {
-        control.setValue(currentValue, { emitEvent: false });
-      }
+    this.isSyncing = true;
+    try {
+      this.safeKeyToCanonical.forEach((path, safeKey) => {
+        const control = this.formGroup!.get(safeKey);
+        if (control) {
+          const engineVal = this.engineService.getValue(path);
+          if (engineVal !== undefined && engineVal !== control.value) {
+            control.setValue(engineVal, { emitEvent: false });
+          }
+        }
+      });
+    } finally {
+      this.isSyncing = false;
     }
   }
 

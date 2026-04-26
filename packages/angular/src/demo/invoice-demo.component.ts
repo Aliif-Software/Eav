@@ -1,11 +1,15 @@
-import { DecimalPipe, PercentPipe } from '@angular/common';
-import { Component } from '@angular/core';
+import { DecimalPipe, PercentPipe, KeyValuePipe } from '@angular/common';
+import { Component, OnInit, OnDestroy, ChangeDetectorRef } from '@angular/core';
 import { ReactiveFormsModule } from '@angular/forms';
+import { Subject } from 'rxjs';
+import { takeUntil } from 'rxjs/operators';
 
 import { EavCollectionComponent } from '../components/eav-collection.component';
 import { EavFieldComponent } from '../components/eav-field.component';
 import { EavFormComponent } from '../components/eav-form.component';
 import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
+import { EavEngineService } from '../services/eav-engine.service';
+import { ARRAY_PATH_PREFIX, ARRAY_INDEX_REGEX } from '../constants';
 import { invoiceSchema } from './invoice.schema';
 
 /**
@@ -19,91 +23,298 @@ import { invoiceSchema } from './invoice.schema';
     ReactiveFormsModule,
     DecimalPipe,
     PercentPipe,
+    KeyValuePipe,
     EavFormComponent,
     EavFieldComponent,
     EavCollectionComponent,
     EavVisibilityDirective,
   ],
   template: `
-    <div class="max-w-4xl mx-auto p-6">
-      <h1 class="text-3xl font-bold mb-6">Invoice Form Demo</h1>
-      <p class="text-base-content/70 mb-6">
-        This demo showcases all EAV capabilities: dynamic collections, computed fields, conditional
-        visibility, and real-time validation.
-      </p>
-
-      <eav-form [schema]="schema" class="space-y-6">
-        <!-- Customer Information -->
-        <div class="card bg-base-100 shadow-xl">
-          <div class="card-body">
-            <h2 class="card-title text-xl mb-4">Customer Information</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
-              <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
+    <div class="max-w-6xl mx-auto p-4 md:p-6 animate-in fade-in duration-700">
+      <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
+        <div>
+          <h1 class="text-2xl font-black tracking-tight text-base-content">
+            Invoice <span class="text-primary">#DEMO-2026</span>
+          </h1>
+          <p
+            class="text-xs text-base-content/50 mt-1 flex items-center gap-1.5 uppercase font-bold tracking-wider"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="14"
+              height="14"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              class="h-3.5 w-3.5"
+            >
+              <path
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+              />
+            </svg>
+            Interactive EAV Engine
+          </p>
+        </div>
+        <div class="flex gap-2">
+          <button
+            (click)="showBlackboard = !showBlackboard"
+            class="btn btn-ghost btn-xs opacity-50 hover:opacity-100"
+          >
+            {{ showBlackboard ? 'Hide' : 'Show' }} Blackboard
+          </button>
+          <div class="stats shadow-sm bg-base-100 border border-base-200">
+            <div class="stat py-1.5 px-3">
+              <div class="stat-title text-[10px] uppercase font-black opacity-40">
+                System Status
+              </div>
+              <div class="stat-value text-success text-xs flex items-center gap-1.5 font-bold">
+                <span class="relative flex h-1.5 w-1.5">
+                  <span
+                    class="animate-ping absolute inline-flex h-full w-full rounded-full bg-success opacity-75"
+                  ></span>
+                  <span class="relative inline-flex rounded-full h-1.5 w-1.5 bg-success"></span>
+                </span>
+                SYNCED
+              </div>
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- Line Items (Dynamic Collection) -->
-        <div class="card bg-base-100 shadow-xl">
-          <div class="card-body">
-            <h2 class="card-title text-xl mb-4">Line Items</h2>
+      @if (showBlackboard) {
+        <div
+          class="mb-6 card bg-base-300 shadow-inner border border-base-content/10 overflow-hidden animate-in zoom-in duration-200"
+        >
+          <div
+            class="px-4 py-2 bg-base-content/5 border-b border-base-content/5 flex justify-between items-center"
+          >
+            <span class="text-[10px] font-black uppercase tracking-widest opacity-50"
+              >Engine Blackboard (Internal State)</span
+            >
+            <span class="badge badge-ghost badge-xs"
+              >{{ (engineState | keyvalue).length }} nodes</span
+            >
+          </div>
+          <div
+            class="p-4 grid grid-cols-2 md:grid-cols-4 gap-2 max-h-60 overflow-y-auto font-mono text-[10px]"
+          >
+            @for (item of engineState | keyvalue; track item.key) {
+              <div class="flex flex-col p-2 bg-base-100 rounded border border-base-content/5">
+                <span class="opacity-40 truncate" [title]="item.key">{{ item.key }}</span>
+                <span class="font-bold text-primary truncate" [title]="getNodeValue(item.value)">{{
+                  getNodeValue(item.value)
+                }}</span>
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      <eav-form [schema]="schema" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 space-y-6">
+          <!-- Customer Information -->
+          <section class="card bg-base-100 shadow-sm border border-base-200 overflow-hidden">
+            <div class="bg-base-200/50 px-5 py-3 border-b border-base-200">
+              <h2
+                class="text-xs uppercase font-black opacity-60 flex items-center gap-2 tracking-widest"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  class="h-3.5 w-3.5 text-primary"
+                >
+                  <path
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                  />
+                </svg>
+                Customer Details
+              </h2>
+            </div>
+            <div class="card-body p-5">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
+                <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Line Items -->
+          <section>
             <eav-collection [field]="schema.fields['items']" collectionPath="items" />
-          </div>
+          </section>
         </div>
 
-        <!-- Summary -->
-        <div class="card bg-base-100 shadow-xl">
-          <div class="card-body">
-            <h2 class="card-title text-xl mb-4">Summary</h2>
-
-            <div class="space-y-3">
-              <div class="flex justify-between items-center py-2 border-b border-base-300">
-                <span class="text-base-content/70">Subtotal:</span>
-                <span class="font-mono text-lg">{{ subtotal | number: '1.2-2' }}</span>
+        <!-- Sidebar Summary -->
+        <div class="space-y-6">
+          <section
+            class="card bg-base-100 shadow-xl border border-base-200 sticky top-6 overflow-hidden"
+          >
+            <div class="card-body p-0">
+              <div class="p-5 bg-base-200 border-b border-base-300">
+                <h2 class="text-sm font-black flex items-center gap-2 uppercase tracking-tight">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    class="h-4 w-4 text-primary"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2"
+                      d="M9 7h6m0 10v-3m-3 3h.01M9 17h.01M9 14h.01M12 14h.01M15 11h.01M12 11h.01M9 11h.01M7 21h10a2 2 0 002-2V5a2 2 0 00-2-2H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                    />
+                  </svg>
+                  Order Summary
+                </h2>
               </div>
 
-              <!-- Conditional discount section -->
-              <div [eavVisibility]="'discountRate'" class="space-y-3 py-2 border-b border-base-300">
-                <div class="flex justify-between items-center">
-                  <span class="text-base-content/70">Discount Rate:</span>
-                  <span class="font-mono">{{ discountRate | percent: '1.0-0' }}</span>
+              <div class="p-5 space-y-4">
+                <div class="flex justify-between items-center text-xs">
+                  <span class="opacity-50 font-bold uppercase tracking-wider">Subtotal</span>
+                  <span class="font-mono font-bold text-sm">{{ subtotal | number: '1.2-2' }}</span>
                 </div>
-                <div class="flex justify-between items-center text-success">
-                  <span>Discount Amount:</span>
-                  <span class="font-mono">-{{ discountAmount | number: '1.2-2' }}</span>
+
+                <div
+                  [eavVisibility]="'discountRate'"
+                  class="animate-in slide-in-from-right-2 duration-300"
+                >
+                  <div
+                    class="flex justify-between items-center text-xs text-success bg-success/5 p-3 rounded border border-success/10"
+                  >
+                    <div class="flex flex-col">
+                      <span class="font-black uppercase text-[10px]">Loyalty Discount</span>
+                      <span class="opacity-70">{{ discountRate | percent: '1.0-0' }} Applied</span>
+                    </div>
+                    <span class="font-mono font-black text-sm"
+                      >-{{ discountAmount | number: '1.2-2' }}</span
+                    >
+                  </div>
                 </div>
-              </div>
 
-              <div class="flex justify-between items-center py-2 border-b border-base-300">
-                <span class="text-base-content/70">Taxable Amount:</span>
-                <span class="font-mono">{{ taxableAmount | number: '1.2-2' }}</span>
-              </div>
+                <div class="divider my-0 opacity-5"></div>
 
-              <div class="flex justify-between items-center py-2 border-b border-base-300">
-                <span class="text-base-content/70">Tax (8%):</span>
-                <span class="font-mono">{{ taxAmount | number: '1.2-2' }}</span>
-              </div>
+                <div class="flex justify-between items-center text-xs">
+                  <span class="opacity-50 font-bold uppercase tracking-wider">Taxable</span>
+                  <span class="font-mono font-bold text-sm">{{
+                    taxableAmount | number: '1.2-2'
+                  }}</span>
+                </div>
 
-              <div class="flex justify-between items-center py-3">
-                <span class="text-xl font-bold">Total:</span>
-                <span class="text-2xl font-bold text-primary">{{ total | number: '1.2-2' }}</span>
+                <div class="flex justify-between items-center text-xs">
+                  <span class="opacity-50 font-bold uppercase tracking-wider">Tax (8%)</span>
+                  <span class="font-mono text-error font-bold text-sm">{{
+                    taxAmount | number: '1.2-2'
+                  }}</span>
+                </div>
+
+                <div class="bg-primary/5 p-4 rounded-lg mt-4 border border-primary/10">
+                  <div class="flex justify-between items-end">
+                    <div>
+                      <span class="text-[10px] uppercase font-black opacity-40 tracking-widest"
+                        >Total Amount</span
+                      >
+                      <div class="text-3xl font-black text-primary tracking-tighter">
+                        {{ total | number: '1.2-2' }}
+                      </div>
+                    </div>
+                    <div class="text-right">
+                      <span class="text-[10px] font-black opacity-30 uppercase">USD</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-2 pt-4">
+                  <button type="submit" class="btn btn-primary btn-sm btn-block shadow-sm">
+                    Finalize Invoice
+                  </button>
+                  <button
+                    (click)="clearItems()"
+                    type="button"
+                    class="btn btn-ghost btn-xs btn-block opacity-40 hover:opacity-100"
+                  >
+                    Clear All Items
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          </section>
         </div>
       </eav-form>
     </div>
   `,
 })
-export class InvoiceDemoComponent {
+export class InvoiceDemoComponent implements OnInit, OnDestroy {
   schema = invoiceSchema;
+  showBlackboard = false;
+  engineState: Record<string, unknown> = {};
 
-  // Demo values - in real usage these would come from the engine state
-  subtotal = 1250.0;
-  discountRate = 0.1;
-  discountAmount = 125.0;
-  taxableAmount = 1125.0;
-  taxAmount = 90.0;
-  total = 1215.0;
+  private destroy$ = new Subject<void>();
+
+  subtotal = 0;
+  discountRate = 0;
+  discountAmount = 0;
+  taxableAmount = 0;
+  taxAmount = 0;
+  total = 0;
+
+  constructor(
+    private engineService: EavEngineService,
+    private cdr: ChangeDetectorRef,
+  ) {}
+
+  ngOnInit(): void {
+    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe((state) => {
+      this.engineState = state;
+      this.subtotal = (this.engineService.getValue('subtotal') as number) || 0;
+      this.discountRate = (this.engineService.getValue('discountRate') as number) || 0;
+      this.discountAmount = (this.engineService.getValue('discountAmount') as number) || 0;
+      this.taxableAmount = (this.engineService.getValue('taxableAmount') as number) || 0;
+      this.taxAmount = (this.engineService.getValue('taxAmount') as number) || 0;
+      this.total = (this.engineService.getValue('total') as number) || 0;
+      this.cdr.markForCheck();
+    });
+  }
+
+  getNodeValue(node: unknown): string {
+    const n = node as any;
+    if (n?.kind === 'value') return String(n.value);
+    if (n?.kind === 'error') return 'ERROR';
+    return '-';
+  }
+
+  clearItems(): void {
+    const indices = new Set<number>();
+    Object.keys(this.engineState).forEach((path) => {
+      if (path.startsWith(ARRAY_PATH_PREFIX)) {
+        const match = path.match(ARRAY_INDEX_REGEX);
+        if (match && match[1]) indices.add(parseInt(match[1], 10));
+      }
+    });
+
+    // Remove in reverse order
+    Array.from(indices)
+      .sort((a, b) => b - a)
+      .forEach((idx) => {
+        this.engineService.removeItem('items', idx);
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
 }
