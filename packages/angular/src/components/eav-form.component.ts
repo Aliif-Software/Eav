@@ -6,7 +6,7 @@ import { NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFormService } from '../services/eav-form.service';
 
-/** Main form component that hosts EAV-powered forms with daisyUI styling. */
+/** Main form component that hosts EAV-powered forms with modern styling. */
 @Component({
   selector: 'eav-form',
   standalone: true,
@@ -22,9 +22,7 @@ import { EavFormService } from '../services/eav-form.service';
   styles: [
     `
       .eav-form {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
+        display: contents;
       }
     `,
   ],
