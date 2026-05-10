@@ -1,4 +1,4 @@
-import { Component, ChangeDetectionStrategy, computed, inject, input } from '@angular/core';
+import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 
@@ -21,20 +21,26 @@ interface CollectionItem {
     @if (field() && collectionPath()) {
       <div>
         <div class="flex items-center justify-between mb-4">
-          <div>
-            @if (field().ui?.label) {
-              <h3 class="text-sm font-semibold text-foreground">{{ field().ui!.label }}</h3>
+          <div></div>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              data-cy="add-item-btn"
+              (click)="addItem()"
+              class="h-8 px-3 text-xs font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors"
+            >
+              + Add
+            </button>
+            @if (items().length > 0) {
+              <button
+                type="button"
+                (click)="clearAll()"
+                class="h-8 px-3 text-xs font-medium text-muted hover:text-danger transition-colors"
+              >
+                Clear all
+              </button>
             }
-            <p class="text-xs text-muted mt-0.5">{{ items().length }} item{{ items().length === 1 ? '' : 's' }}</p>
           </div>
-          <button
-            type="button"
-            data-cy="add-item-btn"
-            (click)="addItem()"
-            class="h-8 px-3 text-xs font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors"
-          >
-            + Add
-          </button>
         </div>
 
         @if (items().length > 0) {
@@ -52,9 +58,9 @@ interface CollectionItem {
                 </tr>
               </thead>
               <tbody>
-                @for (item of items(); track item.engineIndex) {
+                @for (item of paginatedItems(); track item.engineIndex) {
                   <tr class="border-b border-page last:border-0 hover:bg-surface-hover transition-colors">
-                    <td class="px-3 py-2.5 text-xs text-muted font-mono">{{ $index + 1 }}</td>
+                    <td class="px-3 py-2.5 text-xs text-muted font-mono">{{ currentPage() * pageSize + $index + 1 }}</td>
                     @for (key of itemFieldKeys(); track key) {
                       <td class="px-3 py-2 align-middle min-w-[140px]">
                         <eav-field
@@ -79,6 +85,44 @@ interface CollectionItem {
                   </tr>
                 }
               </tbody>
+              <tfoot>
+                <tr class="border-t border-line bg-page">
+                  <td [attr.colspan]="itemFieldKeys().length + 2" class="px-3 py-2">
+                    <div class="flex items-center justify-between">
+                      <span class="text-xs text-muted">
+                        {{ startIndex() + 1 }}–{{ endIndex() }} of {{ items().length }} row{{ items().length === 1 ? '' : 's' }}
+                      </span>
+                      @if (totalPages() > 1) {
+                        <div class="flex items-center gap-1">
+                          <button
+                            type="button"
+                            (click)="prevPage()"
+                            [disabled]="currentPage() === 0"
+                            class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
+                            [class.text-muted]="currentPage() === 0"
+                            [class.hover:text-foreground]="currentPage() > 0"
+                            [class.cursor-not-allowed]="currentPage() === 0"
+                          >
+                            Prev
+                          </button>
+                          <span class="text-xs text-muted px-1">{{ currentPage() + 1 }} / {{ totalPages() }}</span>
+                          <button
+                            type="button"
+                            (click)="nextPage()"
+                            [disabled]="currentPage() >= totalPages() - 1"
+                            class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
+                            [class.text-muted]="currentPage() >= totalPages() - 1"
+                            [class.hover:text-foreground]="currentPage() < totalPages() - 1"
+                            [class.cursor-not-allowed]="currentPage() >= totalPages() - 1"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         } @else {
@@ -106,6 +150,9 @@ export class EavCollectionComponent {
 
   private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
+  readonly pageSize = 5;
+  readonly currentPage = signal(0);
+
   readonly items = computed<CollectionItem[]>(() => {
     const state = this.engineState();
     const prefix = this.collectionPath();
@@ -121,6 +168,18 @@ export class EavCollectionComponent {
     return Array.from(indices)
       .sort((a, b) => a - b)
       .map((idx) => ({ engineIndex: idx }));
+  });
+
+  readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
+
+  readonly startIndex = computed(() => this.currentPage() * this.pageSize);
+  readonly endIndex = computed(() => Math.min(this.startIndex() + this.pageSize, this.items().length));
+
+  readonly paginatedItems = computed<CollectionItem[]>(() => {
+    const all = this.items();
+    const start = this.startIndex();
+    const end = this.endIndex();
+    return all.slice(start, end);
   });
 
   readonly itemFieldKeys = computed<string[]>(() => {
@@ -144,6 +203,21 @@ export class EavCollectionComponent {
 
   removeItem(index: number): void {
     this.engineService.removeItem(this.collectionPath(), index);
+  }
+
+  clearAll(): void {
+    const indices = this.items().map((item) => item.engineIndex).sort((a, b) => b - a);
+    for (const index of indices) {
+      this.engineService.removeItem(this.collectionPath(), index);
+    }
+  }
+
+  prevPage(): void {
+    this.currentPage.update((p) => Math.max(0, p - 1));
+  }
+
+  nextPage(): void {
+    this.currentPage.update((p) => Math.min(this.totalPages() - 1, p + 1));
   }
 
   getItemField(key: string): NgEavField | undefined {

@@ -11,7 +11,7 @@ export const invoiceSchema: NgEavSchema = {
   fields: {
     customerName: {
       type: 'text',
-      value: '',
+      value: 'Acme Corporation',
       validations: [{ rule: 'required', message: 'Customer name is required' }],
       ui: {
         label: 'Customer Name',
@@ -20,7 +20,7 @@ export const invoiceSchema: NgEavSchema = {
     },
     customerEmail: {
       type: 'email',
-      value: '',
+      value: 'billing@acme.com',
       validations: [
         { rule: 'required', message: 'Email is required' },
         { rule: 'email', message: 'Invalid email address' },

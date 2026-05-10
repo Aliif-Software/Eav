@@ -1,12 +1,11 @@
 import { DecimalPipe, PercentPipe, KeyValuePipe } from '@angular/common';
-import { Component, ChangeDetectionStrategy, computed, inject } from '@angular/core';
+import { Component, ChangeDetectionStrategy, computed, inject, afterNextRender } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 
 import { EavCollectionComponent } from '../components/eav-collection.component';
 import { EavFieldComponent } from '../components/eav-field.component';
 import { EavFormComponent } from '../components/eav-form.component';
-import { ARRAY_INDEX_REGEX } from '../constants';
 import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
 import { EavEngineService } from '../services/eav-engine.service';
 import { invoiceSchema } from './invoice.schema';
@@ -38,7 +37,8 @@ import { invoiceSchema } from './invoice.schema';
         <div class="xl:col-span-2 space-y-8">
           <!-- Customer -->
           <div>
-            <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
+            <h2 class="text-sm font-semibold text-foreground">Customer</h2>
+            <div class="h-px bg-line mt-3 mb-4"></div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
               <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
@@ -46,8 +46,10 @@ import { invoiceSchema } from './invoice.schema';
             </div>
           </div>
 
-          <!-- Items -->
-          <div>
+          <!-- Line Items -->
+          <div class="pt-6">
+            <h2 class="text-sm font-semibold text-foreground">Line Items</h2>
+            <div class="h-px bg-line mt-3 mb-4"></div>
             <eav-collection [field]="schema.fields['items']" collectionPath="items" />
           </div>
         </div>
@@ -56,7 +58,8 @@ import { invoiceSchema } from './invoice.schema';
         <div class="xl:col-span-1">
           <div class="xl:sticky xl:top-20 space-y-6">
             <div>
-              <h2 class="text-sm font-semibold text-foreground mb-4">Summary</h2>
+              <h2 class="text-sm font-semibold text-foreground">Summary</h2>
+              <div class="h-px bg-line mt-3 mb-4"></div>
               <p class="text-sm text-muted mb-1.5">Review calculated totals before finalizing.</p>
               <div class="bg-surface border border-line rounded-lg p-5 space-y-4">
                 <div class="flex justify-between text-sm">
@@ -92,18 +95,12 @@ import { invoiceSchema } from './invoice.schema';
                   Finalize Invoice
                 </button>
 
-                <button
-                  (click)="clearItems()"
-                  type="button"
-                  class="w-full h-8 text-xs font-medium text-muted hover:text-danger transition-colors"
-                >
-                  Clear all items
-                </button>
+
               </div>
             </div>
 
             <!-- Engine state -->
-            <details class="group">
+            <details class="group" open>
               <summary class="flex items-center justify-between cursor-pointer text-xs font-medium text-muted hover:text-dim transition-colors select-none">
                 <span>Engine State</span>
                 <span class="group-open:rotate-180 transition-transform">▼</span>
@@ -139,6 +136,27 @@ export class InvoiceDemoComponent {
   private readonly engineService = inject(EavEngineService);
   readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
+  private readonly sampleItems = [
+    { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
+    { description: 'UI/UX Design', quantity: 25, unitPrice: 120 },
+    { description: 'Frontend Development', quantity: 80, unitPrice: 95 },
+    { description: 'Backend API Development', quantity: 60, unitPrice: 110 },
+    { description: 'Database Architecture', quantity: 20, unitPrice: 130 },
+    { description: 'DevOps Setup', quantity: 15, unitPrice: 140 },
+    { description: 'QA & Testing', quantity: 30, unitPrice: 85 },
+    { description: 'Project Management', quantity: 35, unitPrice: 100 },
+    { description: 'Technical Documentation', quantity: 12, unitPrice: 75 },
+    { description: 'Deployment & Launch', quantity: 8, unitPrice: 160 },
+  ];
+
+  constructor() {
+    afterNextRender(() => {
+      for (const item of this.sampleItems) {
+        this.engineService.appendItem('items', item);
+      }
+    });
+  }
+
   private numericFromState(key: string): number {
     const node = (this.engineState() as Record<string, unknown>)[key] as
       | { kind: string; value: unknown }
@@ -160,27 +178,5 @@ export class InvoiceDemoComponent {
     return '-';
   }
 
-  clearItems(): void {
-    const engineSchema = this.engineService.getSchema();
 
-    const collectionPaths = Object.entries(engineSchema)
-      .filter(([, field]) => field.collection)
-      .map(([path]) => path);
-
-    for (const collectionPath of collectionPaths) {
-      const prefix = `${collectionPath}[`;
-      const indices = new Set<number>();
-
-      Object.keys(engineSchema).forEach((path) => {
-        if (path.startsWith(prefix)) {
-          const match = path.match(ARRAY_INDEX_REGEX);
-          if (match?.[1]) indices.add(parseInt(match[1], 10));
-        }
-      });
-
-      Array.from(indices)
-        .sort((a, b) => b - a)
-        .forEach((idx) => this.engineService.removeItem(collectionPath, idx));
-    }
-  }
 }
