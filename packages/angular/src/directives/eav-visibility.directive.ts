@@ -1,6 +1,5 @@
-import { Directive, Input, OnInit, OnDestroy, ElementRef, Renderer2 } from '@angular/core';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { Directive, input, inject, DestroyRef, effect, ElementRef, Renderer2 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { EavEngineService } from '../services/eav-engine.service';
 
@@ -12,49 +11,32 @@ import { EavEngineService } from '../services/eav-engine.service';
   selector: '[eavVisibility]',
   standalone: true,
 })
-export class EavVisibilityDirective implements OnInit, OnDestroy {
-  @Input('eavVisibility') fieldPath!: string;
+export class EavVisibilityDirective {
+  readonly fieldPath = input.required<string>({ alias: 'eavVisibility' });
 
-  private destroy$ = new Subject<void>();
-  private isVisible = true;
+  private readonly el = inject(ElementRef);
+  private readonly renderer = inject(Renderer2);
+  private readonly engineService = inject(EavEngineService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  constructor(
-    private el: ElementRef,
-    private renderer: Renderer2,
-    private engineService: EavEngineService,
-  ) {}
+  constructor() {
+    effect(() => {
+      const path = this.fieldPath();
+      this.updateVisibility(path);
+    });
 
-  ngOnInit(): void {
-    if (!this.fieldPath) {
-      throw new Error('eavVisibility directive requires a fieldPath input');
-    }
-
-    // Initial evaluation
-    this.updateVisibility();
-
-    // Subscribe to state changes
-    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.updateVisibility();
+    this.engineService.state$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.updateVisibility(this.fieldPath());
     });
   }
 
-  private updateVisibility(): void {
+  private updateVisibility(path: string): void {
     try {
       const visibility = this.engineService.evaluateVisibility();
-      const shouldShow = visibility[this.fieldPath] !== false;
-
-      if (shouldShow !== this.isVisible) {
-        this.isVisible = shouldShow;
-        this.renderer.setStyle(this.el.nativeElement, 'display', shouldShow ? '' : 'none');
-      }
+      const shouldShow = visibility[path] !== false;
+      this.renderer.setStyle(this.el.nativeElement, 'display', shouldShow ? '' : 'none');
     } catch {
-      // If engine is not ready, default to visible
       this.renderer.setStyle(this.el.nativeElement, 'display', '');
     }
-  }
-
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
   }
 }

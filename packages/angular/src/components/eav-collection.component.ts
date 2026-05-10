@@ -1,12 +1,12 @@
-import { Component, Input, OnInit, ChangeDetectionStrategy, computed, inject } from '@angular/core';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
+import { Component, ChangeDetectionStrategy, computed, inject, input } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 
-import { NgEavField } from '../schema-transform';
+import { ARRAY_INDEX_REGEX } from '../constants';
+import { NgEavField, NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFormService } from '../services/eav-form.service';
 import { EavFieldComponent } from './eav-field.component';
-import { ARRAY_INDEX_REGEX } from '../constants';
 
 interface CollectionItem {
   engineIndex: number;
@@ -22,7 +22,7 @@ interface CollectionItem {
   imports: [ReactiveFormsModule, EavFieldComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (field && collectionPath) {
+    @if (field() && collectionPath()) {
       <div
         class="eav-collection overflow-hidden border border-base-300 rounded-lg bg-base-100 shadow-sm"
       >
@@ -47,17 +47,17 @@ interface CollectionItem {
                 />
               </svg>
             </div>
-            @if (field.ui?.label) {
+            @if (field().ui?.label) {
               <span class="text-xs font-black uppercase tracking-widest opacity-60">{{
-                field.ui.label
+                field().ui!.label
               }}</span>
             }
           </div>
           <button
             type="button"
+            data-cy="add-item-btn"
             class="btn btn-xs btn-primary gap-1 px-3"
             (click)="addItem()"
-            [disabled]="!canAdd"
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -85,9 +85,9 @@ interface CollectionItem {
             <thead>
               <tr class="bg-base-200/30">
                 <th class="w-12 text-center text-[10px] opacity-40">#</th>
-                @for (itemFieldKey of itemFieldKeys; track itemFieldKey) {
+                @for (key of itemFieldKeys(); track key) {
                   <th class="text-[10px] uppercase tracking-wider opacity-50">
-                    {{ getItemField(itemFieldKey)?.ui?.label || itemFieldKey }}
+                    {{ getItemField(key)?.ui?.label || key }}
                   </th>
                 }
                 <th class="w-12 text-center text-[10px] opacity-40"></th>
@@ -97,11 +97,12 @@ interface CollectionItem {
               @for (item of items(); track item.engineIndex) {
                 <tr class="hover group transition-colors">
                   <td class="text-center font-mono text-[10px] opacity-30">{{ $index + 1 }}</td>
-                  @for (itemFieldKey of itemFieldKeys; track itemFieldKey) {
-                    <td class="py-1">
+                  @for (key of itemFieldKeys(); track key) {
+                    <!-- Use arbitrary Tailwind variants to size inputs without ::ng-deep (issue 7) -->
+                    <td class="py-1 [&_.input]:h-7 [&_.input]:text-xs [&_.input]:rounded">
                       <eav-field
-                        [fieldName]="getItemFieldPath(item.engineIndex, itemFieldKey)"
-                        [field]="getItemField(itemFieldKey)!"
+                        [fieldName]="getItemFieldPath(item.engineIndex, key)"
+                        [field]="getItemField(key)!"
                         [hideLabel]="true"
                       />
                     </td>
@@ -135,7 +136,7 @@ interface CollectionItem {
               }
               @if (items().length === 0) {
                 <tr>
-                  <td [attr.colspan]="itemFieldKeys.length + 2" class="text-center py-10">
+                  <td [attr.colspan]="itemFieldKeys().length + 2" class="text-center py-10">
                     <div class="flex flex-col items-center gap-1 opacity-20">
                       <svg
                         xmlns="http://www.w3.org/2000/svg"
@@ -170,93 +171,71 @@ interface CollectionItem {
       </div>
     }
   `,
-  styles: [
-    `
-      :host ::ng-deep .form-control .label {
-        display: none;
-      }
-      :host ::ng-deep .input {
-        border-radius: 0.25rem;
-        height: 1.75rem;
-        font-size: 0.75rem;
-      }
-    `,
-  ],
 })
-export class EavCollectionComponent implements OnInit {
-  @Input() field!: NgEavField;
-  @Input() collectionPath!: string;
-  @Input() form?: FormGroup;
+export class EavCollectionComponent {
+  // Signal-based inputs — no ngOnInit needed (issues 5 & 6)
+  readonly field = input.required<NgEavField>();
+  readonly collectionPath = input.required<string>();
+  readonly form = input<FormGroup | undefined>(undefined);
 
-  canAdd = true;
-  itemLabel = 'Item';
-  itemFieldKeys: string[] = [];
+  private readonly engineService = inject(EavEngineService);
+  private readonly formService = inject(EavFormService);
 
-  private engineService = inject(EavEngineService);
-  private formService = inject(EavFormService);
+  private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
-  engineState = toSignal(this.engineService.state$, { initialValue: {} });
-
-  items = computed(() => {
+  /** Derive item indices reactively from the engine state snapshot. */
+  readonly items = computed<CollectionItem[]>(() => {
     const state = this.engineState();
-    const prefix = this.collectionPath;
+    const prefix = this.collectionPath();
     const indices = new Set<number>();
 
-    if (prefix) {
-      Object.keys(state).forEach((path) => {
-        if (path.startsWith(prefix)) {
-          const remainder = path.slice(prefix.length);
-          const match = remainder.match(ARRAY_INDEX_REGEX);
-          if (match && match[1]) indices.add(parseInt(match[1], 10));
-        }
-      });
-    }
+    Object.keys(state).forEach((path) => {
+      if (path.startsWith(`${prefix}[`)) {
+        const match = path.match(ARRAY_INDEX_REGEX);
+        if (match?.[1]) indices.add(parseInt(match[1], 10));
+      }
+    });
 
     return Array.from(indices)
       .sort((a, b) => a - b)
       .map((idx) => ({ engineIndex: idx }));
   });
 
-
-
-  ngOnInit(): void {
-    if (!this.collectionPath)
-      throw new Error('EavCollectionComponent requires a collectionPath input');
-
-    this.itemLabel = this.field.ui?.label || 'Item';
-
-    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
-      this.itemFieldKeys = Object.keys(this.field.collection.itemSchema.fields || {});
+  /** Derive item field keys directly from the field schema signal. */
+  readonly itemFieldKeys = computed<string[]>(() => {
+    const schema = this.field().collection?.itemSchema;
+    if (schema && typeof schema === 'object') {
+      return Object.keys((schema as NgEavSchema).fields ?? {});
     }
-  }
+    return [];
+  });
 
+  /** Add an item — the form service's state$ subscription handles the new controls. (issue 9) */
   addItem(): void {
-    const defaults: Record<string, any> = {};
-    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
-      const fields = this.field.collection.itemSchema.fields;
-      Object.entries(fields).forEach(([key, f]) => (defaults[key] = f.value ?? ''));
+    const schema = this.field().collection?.itemSchema;
+    const defaults: Record<string, unknown> = {};
+    if (schema && typeof schema === 'object') {
+      Object.entries((schema as NgEavSchema).fields).forEach(([key, f]) => {
+        defaults[key] = f.value ?? '';
+      });
     }
-
-    this.engineService.appendItem(this.collectionPath, defaults);
-
-    const uiSchema = this.formService.getUiSchema();
-    if (uiSchema) this.formService.createForm(uiSchema);
+    this.engineService.appendItem(this.collectionPath(), defaults);
   }
 
+  /** Remove an item — the form service's state$ subscription removes stale controls. (issue 9) */
   removeItem(index: number): void {
-    this.engineService.removeItem(this.collectionPath, index);
-    const uiSchema = this.formService.getUiSchema();
-    if (uiSchema) this.formService.createForm(uiSchema);
+    this.engineService.removeItem(this.collectionPath(), index);
   }
 
   getItemField(key: string): NgEavField | undefined {
-    if (this.field.collection?.itemSchema && typeof this.field.collection.itemSchema === 'object') {
-      return this.field.collection.itemSchema.fields[key];
+    const schema = this.field().collection?.itemSchema;
+    if (schema && typeof schema === 'object') {
+      return (schema as NgEavSchema).fields[key];
     }
     return undefined;
   }
 
   getItemFieldPath(index: number, key: string): string {
-    return `${this.collectionPath}[${index}].${key}`;
+    return `${this.collectionPath()}[${index}].${key}`;
   }
 }

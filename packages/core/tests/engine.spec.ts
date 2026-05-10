@@ -1,7 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
-import { EavSchema, SetValueCommand, DeleteCommand, PatchMetadataCommand } from '../src/core/model';
+import {
+  EavSchema,
+  SetValueCommand,
+  DeleteCommand,
+  ResetCommand,
+  PatchMetadataCommand,
+} from '../src/core/model';
 
 describe('EavEngine', () => {
   let engine: EavEngine;
@@ -84,6 +90,64 @@ describe('EavEngine', () => {
 
       expect(changeSet.deletedPaths).toContain('Price');
       expect(engine.getBlackboard().get('Price')).toBeUndefined();
+    });
+
+    it('should recompute dependents against DELETE as a missing runtime value', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'DELETE',
+      } as DeleteCommand);
+
+      expect(changeSet.deletedPaths).toContain('Price');
+      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
+    });
+
+    it('should recompute dependents against RESET DELETE as a missing runtime value', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'RESET',
+        payload: { scope: 'PATH', mode: 'DELETE' },
+      } as ResetCommand);
+
+      expect(changeSet.deletedPaths).toContain('Price');
+      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
+    });
+
+    it('should recompute dependents against RESET TO_SCHEMA_DEFAULT pending values', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'RESET',
+        payload: { scope: 'PATH', mode: 'TO_SCHEMA_DEFAULT' },
+      } as ResetCommand);
+
+      expect(changeSet.changes['Price']).toBe(100);
+      expect(changeSet.changes['Total']).toBe(101);
+      expect(engine.getBlackboard().get('Total')).toEqual({ kind: 'value', value: 101 });
     });
 
     it('should include origin in command', () => {
@@ -370,6 +434,31 @@ describe('EavEngine', () => {
       } as PatchMetadataCommand);
       expect(correction.changes['B']).toBe(12);
       expect(correction.changes['X']).toBe(12);
+    });
+  });
+
+  describe('public snapshots', () => {
+    it('should return a defensive schema copy', () => {
+      engine.compile({
+        Price: { value: 100, validations: [{ rule: 'value >= 0', message: 'Must be positive' }] },
+      });
+
+      const schema = engine.getSchema();
+      schema['Price']!.value = 999;
+      schema['Price']!.validations![0]!.message = 'Mutated externally';
+
+      expect(engine.getSchema()['Price']!.value).toBe(100);
+      expect(engine.getSchema()['Price']!.validations![0]!.message).toBe('Must be positive');
+      expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
+    });
+
+    it('should expose blackboard as read-only through the public engine API', () => {
+      engine.compile({ Price: { value: 100 } });
+      const blackboard = engine.getBlackboard();
+
+      expect(() => blackboard.set('Price', { kind: 'value', value: 999 })).toThrow('read-only');
+      expect(() => blackboard.delete('Price')).toThrow('read-only');
+      expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
     });
   });
 

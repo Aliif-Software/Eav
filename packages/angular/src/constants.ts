@@ -1,5 +1,5 @@
-export const ARRAY_PATH_PREFIX = 'items[';
-export const ARRAY_INDEX_REGEX = /^\[(\d+)\]/;
+/** Regex that matches a bracketed array index anywhere in a path, e.g. "[0]" in "items[0].qty" */
+export const ARRAY_INDEX_REGEX = /\[(\d+)\]/;
 
 export enum EavFieldType {
   Text = 'text',

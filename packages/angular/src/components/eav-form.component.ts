@@ -1,7 +1,6 @@
-import { Component, Input, OnInit, OnDestroy } from '@angular/core';
+import { Component, effect, inject, input, signal, DestroyRef } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
 
 import { NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
@@ -14,9 +13,11 @@ import { EavFormService } from '../services/eav-form.service';
   imports: [ReactiveFormsModule],
   providers: [EavFormService],
   template: `
-    <form [formGroup]="form" (ngSubmit)="onSubmit()" class="eav-form">
-      <ng-content></ng-content>
-    </form>
+    @if (form()) {
+      <form [formGroup]="form()!" (ngSubmit)="onSubmit()" class="eav-form">
+        <ng-content></ng-content>
+      </form>
+    }
   `,
   styles: [
     `
@@ -28,40 +29,33 @@ import { EavFormService } from '../services/eav-form.service';
     `,
   ],
 })
-export class EavFormComponent implements OnInit, OnDestroy {
-  @Input() schema!: NgEavSchema;
-  @Input() submitLabel = 'Submit';
+export class EavFormComponent {
+  readonly schema = input.required<NgEavSchema>();
+  readonly submitLabel = input('Submit');
 
-  form!: FormGroup;
-  private destroy$ = new Subject<void>();
+  readonly form = signal<FormGroup | null>(null);
 
-  constructor(
-    private engineService: EavEngineService,
-    private formService: EavFormService,
-  ) {}
+  private readonly engineService = inject(EavEngineService);
+  private readonly formService = inject(EavFormService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  ngOnInit(): void {
-    if (!this.schema) {
-      throw new Error('EavFormComponent requires a schema input');
-    }
+  constructor() {
+    effect(() => {
+      const s = this.schema();
+      if (!s) return;
+      const group = this.formService.createForm(s);
+      this.form.set(group);
+    });
 
-    this.form = this.formService.createForm(this.schema);
-
-    // Listen to engine state changes
-    this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe((state) => {
+    this.engineService.state$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((state) => {
       console.log('Form state updated:', state);
     });
   }
 
   onSubmit(): void {
-    if (this.form.valid) {
-      console.log('Form submitted:', this.form.value);
-      // Emit submit event with form values
+    const group = this.form();
+    if (group?.valid) {
+      console.log('Form submitted:', group.value);
     }
-  }
-
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
   }
 }

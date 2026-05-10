@@ -1,14 +1,14 @@
 import { DecimalPipe, PercentPipe, KeyValuePipe } from '@angular/common';
-import { Component, OnInit, ChangeDetectionStrategy, computed, inject } from '@angular/core';
-import { ReactiveFormsModule } from '@angular/forms';
+import { Component, ChangeDetectionStrategy, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
+import { ReactiveFormsModule } from '@angular/forms';
 
 import { EavCollectionComponent } from '../components/eav-collection.component';
 import { EavFieldComponent } from '../components/eav-field.component';
 import { EavFormComponent } from '../components/eav-form.component';
+import { ARRAY_INDEX_REGEX } from '../constants';
 import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
 import { EavEngineService } from '../services/eav-engine.service';
-import { ARRAY_PATH_PREFIX, ARRAY_INDEX_REGEX } from '../constants';
 import { invoiceSchema } from './invoice.schema';
 
 /**
@@ -185,7 +185,9 @@ import { invoiceSchema } from './invoice.schema';
               <div class="p-5 space-y-4">
                 <div class="flex justify-between items-center text-xs">
                   <span class="opacity-50 font-bold uppercase tracking-wider">Subtotal</span>
-                  <span class="font-mono font-bold text-sm">{{ subtotal() | number: '1.2-2' }}</span>
+                  <span class="font-mono font-bold text-sm">{{
+                    subtotal() | number: '1.2-2'
+                  }}</span>
                 </div>
 
                 <div
@@ -197,7 +199,9 @@ import { invoiceSchema } from './invoice.schema';
                   >
                     <div class="flex flex-col">
                       <span class="font-black uppercase text-[10px]">Loyalty Discount</span>
-                      <span class="opacity-70">{{ discountRate() | percent: '1.0-0' }} Applied</span>
+                      <span class="opacity-70"
+                        >{{ discountRate() | percent: '1.0-0' }} Applied</span
+                      >
                     </div>
                     <span class="font-mono font-black text-sm"
                       >-{{ discountAmount() | number: '1.2-2' }}</span
@@ -257,67 +261,63 @@ import { invoiceSchema } from './invoice.schema';
     </div>
   `,
 })
-export class InvoiceDemoComponent implements OnInit {
-  schema = invoiceSchema;
+export class InvoiceDemoComponent {
+  readonly schema = invoiceSchema;
   showBlackboard = false;
 
-  private engineService = inject(EavEngineService);
+  private readonly engineService = inject(EavEngineService);
 
-  engineState = toSignal(this.engineService.state$, { initialValue: {} });
+  readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
-  subtotal = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('subtotal') as number) || 0;
-  });
-  discountRate = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('discountRate') as number) || 0;
-  });
-  discountAmount = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('discountAmount') as number) || 0;
-  });
-  taxableAmount = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('taxableAmount') as number) || 0;
-  });
-  taxAmount = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('taxAmount') as number) || 0;
-  });
-  total = computed(() => {
-    this.engineState();
-    return (this.engineService.getValue('total') as number) || 0;
-  });
-
-
-
-  ngOnInit(): void {
-    // Initialized by default via signals
+  /** Helper to read a numeric value-node from the engine state snapshot (issue 10). */
+  private numericFromState(key: string): number {
+    const node = (this.engineState() as Record<string, unknown>)[key] as
+      | { kind: string; value: unknown }
+      | undefined;
+    return node?.kind === 'value' ? (node.value as number) : 0;
   }
 
+  readonly subtotal = computed(() => this.numericFromState('subtotal'));
+  readonly discountRate = computed(() => this.numericFromState('discountRate'));
+  readonly discountAmount = computed(() => this.numericFromState('discountAmount'));
+  readonly taxableAmount = computed(() => this.numericFromState('taxableAmount'));
+  readonly taxAmount = computed(() => this.numericFromState('taxAmount'));
+  readonly total = computed(() => this.numericFromState('total'));
+
   getNodeValue(node: unknown): string {
-    const n = node as any;
+    const n = node as { kind?: string; value?: unknown };
     if (n?.kind === 'value') return String(n.value);
     if (n?.kind === 'error') return 'ERROR';
     return '-';
   }
 
+  /**
+   * Clear all items from every collection defined in the engine schema. Discovers collection paths
+   * dynamically — no hardcoding (issue 4).
+   */
   clearItems(): void {
-    const indices = new Set<number>();
-    Object.keys(this.engineState()).forEach((path) => {
-      if (path.startsWith(ARRAY_PATH_PREFIX)) {
-        const match = path.match(ARRAY_INDEX_REGEX);
-        if (match && match[1]) indices.add(parseInt(match[1], 10));
-      }
-    });
+    const engineSchema = this.engineService.getSchema();
 
-    // Remove in reverse order
-    Array.from(indices)
-      .sort((a, b) => b - a)
-      .forEach((idx) => {
-        this.engineService.removeItem('items', idx);
+    // Find all top-level collection field paths
+    const collectionPaths = Object.entries(engineSchema)
+      .filter(([, field]) => field.collection)
+      .map(([path]) => path);
+
+    for (const collectionPath of collectionPaths) {
+      const prefix = `${collectionPath}[`;
+      const indices = new Set<number>();
+
+      Object.keys(engineSchema).forEach((path) => {
+        if (path.startsWith(prefix)) {
+          const match = path.match(ARRAY_INDEX_REGEX);
+          if (match?.[1]) indices.add(parseInt(match[1], 10));
+        }
       });
-  }
 
+      // Remove in reverse order to avoid index-shift issues
+      Array.from(indices)
+        .sort((a, b) => b - a)
+        .forEach((idx) => this.engineService.removeItem(collectionPath, idx));
+    }
+  }
 }

@@ -121,7 +121,16 @@ export interface IEavEngine {
   compile(schema: EavSchema): void;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  execute(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;
+  destroy(): void;
+  getBlackboard(): IBlackboard;
+  getSchema(): EavSchema;
+  getFunctionRegistry(): any;
+  isCompiled(): boolean;
+  evaluateVisibility(): Record<string, boolean>;
+  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
+  removeItem(collectionPath: string, index: number): ChangeSet;
 }
 
 export interface FunctionDefinition {

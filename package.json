@@ -20,6 +20,7 @@
     "@angular/core": "^21.2.8",
     "@angular/forms": "^21.2.8",
     "@angular/platform-browser": "^21.2.8",
+    "@tailwindcss/postcss": "^4.2.2",
     "autoprefixer": "^10.4.27",
     "daisyui": "^5.5.19",
     "postcss": "^8.5.9",

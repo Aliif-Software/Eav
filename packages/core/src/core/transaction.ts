@@ -18,6 +18,7 @@ export interface ITransactionCoordinator {
   stageNode(path: string, node: ValueNode): void;
   stageDeletion(path: string): void;
   getPendingChanges(): Map<string, ValueNode>;
+  getDeletedPaths(): Set<string>;
   setSchemaProvider(provider: () => EavSchema): void;
 }
 
@@ -230,6 +231,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   getPendingChanges(): Map<string, ValueNode> {
     return new Map(this.pendingChanges);
+  }
+
+  getDeletedPaths(): Set<string> {
+    return new Set(this.deletedPaths);
   }
 
   private reset(): void {

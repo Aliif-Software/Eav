@@ -1,24 +1,33 @@
-import { Injectable, OnDestroy } from '@angular/core';
-import { FormGroup, FormControl, AbstractControl, Validators, ValidatorFn, ValidationErrors } from '@angular/forms';
+import { Injectable, OnDestroy, inject, signal } from '@angular/core';
+import {
+  FormGroup,
+  FormControl,
+  AbstractControl,
+  Validators,
+  ValidatorFn,
+  ValidationErrors,
+} from '@angular/forms';
 import { EavField } from '@eav/core';
 import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 
-import { NgEavSchema, NgEavField, SchemaTransform } from '../schema-transform';
 import { EavValidationRule } from '../constants';
+import { NgEavSchema, NgEavField, SchemaTransform } from '../schema-transform';
 import { EavEngineService } from './eav-engine.service';
 
 /**
  * Service that bridges EAV Engine with Angular Reactive Forms. Creates FormGroup instances synced
  * with the EAV engine state.
  *
- * NOTE: Control names use safe keys (canonical paths with dots replaced by __) to avoid conflicts
- * with Angular's dot-notation path traversal in FormGroup.get().
+ * NOTE: Control names use safe keys (canonical paths with dots and brackets replaced) to avoid
+ * conflicts with Angular's dot-notation path traversal in FormGroup.get().
  */
 @Injectable()
 export class EavFormService implements OnDestroy {
-  private destroy$ = new Subject<void>();
-  private formGroup: FormGroup | null = null;
+  private readonly engineService = inject(EavEngineService);
+
+  private readonly destroy$ = new Subject<void>();
+  private readonly formSignal = signal<FormGroup | null>(null);
   /** Maps safe control names to canonical EAV paths */
   private safeKeyToCanonical = new Map<string, string>();
   /** Maps canonical EAV paths to safe control names */
@@ -28,21 +37,19 @@ export class EavFormService implements OnDestroy {
   private uiSchema?: NgEavSchema;
   private isSyncing = false;
 
-  constructor(private engineService: EavEngineService) {}
-
   /** Get the current UI schema */
   public getUiSchema(): NgEavSchema | undefined {
     return this.uiSchema;
   }
 
   /**
-   * Create a FormGroup from an NgEavSchema. Control names use safe keys (underscores instead of
-   * dots) to support nested paths.
+   * Create a FormGroup from an NgEavSchema. Subsequent calls to syncControls() will keep the form
+   * in sync as collection items are added or removed by the engine.
    */
   public createForm(schema: NgEavSchema): FormGroup {
     this.uiSchema = schema;
 
-    // 1. Compile engine if needed
+    // 1. Compile engine if not already done
     if (!this.engineService.isCompiled()) {
       const transformer = new SchemaTransform();
       const result = transformer.transform(schema);
@@ -50,28 +57,83 @@ export class EavFormService implements OnDestroy {
       this.fieldPathMap = result.pathMaps.toCanonical;
     }
 
-    // 2. Discover all current fields from engine (including dynamic ones)
-    const engineSchema = this.engineService.getSchema();
-
-    // Clear previous mappings
+    // 2. Build controls from current engine schema
     this.safeKeyToCanonical.clear();
     this.canonicalToSafeKey.clear();
 
+    const controls = this.buildControls(schema);
+
+    if (this.formSignal()) {
+      // Patch existing form — keeps subscriptions alive
+      this.applyControlDiff(controls);
+    } else {
+      const group = new FormGroup(controls);
+      this.formSignal.set(group);
+
+      // Bidirectional sync: form → engine
+      group.valueChanges.pipe(takeUntil(this.destroy$)).subscribe((values) => {
+        if (!this.isSyncing) this.syncToEngine(values as Record<string, unknown>);
+      });
+
+      // Bidirectional sync: engine → form (also handles collection add/remove)
+      this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+        if (!this.isSyncing && this.uiSchema) this.syncFromEngine();
+      });
+    }
+
+    return this.formSignal()!;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public query API used by components
+  // ---------------------------------------------------------------------------
+
+  public getForm(): FormGroup | null {
+    return this.formSignal();
+  }
+
+  /** Get value at a canonical path from the engine (includes computed fields). */
+  public getFieldValue(canonicalPath: string): unknown {
+    return this.engineService.getValue(canonicalPath);
+  }
+
+  public hasError(canonicalPath: string): boolean {
+    const control = this.getControl(canonicalPath);
+    return control ? control.invalid && (control.touched || control.dirty) : false;
+  }
+
+  public getErrors(canonicalPath: string): ValidationErrors | null {
+    return this.getControl(canonicalPath)?.errors ?? null;
+  }
+
+  public getControl(canonicalPath: string): AbstractControl | null {
+    const group = this.formSignal();
+    if (!group) return null;
+    return group.get(this.toSafeKey(canonicalPath));
+  }
+
+  public getControlName(canonicalPath: string): string {
+    return this.toSafeKey(canonicalPath);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Private helpers
+  // ---------------------------------------------------------------------------
+
+  private buildControls(schema: NgEavSchema): Record<string, AbstractControl> {
+    const engineSchema = this.engineService.getSchema();
     const controls: Record<string, AbstractControl> = {};
 
     Object.entries(engineSchema).forEach(([canonicalPath, coreField]) => {
-      // Find matching UI field if possible
-      const authoringField = this.resolveUiField(schema, canonicalPath);
-
-      // Only create form controls for non-computed value fields
+      // Only editable (non-computed) value fields get a form control
       if (coreField.value !== undefined && !coreField.rule) {
         const safeKey = this.toSafeKey(canonicalPath);
         this.safeKeyToCanonical.set(safeKey, canonicalPath);
         this.canonicalToSafeKey.set(canonicalPath, safeKey);
 
-        // Use existing value from engine as primary source of truth
         const engineVal = this.engineService.getValue(canonicalPath);
         const initialValue = engineVal !== undefined ? engineVal : coreField.value;
+        const authoringField = this.resolveUiField(schema, canonicalPath);
 
         controls[safeKey] = new FormControl(initialValue, {
           validators: this.createValidators(authoringField, coreField),
@@ -79,55 +141,36 @@ export class EavFormService implements OnDestroy {
       }
     });
 
-    // 3. Update or create the FormGroup
-    if (this.formGroup) {
-      const currentControls = Object.keys(this.formGroup.controls);
-      const nextControls = Object.keys(controls);
-
-      nextControls.forEach((key) => {
-        if (!this.formGroup!.contains(key)) {
-          this.formGroup!.addControl(key, controls[key], { emitEvent: false });
-        } else {
-          // Sync existing control with engine value if it differs
-          const control = this.formGroup!.get(key);
-          const newVal = (controls[key] as FormControl).value;
-          if (control && control.value !== newVal) {
-            control.setValue(newVal, { emitEvent: false });
-          }
-        }
-      });
-
-      currentControls.forEach((key) => {
-        if (!controls[key]) {
-          this.formGroup!.removeControl(key, { emitEvent: false });
-        }
-      });
-    } else {
-      this.formGroup = new FormGroup(controls);
-
-      // 4. Set up bidirectional sync
-      this.formGroup.valueChanges.pipe(takeUntil(this.destroy$)).subscribe((values) => {
-        if (!this.isSyncing) {
-          this.syncToEngine(values);
-        }
-      });
-
-      this.engineService.state$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-        if (!this.isSyncing) {
-          this.syncFromEngine();
-        }
-      });
-    }
-
-    return this.formGroup;
+    return controls;
   }
 
-  /** Resolve UI field definition for any path (handles indices like items[0].quantity) */
-  private resolveUiField(schema: NgEavSchema, path: string): NgEavField | undefined {
-    // 1. Try exact match in fieldPathMap (authoring name -> canonical path)
-    // Actually we need the reverse: canonical path -> authoring definition
+  /**
+   * Diff the desired set of controls against the live FormGroup: add missing ones, remove stale
+   * ones, and update safe-key maps. Called by syncFromEngine to handle collection add/remove
+   * without rebuilding the whole form.
+   */
+  private applyControlDiff(nextControls: Record<string, AbstractControl>): void {
+    const group = this.formSignal();
+    if (!group) return;
 
-    // Normalize path by stripping indices: items[0].quantity -> items.quantity
+    // Add new controls
+    Object.entries(nextControls).forEach(([key, control]) => {
+      if (!group.contains(key)) {
+        group.addControl(key, control, { emitEvent: false });
+      }
+    });
+
+    // Remove stale controls
+    Object.keys(group.controls).forEach((key) => {
+      if (!nextControls[key]) {
+        group.removeControl(key, { emitEvent: false });
+      }
+    });
+  }
+
+  /** Resolve the authoring NgEavField for any canonical path (handles collection indices). */
+  private resolveUiField(schema: NgEavSchema, path: string): NgEavField | undefined {
+    // Strip indices: "items[0].quantity" → "items.quantity"
     const normalizedPath = path.replace(/\[\d+\]/g, '');
     const parts = normalizedPath.split('.');
 
@@ -140,8 +183,6 @@ export class EavFormService implements OnDestroy {
 
       if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
         currentFields = (current.collection.itemSchema as NgEavSchema).fields;
-      } else if ((current as any).fields) {
-        currentFields = (current as any).fields;
       }
     }
 
@@ -152,38 +193,9 @@ export class EavFormService implements OnDestroy {
     return canonicalPath.replace(/\./g, '__').replace(/\[/g, '_').replace(/\]/g, '_');
   }
 
-  public getControlName(path: string): string {
-    return this.toSafeKey(path);
-  }
-
-  public getForm(): FormGroup | null {
-    return this.formGroup;
-  }
-
-  public getFieldValue(fieldName: string): unknown {
-    const path = this.fieldPathMap.get(fieldName) || fieldName;
-    return this.engineService.getValue(path);
-  }
-
-  public hasError(fieldName: string): boolean {
-    const control = this.getControl(fieldName);
-    return control ? control.invalid && (control.touched || control.dirty) : false;
-  }
-
-  public getErrors(fieldName: string): ValidationErrors | null {
-    const control = this.getControl(fieldName);
-    return control?.errors || null;
-  }
-
-  public getControl(fieldName: string): AbstractControl | null {
-    if (!this.formGroup) return null;
-    const safeKey = this.toSafeKey(fieldName);
-    return this.formGroup.get(safeKey);
-  }
-
   private createValidators(authoringField?: NgEavField, coreField?: EavField): ValidatorFn[] {
     const validators: ValidatorFn[] = [];
-    const validations = authoringField?.validations || coreField?.validations;
+    const validations = authoringField?.validations ?? coreField?.validations;
     if (validations) {
       validations.forEach((v) => validators.push(this.createValidator(v)));
     }
@@ -204,15 +216,28 @@ export class EavFormService implements OnDestroy {
     return Validators.nullValidator;
   }
 
+  /** Form → Engine: coerce number fields and dispatch changes in a single batch. */
   private syncToEngine(values: Record<string, unknown>): void {
     this.isSyncing = true;
     try {
-      this.engineService.batch(() => {
+      this.engineService.batch((dispatch) => {
         Object.entries(values).forEach(([safeKey, value]) => {
           const path = this.safeKeyToCanonical.get(safeKey);
-          if (path) {
-            this.engineService.setValue(path, value);
+          if (!path) return;
+
+          let engineVal = value;
+          if (this.uiSchema) {
+            const fieldDef = this.resolveUiField(this.uiSchema, path);
+            if (fieldDef?.type === 'number' && typeof value === 'string' && value.trim() !== '') {
+              const n = Number(value);
+              engineVal = isNaN(n) ? value : n;
+            }
           }
+          dispatch({
+            type: 'SET_VALUE',
+            path,
+            payload: engineVal as number | string | boolean | null,
+          });
         });
       });
     } finally {
@@ -220,12 +245,26 @@ export class EavFormService implements OnDestroy {
     }
   }
 
+  /**
+   * Engine → Form: on each engine state emission, sync existing control values AND add/remove
+   * controls for newly appended or removed collection items.
+   */
   private syncFromEngine(): void {
-    if (!this.formGroup) return;
+    if (!this.formSignal() || !this.uiSchema) return;
     this.isSyncing = true;
     try {
+      // Rebuild maps and compute the full desired control set from the current engine schema
+      this.safeKeyToCanonical.clear();
+      this.canonicalToSafeKey.clear();
+      const nextControls = this.buildControls(this.uiSchema);
+
+      // Structural diff (add new, remove old)
+      this.applyControlDiff(nextControls);
+
+      // Value sync for existing controls
+      const group = this.formSignal();
       this.safeKeyToCanonical.forEach((path, safeKey) => {
-        const control = this.formGroup!.get(safeKey);
+        const control = group?.get(safeKey);
         if (control) {
           const engineVal = this.engineService.getValue(path);
           if (engineVal !== undefined && engineVal !== control.value) {

@@ -6,19 +6,19 @@
 	"types": "./dist/index.d.ts",
 	"exports": {
 		".": {
+			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js",
-			"require": "./dist/index.js",
-			"types": "./dist/index.d.ts"
+			"require": "./dist/index.js"
 		},
 		"./runtime": {
+			"types": "./dist/runtime.d.ts",
 			"import": "./dist/runtime.js",
-			"require": "./dist/runtime.js",
-			"types": "./dist/runtime.d.ts"
+			"require": "./dist/runtime.js"
 		},
 		"./schema-transform": {
+			"types": "./dist/schema-transform.d.ts",
 			"import": "./dist/schema-transform.js",
-			"require": "./dist/schema-transform.js",
-			"types": "./dist/schema-transform.d.ts"
+			"require": "./dist/schema-transform.js"
 		}
 	},
 	"files": [
@@ -61,10 +61,10 @@
 		"@eav/core": "workspace:*"
 	},
 	"peerDependencies": {
-		"@angular/core": ">=15.0.0",
-		"@angular/common": ">=15.0.0",
-		"@angular/forms": ">=15.0.0",
-		"@angular/platform-browser": ">=15.0.0",
+		"@angular/common": ">=19.0.0",
+		"@angular/core": ">=19.0.0",
+		"@angular/forms": ">=19.0.0",
+		"@angular/platform-browser": ">=19.0.0",
 		"rxjs": ">=7.0.0"
 	},
 	"devDependencies": {

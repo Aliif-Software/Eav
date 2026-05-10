@@ -65,6 +65,24 @@ describe('Full Feature Integration', () => {
       expect(engine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 540 });
     });
 
+    it('should recompute item formulas when sibling item values change', () => {
+      const schema = createInvoiceSchema();
+      engine.compile(schema);
+      engine.appendItem('items', { description: 'Widgets', quantity: 1, unitPrice: 100 });
+
+      const changeSet = engine.batch((dispatch) => {
+        dispatch({ path: 'items[0].quantity', type: 'SET_VALUE', payload: 2 });
+        dispatch({ path: 'items[0].unitPrice', type: 'SET_VALUE', payload: 100 });
+      });
+
+      expect(changeSet.changes['items[0].lineTotal']).toBe(200);
+      expect(changeSet.changes['subtotal']).toBe(200);
+      expect(engine.getBlackboard().get('items[0].lineTotal')).toEqual({
+        kind: 'value',
+        value: 200,
+      });
+    });
+
     it('should apply discount when subtotal exceeds threshold', () => {
       const schema = createInvoiceSchema();
       engine.compile(schema);
@@ -311,9 +329,7 @@ describe('Full Feature Integration', () => {
         result: { rule: 'a + b' },
       };
 
-      engine.compile(schema);
-
-      expect(engine.getBlackboard().get('result')?.kind).toBe('error');
+      expect(() => engine.compile(schema)).toThrow('COMPILE_UNDEFINED_IDENTIFIER');
     });
 
     it('should handle empty collections in aggregates', () => {
@@ -332,6 +348,14 @@ describe('Full Feature Integration', () => {
 
       // No items appended - SUM of empty set should be 0
       expect(engine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0 });
+    });
+
+    it('should reject missing collection roots in wildcard dependencies', () => {
+      const schema: EavSchema = {
+        total: { rule: 'SUM(items[*].value)' },
+      };
+
+      expect(() => engine.compile(schema)).toThrow('COMPILE_UNDEFINED_IDENTIFIER');
     });
   });
 });
