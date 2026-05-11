@@ -474,6 +474,208 @@ describe('Evaluator', () => {
     });
   });
 
+  describe('unary operators', () => {
+    it('should evaluate unary minus', () => {
+      const parseResult = parser.parse('-Price');
+      const context = createContext({ Price: 5 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: -5 });
+      }
+    });
+
+    it('should evaluate unary minus on expression', () => {
+      const parseResult = parser.parse('-(Price + 3)');
+      const context = createContext({ Price: 5 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: -8 });
+      }
+    });
+
+    it('should reject unary minus on non-number', () => {
+      const parseResult = parser.parse('-"hello"');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+
+    it('should evaluate unary NOT', () => {
+      const parseResult = parser.parse('!IsActive');
+      const context = createContext({ IsActive: true });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: false });
+      }
+    });
+
+    it('should reject unary NOT on non-boolean', () => {
+      const parseResult = parser.parse('!5');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+
+    it('should evaluate double unary minus', () => {
+      const parseResult = parser.parse('--Price');
+      const context = createContext({ Price: 5 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: 5 });
+      }
+    });
+  });
+
+  describe('logical operators', () => {
+    it('should evaluate logical AND', () => {
+      const parseResult = parser.parse('A > 1 && B > 2');
+      const context = createContext({ A: 3, B: 4 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: true });
+      }
+    });
+
+    it('should evaluate logical AND with false', () => {
+      const parseResult = parser.parse('A > 1 && B > 2');
+      const context = createContext({ A: 0, B: 4 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: false });
+      }
+    });
+
+    it('should evaluate logical OR', () => {
+      const parseResult = parser.parse('A > 1 || B > 2');
+      const context = createContext({ A: 0, B: 4 });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: true });
+      }
+    });
+
+    it('should reject logical AND with non-booleans', () => {
+      const parseResult = parser.parse('5 && 3');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+  });
+
+  describe('new built-in functions', () => {
+    it('should call SQRT', () => {
+      const parseResult = parser.parse('SQRT(16)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 4 });
+      }
+    });
+
+    it('should reject SQRT of negative number', () => {
+      const parseResult = parser.parse('SQRT(-1)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+        }
+      }
+    });
+
+    it('should call POWER', () => {
+      const parseResult = parser.parse('POWER(2, 3)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 8 });
+      }
+    });
+
+    it('should call MOD', () => {
+      const parseResult = parser.parse('MOD(10, 3)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 1 });
+      }
+    });
+
+    it('should reject MOD by zero', () => {
+      const parseResult = parser.parse('MOD(10, 0)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_DIVISION_BY_ZERO');
+        }
+      }
+    });
+
+    it('should call CEIL', () => {
+      const parseResult = parser.parse('CEIL(3.2)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 4 });
+      }
+    });
+
+    it('should call FLOOR', () => {
+      const parseResult = parser.parse('FLOOR(3.8)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 3 });
+      }
+    });
+
+    it('should call CONCAT', () => {
+      const parseResult = parser.parse('CONCAT("Hello", " ", "World")');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult).toEqual({ ok: true, value: 'Hello World' });
+      }
+    });
+
+    it('should reject CONCAT with non-strings', () => {
+      const parseResult = parser.parse('CONCAT("a", 1)');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
+  });
+
   describe('handler map coverage', () => {
     it('should return error for unknown AST node type', () => {
       const unknownNode = { type: 'UnknownNode' } as unknown as BinaryExpressionNode;

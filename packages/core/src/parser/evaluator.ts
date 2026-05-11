@@ -5,6 +5,7 @@ import type {
   ASTNode,
   LiteralNode,
   IdentifierNode,
+  UnaryExpressionNode,
   BinaryExpressionNode,
   MemberExpressionNode,
   IndexExpressionNode,
@@ -45,6 +46,7 @@ export class Evaluator implements IEvaluator {
   private readonly nodeEvaluators: NodeEvaluatorMap = {
     [AstNodeType.Literal]: (node) => this.evaluateLiteral(node),
     [AstNodeType.Identifier]: (node, context) => this.evaluateIdentifier(node, context),
+    [AstNodeType.UnaryExpression]: (node, context) => this.evaluateUnaryExpression(node, context),
     [AstNodeType.BinaryExpression]: (node, context) => this.evaluateBinaryExpression(node, context),
     [AstNodeType.MemberExpression]: (node, context) => this.evaluateMemberExpression(node, context),
     [AstNodeType.IndexExpression]: (node, context) => this.evaluateIndexExpression(node, context),
@@ -60,6 +62,8 @@ export class Evaluator implements IEvaluator {
       case AstNodeType.Literal:
         return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.Identifier:
+        return this.nodeEvaluators[node.type](node, context);
+      case AstNodeType.UnaryExpression:
         return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.BinaryExpression:
         return this.nodeEvaluators[node.type](node, context);
@@ -112,6 +116,49 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: valueNode.value };
   }
 
+  private evaluateUnaryExpression(
+    node: UnaryExpressionNode,
+    context: EvalContext,
+  ): EvalResult<EngineValue> {
+    const argumentResult = this.evaluateNode(node.argument, context);
+    if (!argumentResult.ok) return argumentResult;
+
+    const value = argumentResult.value;
+
+    switch (node.operator) {
+      case '-':
+        if (typeof value !== 'number') {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalTypeMismatch,
+              message: `Unary minus requires number, got ${typeof value}`,
+            },
+          };
+        }
+        return { ok: true, value: -value };
+      case '!':
+        if (typeof value !== 'boolean') {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalTypeMismatch,
+              message: `Logical NOT requires boolean, got ${typeof value}`,
+            },
+          };
+        }
+        return { ok: true, value: !value };
+      default:
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalInvalidArguments,
+            message: `Unknown unary operator: ${node.operator}`,
+          },
+        };
+    }
+  }
+
   private readonly numericOperators: Readonly<Record<string, NumericBinaryHandler>> = {
     '+': (left, right) => ({ ok: true, value: left + right }),
     '-': (left, right) => ({ ok: true, value: left - right }),
@@ -157,6 +204,10 @@ export class Evaluator implements IEvaluator {
         return this.evaluateEquality(left, right);
       case '!=':
         return this.evaluateInequality(left, right);
+      case '&&':
+        return this.evaluateLogicalAnd(left, right);
+      case '||':
+        return this.evaluateLogicalOr(left, right);
       default:
         return {
           ok: false,
@@ -204,6 +255,32 @@ export class Evaluator implements IEvaluator {
       };
     }
     return { ok: true, value: left !== right };
+  }
+
+  private evaluateLogicalAnd(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `Logical AND requires booleans, got ${typeof left} and ${typeof right}`,
+        },
+      };
+    }
+    return { ok: true, value: left && right };
+  }
+
+  private evaluateLogicalOr(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `Logical OR requires booleans, got ${typeof left} and ${typeof right}`,
+        },
+      };
+    }
+    return { ok: true, value: left || right };
   }
 
   private evaluateMemberExpression(
@@ -321,6 +398,8 @@ export class Evaluator implements IEvaluator {
 
   private readonly pathBuilders: PathBuilderMap = {
     [AstNodeType.Identifier]: (node) => node.name,
+    [AstNodeType.UnaryExpression]: (node) =>
+      `${node.operator}${this.getPathFromNode(node.argument)}`,
     [AstNodeType.MemberExpression]: (node) =>
       `${this.getPathFromNode(node.object)}.${node.property}`,
     [AstNodeType.IndexExpression]: (node) => `${this.getPathFromNode(node.object)}[${node.index}]`,
@@ -330,6 +409,8 @@ export class Evaluator implements IEvaluator {
   private getPathFromNode(node: ASTNode): string {
     switch (node.type) {
       case AstNodeType.Identifier:
+        return this.pathBuilders[node.type]!(node);
+      case AstNodeType.UnaryExpression:
         return this.pathBuilders[node.type]!(node);
       case AstNodeType.MemberExpression:
         return this.pathBuilders[node.type]!(node);

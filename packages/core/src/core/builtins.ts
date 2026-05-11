@@ -242,6 +242,144 @@ export const ifDefinition: FunctionDefinition = {
   },
 };
 
+export const sqrtDefinition: FunctionDefinition = {
+  name: 'SQRT',
+  arity: 1,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const x = args[0];
+    if (typeof x !== 'number') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `SQRT expected number, got ${typeof x}`,
+        },
+      };
+    }
+    if (x < 0) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'SQRT cannot compute square root of negative number',
+        },
+      };
+    }
+    return { ok: true, value: Math.sqrt(x) };
+  },
+};
+
+export const powerDefinition: FunctionDefinition = {
+  name: 'POWER',
+  arity: 2,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const [base, exp] = args;
+    if (typeof base !== 'number' || typeof exp !== 'number') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `POWER expected two numbers, got ${typeof base} and ${typeof exp}`,
+        },
+      };
+    }
+    return { ok: true, value: Math.pow(base, exp) };
+  },
+};
+
+export const modDefinition: FunctionDefinition = {
+  name: 'MOD',
+  arity: 2,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const [a, b] = args;
+    if (typeof a !== 'number' || typeof b !== 'number') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `MOD expected two numbers, got ${typeof a} and ${typeof b}`,
+        },
+      };
+    }
+    if (b === 0) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalDivisionByZero,
+          message: 'Modulo by zero',
+        },
+      };
+    }
+    return { ok: true, value: a % b };
+  },
+};
+
+export const ceilDefinition: FunctionDefinition = {
+  name: 'CEIL',
+  arity: 1,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const x = args[0];
+    if (typeof x !== 'number') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `CEIL expected number, got ${typeof x}`,
+        },
+      };
+    }
+    return { ok: true, value: Math.ceil(x) };
+  },
+};
+
+export const floorDefinition: FunctionDefinition = {
+  name: 'FLOOR',
+  arity: 1,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const x = args[0];
+    if (typeof x !== 'number') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `FLOOR expected number, got ${typeof x}`,
+        },
+      };
+    }
+    return { ok: true, value: Math.floor(x) };
+  },
+};
+
+export const concatDefinition: FunctionDefinition = {
+  name: 'CONCAT',
+  arity: 'variadic',
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    if (args.length === 0) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'CONCAT expects at least 1 argument',
+        },
+      };
+    }
+    let result = '';
+    for (const arg of args) {
+      if (typeof arg !== 'string') {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `CONCAT expected strings, got ${typeof arg}`,
+          },
+        };
+      }
+      result += arg;
+    }
+    return { ok: true, value: result };
+  },
+};
+
 export const allBuiltins: readonly FunctionDefinition[] = [
   absDefinition,
   minDefinition,
@@ -251,4 +389,10 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   countDefinition,
   avgDefinition,
   ifDefinition,
+  sqrtDefinition,
+  powerDefinition,
+  modDefinition,
+  ceilDefinition,
+  floorDefinition,
+  concatDefinition,
 ];

@@ -10,9 +10,15 @@ export interface IdentifierNode {
   name: string;
 }
 
+export interface UnaryExpressionNode {
+  type: 'UnaryExpression';
+  operator: '-' | '!';
+  argument: ASTNode;
+}
+
 export interface BinaryExpressionNode {
   type: 'BinaryExpression';
-  operator: '+' | '-' | '*' | '/' | '>' | '<' | '>=' | '<=' | '==' | '!=';
+  operator: '+' | '-' | '*' | '/' | '>' | '<' | '>=' | '<=' | '==' | '!=' | '&&' | '||';
   left: ASTNode;
   right: ASTNode;
 }
@@ -51,6 +57,7 @@ export interface ConditionalExpressionNode {
 export type ASTNode =
   | LiteralNode
   | IdentifierNode
+  | UnaryExpressionNode
   | BinaryExpressionNode
   | MemberExpressionNode
   | IndexExpressionNode

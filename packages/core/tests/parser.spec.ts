@@ -481,6 +481,94 @@ describe('Parser', () => {
     });
   });
 
+  describe('unary operators', () => {
+    it('should parse unary minus on identifier', () => {
+      const result = parser.parse('-Price');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+        const node = result.node as import('../src/parser/ast').UnaryExpressionNode;
+        expect(node.operator).toBe('-');
+        expect(node.argument.type).toBe('Identifier');
+      }
+    });
+
+    it('should parse unary minus on parenthesized expression', () => {
+      const result = parser.parse('-(A + B)');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+      }
+    });
+
+    it('should keep negative number literals intact', () => {
+      const result = parser.parse('-5');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('Literal');
+        expect((result.node as import('../src/parser/ast').LiteralNode).value).toBe(-5);
+      }
+    });
+
+    it('should parse unary NOT', () => {
+      const result = parser.parse('!IsActive');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+        const node = result.node as import('../src/parser/ast').UnaryExpressionNode;
+        expect(node.operator).toBe('!');
+      }
+    });
+
+    it('should parse double unary minus', () => {
+      const result = parser.parse('--Price');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+      }
+    });
+  });
+
+  describe('logical operators', () => {
+    it('should parse logical AND', () => {
+      const result = parser.parse('a > 1 && b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('&&');
+      }
+    });
+
+    it('should parse logical OR', () => {
+      const result = parser.parse('a > 1 || b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('||');
+      }
+    });
+
+    it('should give AND higher precedence than OR', () => {
+      const result = parser.parse('a || b && c');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('||');
+        expect((node.right as BinaryExpressionNode).operator).toBe('&&');
+      }
+    });
+
+    it('should give comparison higher precedence than AND', () => {
+      const result = parser.parse('a > 1 && b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('&&');
+        expect(node.left.type).toBe('BinaryExpression');
+      }
+    });
+  });
+
   describe('ternary operator', () => {
     it('should parse simple ternary', () => {
       const result = parser.parse('a > 1 ? 2 : 3');

@@ -25,16 +25,18 @@ export interface ParserOptions {
 type BinaryOperator = ParserBinaryOperator;
 
 const DEFAULT_BINARY_OPERATORS: Readonly<Record<BinaryOperator, BinaryOperatorConfig>> = {
-  '==': { precedence: 1, associativity: 'none' },
-  '!=': { precedence: 1, associativity: 'none' },
-  '>=': { precedence: 1, associativity: 'none' },
-  '<=': { precedence: 1, associativity: 'none' },
-  '>': { precedence: 1, associativity: 'none' },
-  '<': { precedence: 1, associativity: 'none' },
-  '+': { precedence: 2, associativity: 'left' },
-  '-': { precedence: 2, associativity: 'left' },
-  '*': { precedence: 3, associativity: 'left' },
-  '/': { precedence: 3, associativity: 'left' },
+  '||': { precedence: 0, associativity: 'left' },
+  '&&': { precedence: 1, associativity: 'left' },
+  '==': { precedence: 2, associativity: 'none' },
+  '!=': { precedence: 2, associativity: 'none' },
+  '>=': { precedence: 2, associativity: 'none' },
+  '<=': { precedence: 2, associativity: 'none' },
+  '>': { precedence: 2, associativity: 'none' },
+  '<': { precedence: 2, associativity: 'none' },
+  '+': { precedence: 3, associativity: 'left' },
+  '-': { precedence: 3, associativity: 'left' },
+  '*': { precedence: 4, associativity: 'left' },
+  '/': { precedence: 4, associativity: 'left' },
 };
 
 const DEFAULT_KEYWORD_LITERALS: Readonly<Record<string, LiteralNode['value']>> = {
@@ -140,7 +142,7 @@ export class Parser {
   // Precedence-climbing parser for binary operators.
   // See https://eli.thegreenplace.net/2012/08/02/parsing-expressions-by-precedence-climbing
   private parseBinaryExpression(minimumPrecedence: number): ASTNode {
-    let left = this.parsePrimaryWithAccess();
+    let left = this.parseUnary();
 
     while (true) {
       this.skipWhitespace();
@@ -174,6 +176,27 @@ export class Parser {
       const right = this.parseBinaryExpression(nextMinimumPrecedence);
       left = this.createBinaryExpression(operator, left, right);
     }
+  }
+
+  private parseUnary(): ASTNode {
+    this.skipWhitespace();
+
+    // Unary minus: -expr
+    // Keep negative number literals intact (e.g., -5).
+    if (this.peek() === '-' && !this.isDigit(this.input[this.position + 1] ?? '\0')) {
+      this.position++;
+      const argument = this.parseUnary();
+      return { type: AstNodeType.UnaryExpression, operator: '-', argument };
+    }
+
+    // Unary NOT: !expr (but not !=, which is handled by the binary operator table).
+    if (this.peek() === '!' && this.input[this.position + 1] !== '=') {
+      this.position++;
+      const argument = this.parseUnary();
+      return { type: AstNodeType.UnaryExpression, operator: '!', argument };
+    }
+
+    return this.parsePrimaryWithAccess();
   }
 
   private parsePrimaryWithAccess(): ASTNode {

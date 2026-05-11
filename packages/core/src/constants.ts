@@ -2,6 +2,7 @@
 export const AstNodeType = {
   Literal: 'Literal',
   Identifier: 'Identifier',
+  UnaryExpression: 'UnaryExpression',
   BinaryExpression: 'BinaryExpression',
   MemberExpression: 'MemberExpression',
   IndexExpression: 'IndexExpression',
