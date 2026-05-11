@@ -674,6 +674,38 @@ describe('Evaluator', () => {
         }
       }
     });
+
+    it('should call CONTAINS with found value', () => {
+      const parseResult = parser.parse('CONTAINS(Items, 2)');
+      const context = createContext({ Items: [1, 2, 3] });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: true });
+      }
+    });
+
+    it('should call CONTAINS with missing value', () => {
+      const parseResult = parser.parse('CONTAINS(Items, 5)');
+      const context = createContext({ Items: [1, 2, 3] });
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, context);
+        expect(evalResult).toEqual({ ok: true, value: false });
+      }
+    });
+
+    it('should reject CONTAINS with non-array', () => {
+      const parseResult = parser.parse('CONTAINS("hello", "h")');
+
+      if (parseResult.ok) {
+        const evalResult = evaluator.evaluate(parseResult.node, {});
+        expect(evalResult.ok).toBe(false);
+        if (!evalResult.ok) {
+          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+        }
+      }
+    });
   });
 
   describe('handler map coverage', () => {

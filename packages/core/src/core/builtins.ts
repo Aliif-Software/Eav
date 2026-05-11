@@ -380,6 +380,29 @@ export const concatDefinition: FunctionDefinition = {
   },
 };
 
+export const containsDefinition: FunctionDefinition = {
+  name: 'CONTAINS',
+  arity: 2,
+  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
+    const [haystack, needle] = args;
+    if (!Array.isArray(haystack)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `CONTAINS expected array as first argument, got ${typeof haystack}`,
+        },
+      };
+    }
+    for (const item of haystack) {
+      if (typeof item === typeof needle && item === needle) {
+        return { ok: true, value: true };
+      }
+    }
+    return { ok: true, value: false };
+  },
+};
+
 export const allBuiltins: readonly FunctionDefinition[] = [
   absDefinition,
   minDefinition,
@@ -395,4 +418,5 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   ceilDefinition,
   floorDefinition,
   concatDefinition,
+  containsDefinition,
 ];
