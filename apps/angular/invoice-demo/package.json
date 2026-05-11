@@ -1,0 +1,36 @@
+{
+  "name": "@eav/angular-invoice-demo",
+  "private": true,
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build",
+    "serve": "ng serve --open",
+    "lint": "oxlint src --import-plugin --node-plugin",
+    "lint:fix": "oxlint src --import-plugin --node-plugin --fix",
+    "format": "oxfmt --write src",
+    "format:check": "oxfmt --check src",
+    "check": "pnpm run lint && pnpm run format:check && pnpm run build"
+  },
+  "dependencies": {
+    "@angular/common": "^21.2.8",
+    "@angular/compiler": "^21.2.8",
+    "@angular/core": "^21.2.8",
+    "@angular/forms": "^21.2.8",
+    "@angular/platform-browser": "^21.2.8",
+    "@eav/angular": "workspace:*",
+    "@eav/core": "workspace:*",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@angular/build": "^21.2.8",
+    "@angular/cli": "^21.2.8",
+    "@tailwindcss/postcss": "^4.0.0",
+    "cypress": "^15.14.1",
+    "daisyui": "^5.0.0",
+    "oxfmt": "^0.44.0",
+    "oxlint": "^1.59.0",
+    "postcss": "^8.4.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^6.0.2"
+  }
+}

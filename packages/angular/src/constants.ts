@@ -1,0 +1,18 @@
+/** Regex that matches a bracketed array index anywhere in a path, e.g. "[0]" in "items[0].qty" */
+export const ARRAY_INDEX_REGEX = /\[(\d+)\]/;
+
+export enum EavFieldType {
+  Text = 'text',
+  Number = 'number',
+  Email = 'email',
+  Computed = 'computed',
+  Select = 'select',
+  Textarea = 'textarea',
+  Checkbox = 'checkbox',
+  Radio = 'radio',
+}
+
+export enum EavValidationRule {
+  Required = 'required',
+  Email = 'email',
+}

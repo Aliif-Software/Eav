@@ -2,7 +2,6 @@ import { describe, expect, test, vi } from 'vitest';
 
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { EavEngine } from '../src/core/engine';
-import { EavSchema } from '../src/core/model';
 
 describe('memory leak tests', () => {
   describe('subscription cleanup', () => {

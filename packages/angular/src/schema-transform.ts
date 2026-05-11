@@ -1,4 +1,4 @@
-import { EavSchema, EngineValue, PrecisionMode } from '@eav/core';
+import { EavField, EavSchema, EngineValue, PrecisionMode } from '@eav/core';
 
 // Authoring schema types (rich UI metadata)
 export interface NgEavSchema {
@@ -94,8 +94,24 @@ export class SchemaTransform {
       }
 
       if (field.collection) {
-        // Collection field - transform item schema
-        this.transformCollection(currentPath, field, coreFields, toCanonical, toAuthoring);
+        // Collection field - preserve collection metadata for engine
+        const itemSchema = field.collection.itemSchema;
+        if (typeof itemSchema === 'string') {
+          throw new Error(
+            `String collection schema references are not yet supported at "${currentPath}". ` +
+              'Use an inline schema object instead.',
+          );
+        }
+        const coreField: EavField = {
+          collection: { itemSchema: this.transformToCoreFields(itemSchema.fields) },
+        };
+        if (field.value !== undefined) coreField.value = field.value;
+        if (field.rule !== undefined) coreField.rule = field.rule;
+        if (field.precision !== undefined) coreField.precision = field.precision;
+        if (field.validations !== undefined) coreField.validations = field.validations;
+        coreFields[currentPath] = coreField;
+        toCanonical.set(currentPath, currentPath);
+        toAuthoring.set(currentPath, currentPath);
       } else if ('fields' in field && field.fields) {
         // Nested object with fields - recursively transform
         this.transformFields(
@@ -129,30 +145,27 @@ export class SchemaTransform {
     }
   }
 
-  private transformCollection(
-    path: string,
-    field: NgEavField,
-    coreFields: EavSchema,
-    toCanonical: Map<string, string>,
-    toAuthoring: Map<string, string>,
-  ): void {
-    // For collections, we register the collection path itself
-    // Individual items will be created at runtime
-    const coreField: {
-      value?: EngineValue;
-      rule?: string;
-      precision?: PrecisionMode;
-    } = {};
-    if (field.value !== undefined) coreField.value = field.value;
-    if (field.rule !== undefined) coreField.rule = field.rule;
-    if (field.precision !== undefined) coreField.precision = field.precision;
-    coreFields[path] = coreField;
-
-    toCanonical.set(path, path);
-    toAuthoring.set(path, path);
-
-    // Note: Item schema is preserved in uiSchema for runtime use
-    // The transform doesn't expand collection items - that happens at runtime
+  private transformToCoreFields(fields: Record<string, NgEavField>): Record<string, EavField> {
+    const coreFields: Record<string, EavField> = {};
+    for (const [key, field] of Object.entries(fields)) {
+      const coreField: EavField = {};
+      if (field.value !== undefined) coreField.value = field.value;
+      if (field.rule !== undefined) coreField.rule = field.rule;
+      if (field.precision !== undefined) coreField.precision = field.precision;
+      if (field.validations !== undefined) coreField.validations = field.validations;
+      if (field.collection) {
+        const itemSchema = field.collection.itemSchema;
+        if (typeof itemSchema === 'string') {
+          throw new Error(
+            `String collection schema references are not yet supported at "${key}". ` +
+              'Use an inline schema object instead.',
+          );
+        }
+        coreField.collection = { itemSchema: this.transformToCoreFields(itemSchema.fields) };
+      }
+      coreFields[key] = coreField;
+    }
+    return coreFields;
   }
 
   // Canonicalize a path (ensure consistent format)
@@ -216,7 +229,7 @@ export class SchemaTransform {
 // Helper to create canonical path from parts
 export function createCanonicalPath(parts: Array<string | number>): string {
   return parts
-    .map((part, index) => {
+    .map((part, _index) => {
       if (typeof part === 'number') {
         // Previous part should use bracket notation
         return `[${part}]`;

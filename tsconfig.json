@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "declaration": false,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": false,
+    "lib": ["ES2022", "DOM"],
+    "paths": {
+      "@eav/core": ["./packages/core/src/index.ts"],
+      "@eav/angular": ["./packages/angular/src/index.ts"],
+      "@eav/angular/runtime": ["./packages/angular/src/runtime.ts"]
+    }
+  },
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { InMemoryBlackboard } from '../src/core/blackboard';
-import { ValueNode, SetValueCommand, DeleteCommand, ResetCommand } from '../src/core/model';
+import { SetValueCommand, DeleteCommand, ResetCommand } from '../src/core/model';
 import { TransactionCoordinator } from '../src/core/transaction';
 
 describe('TransactionCoordinator', () => {

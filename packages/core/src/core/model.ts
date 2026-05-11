@@ -1,20 +1,9 @@
+import { ErrorCode, CommandType } from '../constants';
+
 export type Primitive = number | string | boolean | null;
 export type EngineValue = Primitive | EngineValue[];
 
-export type ErrorCode =
-  | 'COMPILE_UNDEFINED_IDENTIFIER'
-  | 'COMPILE_CYCLE_DETECTED'
-  | 'COMPILE_INVALID_SYNTAX'
-  | 'COMPILE_INVALID_METADATA'
-  | 'COMPILE_UNSUPPORTED_OPERATOR'
-  | 'EVAL_TYPE_MISMATCH'
-  | 'EVAL_DIVISION_BY_ZERO'
-  | 'EVAL_NULL_ACCESS'
-  | 'EVAL_OUT_OF_BOUNDS'
-  | 'EVAL_UNDEFINED_RUNTIME_VALUE'
-  | 'EVAL_UNKNOWN_FUNCTION'
-  | 'EVAL_INVALID_ARGUMENTS'
-  | 'EVAL_DYNAMIC_CYCLE_DETECTED';
+export { ErrorCode };
 
 export interface EvalError {
   code: ErrorCode;
@@ -47,11 +36,15 @@ export interface EavField {
   rule?: string;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
+  visibility?: { rule: string };
+  collection?: {
+    itemSchema: Record<string, EavField>;
+  };
 }
 
 export type EavSchema = Record<string, EavField>;
 
-export type CommandType = 'SET_VALUE' | 'DELETE' | 'RESET' | 'PATCH_METADATA';
+export { CommandType };
 export type CommandOrigin = 'USER' | 'SYSTEM' | 'AI';
 
 export interface BaseCommand {
@@ -81,7 +74,23 @@ export interface PatchMetadataCommand extends BaseCommand {
   payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations'>>;
 }
 
-export type ActionCommand = SetValueCommand | DeleteCommand | ResetCommand | PatchMetadataCommand;
+export interface AppendItemCommand extends BaseCommand {
+  type: 'APPEND_ITEM';
+  payload?: Record<string, EngineValue>;
+}
+
+export interface RemoveItemCommand extends BaseCommand {
+  type: 'REMOVE_ITEM';
+  index: number;
+}
+
+export type ActionCommand =
+  | SetValueCommand
+  | DeleteCommand
+  | ResetCommand
+  | PatchMetadataCommand
+  | AppendItemCommand
+  | RemoveItemCommand;
 
 export interface ChangeSet {
   transactionId: string;
@@ -109,14 +118,28 @@ export interface IExecutionEngine {
 }
 
 export interface IEavEngine {
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   compile(schema: EavSchema): void;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  execute(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;
+  destroy(): void;
+  getBlackboard(): IBlackboard;
+  getSchema(): EavSchema;
+  getFunctionRegistry(): any;
+  isCompiled(): boolean;
+  evaluateVisibility(): Record<string, boolean>;
+  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
+  removeItem(collectionPath: string, index: number): ChangeSet;
 }
+
+export type FunctionArity = number | 'variadic';
+export type FunctionCallback = (args: EngineValue[]) => EngineValue | EvalResult<EngineValue>;
 
 export interface FunctionDefinition {
   name: string;
-  arity: number | 'variadic';
+  arity: FunctionArity;
   evaluate(args: EngineValue[]): EvalResult<EngineValue>;
 }

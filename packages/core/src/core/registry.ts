@@ -1,8 +1,17 @@
-import { FunctionDefinition, EvalResult, EngineValue } from './model';
+import { allBuiltins } from './builtins';
+import {
+  FunctionDefinition,
+  EngineValue,
+  FunctionArity,
+  FunctionCallback,
+  EvalResult,
+} from './model';
 
 export interface IFunctionRegistry {
   get(name: string): FunctionDefinition | undefined;
   register(def: FunctionDefinition): void;
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   freeze(): void;
   isFrozen(): boolean;
 }
@@ -30,6 +39,27 @@ export class FunctionRegistry implements IFunctionRegistry {
     this.definitions.set(def.name, def);
   }
 
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arityOrEvaluate: FunctionArity | FunctionCallback,
+    evaluate?: FunctionCallback,
+  ): void {
+    const arity = typeof arityOrEvaluate === 'function' ? 'variadic' : arityOrEvaluate;
+    const callback = typeof arityOrEvaluate === 'function' ? arityOrEvaluate : evaluate;
+
+    if (callback === undefined) {
+      throw new Error(`Cannot register function "${name}": missing implementation`);
+    }
+
+    this.register({
+      name,
+      arity,
+      evaluate: (args) => normalizeFunctionResult(callback(args)),
+    });
+  }
+
   freeze(): void {
     this.frozen = true;
   }
@@ -38,86 +68,27 @@ export class FunctionRegistry implements IFunctionRegistry {
     return this.frozen;
   }
 
-  // Built-in functions for v0.1
   static createWithBuiltins(): FunctionRegistry {
     const registry = new FunctionRegistry();
-
-    // ABS(x)
-    registry.register({
-      name: 'ABS',
-      arity: 1,
-      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-        const x = args[0];
-        if (typeof x !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: 'EVAL_TYPE_MISMATCH',
-              message: `ABS expected number, got ${typeof x}`,
-            },
-          };
-        }
-        return { ok: true, value: Math.abs(x) };
-      },
-    });
-
-    // MIN(a, b)
-    registry.register({
-      name: 'MIN',
-      arity: 2,
-      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-        const [a, b] = args;
-        if (typeof a !== 'number' || typeof b !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: 'EVAL_TYPE_MISMATCH',
-              message: 'MIN expects two numbers',
-            },
-          };
-        }
-        return { ok: true, value: Math.min(a, b) };
-      },
-    });
-
-    // MAX(a, b)
-    registry.register({
-      name: 'MAX',
-      arity: 2,
-      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-        const [a, b] = args;
-        if (typeof a !== 'number' || typeof b !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: 'EVAL_TYPE_MISMATCH',
-              message: 'MAX expects two numbers',
-            },
-          };
-        }
-        return { ok: true, value: Math.max(a, b) };
-      },
-    });
-
-    // ROUND(x)
-    registry.register({
-      name: 'ROUND',
-      arity: 1,
-      evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-        const x = args[0];
-        if (typeof x !== 'number') {
-          return {
-            ok: false,
-            error: {
-              code: 'EVAL_TYPE_MISMATCH',
-              message: `ROUND expected number, got ${typeof x}`,
-            },
-          };
-        }
-        return { ok: true, value: Math.round(x) };
-      },
-    });
-
+    for (const def of allBuiltins) {
+      registry.register(def);
+    }
     return registry;
   }
+}
+
+function normalizeFunctionResult(
+  result: EngineValue | EvalResult<EngineValue>,
+): EvalResult<EngineValue> {
+  if (isEvalResult(result)) {
+    return result;
+  }
+
+  return { ok: true, value: result };
+}
+
+function isEvalResult(
+  result: EngineValue | EvalResult<EngineValue>,
+): result is EvalResult<EngineValue> {
+  return typeof result === 'object' && result !== null && !Array.isArray(result) && 'ok' in result;
 }

@@ -1,3 +1,4 @@
+import { CommandType } from '../constants';
 import {
   IBlackboard,
   ValueNode,
@@ -6,7 +7,6 @@ import {
   EvalError,
   EngineValue,
   EavSchema,
-  EavField,
 } from './model';
 
 export interface ITransactionCoordinator {
@@ -16,7 +16,9 @@ export interface ITransactionCoordinator {
   isActive(): boolean;
   applyCommand(command: ActionCommand): void;
   stageNode(path: string, node: ValueNode): void;
+  stageDeletion(path: string): void;
   getPendingChanges(): Map<string, ValueNode>;
+  getDeletedPaths(): Set<string>;
   setSchemaProvider(provider: () => EavSchema): void;
 }
 
@@ -64,7 +66,6 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       this.blackboard.delete(path);
     }
 
-    const snapshot = this.blackboard.snapshot();
     const changes: Record<string, EngineValue> = {};
     const errors: Record<string, EvalError> = {};
 
@@ -107,7 +108,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
 
     switch (command.type) {
-      case 'SET_VALUE':
+      case CommandType.SetValue:
         this.pendingChanges.set(command.path, {
           kind: 'value',
           value: command.payload,
@@ -115,16 +116,16 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         this.deletedPaths.delete(command.path);
         break;
 
-      case 'DELETE':
+      case CommandType.Delete:
         this.deletedPaths.add(command.path);
         this.pendingChanges.delete(command.path);
         break;
 
-      case 'RESET':
+      case CommandType.Reset:
         this.handleReset(command);
         break;
 
-      case 'PATCH_METADATA':
+      case CommandType.PatchMetadata:
         // PATCH_METADATA is handled at engine level before transaction
         // If it reaches here, it's already validated
         if (command.payload.value !== undefined) {
@@ -143,6 +144,14 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
     this.pendingChanges.set(path, node);
     this.deletedPaths.delete(path);
+  }
+
+  stageDeletion(path: string): void {
+    if (!this.active) {
+      throw new Error('No active transaction');
+    }
+    this.deletedPaths.add(path);
+    this.pendingChanges.delete(path);
   }
 
   private handleReset(command: ActionCommand & { type: 'RESET' }): void {
@@ -222,6 +231,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
   getPendingChanges(): Map<string, ValueNode> {
     return new Map(this.pendingChanges);
+  }
+
+  getDeletedPaths(): Set<string> {
+    return new Set(this.deletedPaths);
   }
 
   private reset(): void {

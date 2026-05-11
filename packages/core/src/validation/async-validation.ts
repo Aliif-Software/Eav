@@ -1,3 +1,4 @@
+import { CommandType } from '../constants';
 import { ActionCommand, EngineValue } from '../core/model';
 import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
 
@@ -18,6 +19,9 @@ export type AsyncValidator = (request: AsyncValidationRequest) => Promise<AsyncV
 interface PendingValidation {
   abortController: AbortController;
   requestId: number;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (result: ValidationResult) => void;
+  reject: (error: unknown) => void;
 }
 
 export class AsyncValidationService {
@@ -39,30 +43,41 @@ export class AsyncValidationService {
   }
 
   async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
-    // Cancel any pending validation for this path
+    // Cancel any pending validation for this path (clears timer + aborts)
     this.cancelPendingValidation(path);
 
     // Create new abort controller
     const abortController = new AbortController();
     const requestId = ++this.requestCounter;
 
-    this.pendingValidations.set(path, {
-      abortController,
-      requestId,
-    });
+    return new Promise<ValidationResult>((resolve, reject) => {
+      // Store pending with timer
+      const timer = setTimeout(() => {
+        // Timer fired - run validation
+        this.runValidation(path, value, abortController, requestId)
+          .then(resolve)
+          .catch((error) => {
+            if (this.isCancellationError(error)) {
+              resolve(this.createNeutralResult(path));
+            } else {
+              const message = error instanceof Error ? error.message : String(error);
+              resolve({
+                path,
+                valid: false,
+                errors: [{ message: `Async validation error: ${message}`, rule: 'async' }],
+                warnings: [],
+              });
+            }
+          });
+      }, this.debounceMs);
 
-    return this.runValidation(path, value, abortController, requestId).catch((error) => {
-      if (this.isCancellationError(error)) {
-        return this.createNeutralResult(path);
-      }
-
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        path,
-        valid: false,
-        errors: [{ message: `Async validation error: ${message}`, rule: 'async' }],
-        warnings: [],
-      };
+      this.pendingValidations.set(path, {
+        abortController,
+        requestId,
+        timer,
+        resolve,
+        reject,
+      });
     });
   }
 
@@ -73,9 +88,6 @@ export class AsyncValidationService {
     requestId: number,
   ): Promise<ValidationResult> {
     try {
-      // Debounce
-      await this.sleep(this.debounceMs);
-
       // Check if still valid (not superseded by newer validation)
       const pending = this.pendingValidations.get(path);
       if (!pending || pending.requestId !== requestId) {
@@ -150,14 +162,20 @@ export class AsyncValidationService {
   cancelPendingValidation(path: string): void {
     const pending = this.pendingValidations.get(path);
     if (pending) {
+      // Clear the debounce timer so validation never fires
+      clearTimeout(pending.timer);
       pending.abortController.abort();
+      // Resolve the pending promise with neutral result
+      pending.resolve(this.createNeutralResult(path));
       this.pendingValidations.delete(path);
     }
   }
 
   cancelAllPending(): void {
     for (const [path, pending] of this.pendingValidations) {
+      clearTimeout(pending.timer);
       pending.abortController.abort();
+      pending.resolve(this.createNeutralResult(path));
     }
     this.pendingValidations.clear();
   }
@@ -167,16 +185,12 @@ export class AsyncValidationService {
   ): (command: ActionCommand) => Promise<ReturnType<EavEngineWithValidation['dispatch']>> {
     return async (command: ActionCommand) => {
       // Cancel any async validation for this path before dispatch
-      if (command.type === 'SET_VALUE') {
+      if (command.type === CommandType.SetValue) {
         this.cancelPendingValidation(command.path);
       }
 
       return originalDispatch(command);
     };
-  }
-
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private createNeutralResult(path: string): ValidationResult {

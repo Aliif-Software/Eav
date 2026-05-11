@@ -4,8 +4,6 @@ import type {
   BinaryExpressionNode,
   MemberExpressionNode,
   CallExpressionNode,
-  IndexExpressionNode,
-  WildcardExpressionNode,
 } from '../src/parser/ast';
 import { Parser } from '../src/parser/parser';
 
@@ -77,6 +75,96 @@ describe('Parser', () => {
         ok: true,
         node: { type: 'Identifier', name: 'Price123' },
       });
+    });
+  });
+
+  describe('configuration', () => {
+    it('should merge custom keyword literals with defaults', () => {
+      const configuredParser = new Parser({
+        keywordLiterals: {
+          yes: true,
+          none: null,
+        },
+      });
+
+      expect(configuredParser.parse('yes')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: true },
+      });
+      expect(configuredParser.parse('none')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: null },
+      });
+      expect(configuredParser.parse('false')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: false },
+      });
+    });
+
+    it('should merge custom string escapes with defaults', () => {
+      const configuredParser = new Parser({
+        stringEscapes: {
+          s: ' ',
+        },
+      });
+
+      expect(configuredParser.parse('"first\\ssecond"')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: 'first second' },
+      });
+      expect(configuredParser.parse('"first\\nsecond"')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: 'first\nsecond' },
+      });
+    });
+
+    it('should merge operator config with defaults', () => {
+      const configuredParser = new Parser({
+        operators: {
+          '+': { precedence: 3, associativity: 'left' },
+        },
+      });
+
+      // Overridden operator works with custom precedence.
+      expect(configuredParser.parse('5 + 3').ok).toBe(true);
+      // Default operators not mentioned in config are preserved.
+      expect(configuredParser.parse('5 - 3').ok).toBe(true);
+    });
+
+    it('should match longer configured comparison operators first', () => {
+      const configuredParser = new Parser({
+        operators: {
+          '>': { precedence: 1, associativity: 'none' },
+          '>=': { precedence: 1, associativity: 'none' },
+        },
+      });
+
+      const result = configuredParser.parse('5 >= 3');
+      expect(result.ok).toBe(true);
+
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('>=');
+      }
+    });
+
+    it('should allow custom precedence through operator config', () => {
+      const configuredParser = new Parser({
+        operators: {
+          '+': { precedence: 3, associativity: 'left' },
+          '*': { precedence: 2, associativity: 'left' },
+        },
+      });
+
+      // With reversed precedence: + binds tighter than *
+      const result = configuredParser.parse('1 + 2 * 3');
+      expect(result.ok).toBe(true);
+
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('*');
+        expect((node.left as BinaryExpressionNode).operator).toBe('+');
+      }
     });
   });
 
@@ -183,6 +271,32 @@ describe('Parser', () => {
       if (result.ok) {
         const node = result.node as BinaryExpressionNode;
         expect(node.operator).toBe('!=');
+      }
+    });
+
+    it('should reject chained comparisons', () => {
+      const result = parser.parse('a > b > c');
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain('Comparison operators cannot be chained');
+      }
+    });
+
+    it('should reject mixed comparison chains', () => {
+      const result = parser.parse('a > b == c');
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain('Comparison operators cannot be chained');
+      }
+    });
+
+    it('should allow arithmetic inside comparisons', () => {
+      const result = parser.parse('a + b > c');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('>');
+        expect(node.left.type).toBe('BinaryExpression');
       }
     });
   });
@@ -364,6 +478,123 @@ describe('Parser', () => {
       if (!result.ok) {
         expect(result.error.message).toContain('Dynamic indices not supported');
       }
+    });
+  });
+
+  describe('unary operators', () => {
+    it('should parse unary minus on identifier', () => {
+      const result = parser.parse('-Price');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+        const node = result.node as import('../src/parser/ast').UnaryExpressionNode;
+        expect(node.operator).toBe('-');
+        expect(node.argument.type).toBe('Identifier');
+      }
+    });
+
+    it('should parse unary minus on parenthesized expression', () => {
+      const result = parser.parse('-(A + B)');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+      }
+    });
+
+    it('should keep negative number literals intact', () => {
+      const result = parser.parse('-5');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('Literal');
+        expect((result.node as import('../src/parser/ast').LiteralNode).value).toBe(-5);
+      }
+    });
+
+    it('should parse unary NOT', () => {
+      const result = parser.parse('!IsActive');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+        const node = result.node as import('../src/parser/ast').UnaryExpressionNode;
+        expect(node.operator).toBe('!');
+      }
+    });
+
+    it('should parse double unary minus', () => {
+      const result = parser.parse('--Price');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('UnaryExpression');
+      }
+    });
+  });
+
+  describe('logical operators', () => {
+    it('should parse logical AND', () => {
+      const result = parser.parse('a > 1 && b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('&&');
+      }
+    });
+
+    it('should parse logical OR', () => {
+      const result = parser.parse('a > 1 || b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('||');
+      }
+    });
+
+    it('should give AND higher precedence than OR', () => {
+      const result = parser.parse('a || b && c');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('||');
+        expect((node.right as BinaryExpressionNode).operator).toBe('&&');
+      }
+    });
+
+    it('should give comparison higher precedence than AND', () => {
+      const result = parser.parse('a > 1 && b > 2');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('&&');
+        expect(node.left.type).toBe('BinaryExpression');
+      }
+    });
+  });
+
+  describe('ternary operator', () => {
+    it('should parse simple ternary', () => {
+      const result = parser.parse('a > 1 ? 2 : 3');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.node.type).toBe('ConditionalExpression');
+        const node = result.node as import('../src/parser/ast').ConditionalExpressionNode;
+        expect(node.test.type).toBe('BinaryExpression');
+        expect(node.consequent.type).toBe('Literal');
+        expect(node.alternate.type).toBe('Literal');
+      }
+    });
+
+    it('should parse nested ternary', () => {
+      const result = parser.parse('a > 1 ? b > 2 ? 3 : 4 : 5');
+      expect(result.ok).toBe(true);
+    });
+
+    it('should parse ternary with expressions', () => {
+      const result = parser.parse('Price > 100 ? Price * 0.9 : Price');
+      expect(result.ok).toBe(true);
+    });
+
+    it('should reject ternary without colon', () => {
+      const result = parser.parse('a > 1 ? 2');
+      expect(result.ok).toBe(false);
     });
   });
 });

@@ -62,6 +62,69 @@ describe('EavEngine', () => {
     });
   });
 
+  describe('custom functions', () => {
+    it('should register and evaluate a raw-value custom function', () => {
+      engine.registerFunction(
+        'DOUBLE_SUM',
+        (args) => args.reduce<number>((sum, value) => sum + Number(value), 0) * 2,
+      );
+
+      engine.compile({
+        A: { value: 10 },
+        B: { value: 20 },
+        Result: { rule: 'DOUBLE_SUM(A, B)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({ kind: 'value', value: 60 });
+    });
+
+    it('should register a custom function with explicit arity', () => {
+      engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+
+      engine.compile({
+        A: { value: 10 },
+        Result: { rule: 'DOUBLE(A)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({ kind: 'value', value: 20 });
+    });
+
+    it('should store custom function errors as value-node errors', () => {
+      engine.registerFunction('REQUIRE_NUMBER', 1, ([value]) => {
+        if (typeof value !== 'number') {
+          return {
+            ok: false,
+            error: {
+              code: 'EVAL_TYPE_MISMATCH',
+              message: `Expected number, got ${typeof value}`,
+            },
+          };
+        }
+
+        return value;
+      });
+
+      engine.compile({
+        A: { value: 'bad' },
+        Result: { rule: 'REQUIRE_NUMBER(A)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({
+        kind: 'error',
+        error: {
+          code: 'EVAL_TYPE_MISMATCH',
+          message: 'Expected number, got string',
+        },
+      });
+    });
+
+    it('should reject custom function registration after compile', () => {
+      engine.compile({ A: { value: 1 } });
+
+      expect(() => engine.registerFunction('LATE', () => 1)).toThrow('registry is frozen');
+    });
+  });
+
   describe('dispatch', () => {
     beforeEach(() => {
       engine.compile({
@@ -90,6 +153,64 @@ describe('EavEngine', () => {
 
       expect(changeSet.deletedPaths).toContain('Price');
       expect(engine.getBlackboard().get('Price')).toBeUndefined();
+    });
+
+    it('should recompute dependents against DELETE as a missing runtime value', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'DELETE',
+      } as DeleteCommand);
+
+      expect(changeSet.deletedPaths).toContain('Price');
+      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
+    });
+
+    it('should recompute dependents against RESET DELETE as a missing runtime value', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'RESET',
+        payload: { scope: 'PATH', mode: 'DELETE' },
+      } as ResetCommand);
+
+      expect(changeSet.deletedPaths).toContain('Price');
+      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
+    });
+
+    it('should recompute dependents against RESET TO_SCHEMA_DEFAULT pending values', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        Price: { value: 100 },
+        Total: { rule: 'Price + 1' },
+      });
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+
+      const changeSet = engine.dispatch({
+        path: 'Price',
+        type: 'RESET',
+        payload: { scope: 'PATH', mode: 'TO_SCHEMA_DEFAULT' },
+      } as ResetCommand);
+
+      expect(changeSet.changes['Price']).toBe(100);
+      expect(changeSet.changes['Total']).toBe(101);
+      expect(engine.getBlackboard().get('Total')).toEqual({ kind: 'value', value: 101 });
     });
 
     it('should include origin in command', () => {
@@ -379,6 +500,31 @@ describe('EavEngine', () => {
     });
   });
 
+  describe('public snapshots', () => {
+    it('should return a defensive schema copy', () => {
+      engine.compile({
+        Price: { value: 100, validations: [{ rule: 'value >= 0', message: 'Must be positive' }] },
+      });
+
+      const schema = engine.getSchema();
+      schema['Price']!.value = 999;
+      schema['Price']!.validations![0]!.message = 'Mutated externally';
+
+      expect(engine.getSchema()['Price']!.value).toBe(100);
+      expect(engine.getSchema()['Price']!.validations![0]!.message).toBe('Must be positive');
+      expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
+    });
+
+    it('should expose blackboard as read-only through the public engine API', () => {
+      engine.compile({ Price: { value: 100 } });
+      const blackboard = engine.getBlackboard();
+
+      expect(() => blackboard.set('Price', { kind: 'value', value: 999 })).toThrow('read-only');
+      expect(() => blackboard.delete('Price')).toThrow('read-only');
+      expect(engine.getBlackboard().get('Price')).toEqual({ kind: 'value', value: 100 });
+    });
+  });
+
   describe('plugins', () => {
     it('should initialize plugin with context', () => {
       const mockPlugin = {
@@ -455,13 +601,6 @@ describe('EavEngine', () => {
       const engine2 = new EavEngine();
 
       engine1.compile({});
-
-      // Register custom function on engine1 before compile
-      const customFn = {
-        name: 'CUSTOM',
-        arity: 0,
-        evaluate: () => ({ ok: true, value: 'custom' }),
-      };
 
       // Both should have built-ins
       expect(engine1.getFunctionRegistry().get('ABS')).toBeDefined();

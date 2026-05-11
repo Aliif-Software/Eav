@@ -1,175 +1,114 @@
-import { CommonModule } from '@angular/common';
-import { Component, Input, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
+import { Component, ChangeDetectionStrategy, computed, inject, input } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
 
+import { EavFieldType, EavValidationRule } from '../constants';
 import { NgEavField } from '../schema-transform';
+import { EavEngineService } from '../services/eav-engine.service';
 import { EavFormService } from '../services/eav-form.service';
 
-/** Dynamic form field component with daisyUI styling. Renders appropriate input based on field type. */
+interface MinError {
+  min: number;
+}
+interface MaxError {
+  max: number;
+}
+interface EavError {
+  message: string;
+}
+
 @Component({
   selector: 'eav-field',
   standalone: true,
-  imports: [CommonModule, ReactiveFormsModule],
-  template: `
-    <div class="form-control w-full" *ngIf="field && form">
-      <!-- Label -->
-      <label class="label" *ngIf="field.ui?.label">
-        <span class="label-text">{{ field.ui.label }}</span>
-        <span class="label-text-alt text-error" *ngIf="isRequired()">*</span>
-      </label>
-
-      <!-- Input based on type -->
-      <ng-container [ngSwitch]="field.type">
-        <!-- Text Input -->
-        <input
-          *ngSwitchCase="'text'"
-          [formControlName]="fieldName"
-          type="text"
-          class="input input-bordered w-full"
-          [class.input-error]="hasError()"
-          [placeholder]="field.ui?.placeholder || ''"
-        />
-
-        <!-- Number Input -->
-        <input
-          *ngSwitchCase="'number'"
-          [formControlName]="fieldName"
-          type="number"
-          class="input input-bordered w-full"
-          [class.input-error]="hasError()"
-          [placeholder]="field.ui?.placeholder || ''"
-        />
-
-        <!-- Email Input -->
-        <input
-          *ngSwitchCase="'email'"
-          [formControlName]="fieldName"
-          type="email"
-          class="input input-bordered w-full"
-          [class.input-error]="hasError()"
-          [placeholder]="field.ui?.placeholder || ''"
-        />
-
-        <!-- Select/Dropdown -->
-        <select
-          *ngSwitchCase="'select'"
-          [formControlName]="fieldName"
-          class="select select-bordered w-full"
-          [class.select-error]="hasError()"
-        >
-          <option value="" disabled selected *ngIf="field.ui?.placeholder">
-            {{ field.ui.placeholder }}
-          </option>
-          <option *ngFor="let option of field.ui?.props?.options" [value]="option.value">
-            {{ option.label }}
-          </option>
-        </select>
-
-        <!-- Textarea -->
-        <textarea
-          *ngSwitchCase="'textarea'"
-          [formControlName]="fieldName"
-          class="textarea textarea-bordered w-full"
-          [class.textarea-error]="hasError()"
-          [placeholder]="field.ui?.placeholder || ''"
-          [attr.rows]="field.ui?.props?.rows || 3"
-        ></textarea>
-
-        <!-- Checkbox -->
-        <label class="label cursor-pointer justify-start gap-2" *ngSwitchCase="'checkbox'">
-          <input
-            [formControlName]="fieldName"
-            type="checkbox"
-            class="checkbox checkbox-primary"
-            [class.checkbox-error]="hasError()"
-          />
-          <span class="label-text">{{ field.ui?.label || fieldName }}</span>
-        </label>
-
-        <!-- Radio Group -->
-        <div *ngSwitchCase="'radio'" class="flex flex-col gap-2">
-          <label
-            class="label cursor-pointer justify-start gap-2"
-            *ngFor="let option of field.ui?.props?.options"
-          >
-            <input
-              [formControlName]="fieldName"
-              type="radio"
-              class="radio radio-primary"
-              [class.radio-error]="hasError()"
-              [value]="option.value"
-            />
-            <span class="label-text">{{ option.label }}</span>
-          </label>
-        </div>
-
-        <!-- Computed/Display Only -->
-        <div *ngSwitchCase="'computed'" class="bg-base-200 p-3 rounded-lg">
-          <span class="font-mono">{{ computedValue | number: '1.0-2' }}</span>
-        </div>
-
-        <!-- Default fallback -->
-        <input
-          *ngSwitchDefault
-          [formControlName]="fieldName"
-          type="text"
-          class="input input-bordered w-full"
-          [class.input-error]="hasError()"
-          [placeholder]="field.ui?.placeholder || ''"
-        />
-      </ng-container>
-
-      <!-- Hint text -->
-      <label class="label" *ngIf="field.ui?.hint && !hasError()">
-        <span class="label-text-alt">{{ field.ui.hint }}</span>
-      </label>
-
-      <!-- Error messages -->
-      <label class="label" *ngIf="hasError()">
-        <span class="label-text-alt text-error">{{ getErrorMessage() }}</span>
-      </label>
-    </div>
-  `,
+  imports: [ReactiveFormsModule, DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-})
-export class EavFieldComponent implements OnInit, OnDestroy {
-  @Input() fieldName!: string;
-  @Input() field!: NgEavField;
-  @Input() form!: FormGroup;
+  template: `
+    @if (field() && activeForm()) {
+      <div [formGroup]="activeForm()!">
+        @if (field().ui?.label && !hideLabel()) {
+          <label class="block text-sm font-medium text-dim mb-1.5">
+            {{ field().ui!.label }}
+            @if (isRequired()) {
+              <span class="text-danger">*</span>
+            }
+          </label>
+        }
 
-  computedValue: unknown;
-  private destroy$ = new Subject<void>();
+        @switch (field().type) {
+          @case (FieldType.Computed) {
+            <div
+              class="flex items-center justify-between h-10 px-3 bg-page border border-line rounded-md"
+            >
+              <span class="text-xs text-muted font-medium">Auto</span>
+              <span [attr.data-cy]="fieldName() + '-computed'" class="font-mono text-sm text-dim">
+                {{ computedValue() | number: '1.2-2' }}
+              </span>
+            </div>
+          }
+          @default {
+            <input
+              [formControlName]="controlName()"
+              [attr.data-cy]="fieldName() + '-input'"
+              [type]="field().type"
+              class="w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
+              [class.border-danger]="hasError()"
+              [class.bg-danger-soft]="hasError()"
+              [class.focus:border-danger]="hasError()"
+              [class.focus:ring-danger/10]="hasError()"
+              [placeholder]="field().ui?.placeholder || ''"
+            />
+          }
+        }
 
-  constructor(private formService: EavFormService) {}
-
-  ngOnInit(): void {
-    if (this.field.rule) {
-      // Computed field - subscribe to changes
-      // In real implementation, this would subscribe to engine state
-      this.computedValue = this.formService.getFieldValue(this.fieldName);
+        <div class="mt-1.5">
+          @if (hasError()) {
+            <p class="text-xs text-danger font-medium">{{ getErrorMessage() }}</p>
+          } @else if (field().ui?.hint && !hideLabel()) {
+            <p class="text-xs text-muted">{{ field().ui!.hint }}</p>
+          }
+        </div>
+      </div>
     }
-  }
+  `,
+})
+export class EavFieldComponent {
+  readonly fieldName = input.required<string>();
+  readonly field = input.required<NgEavField>();
+  readonly form = input<FormGroup | undefined>(undefined);
+  readonly hideLabel = input(false);
+
+  readonly FieldType = EavFieldType;
+
+  private readonly formService = inject(EavFormService);
+  private readonly engineService = inject(EavEngineService);
+
+  private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
+
+  readonly controlName = computed(() => this.formService.getControlName(this.fieldName()));
+  readonly activeForm = computed(() => this.form() ?? this.formService.getForm());
+
+  readonly computedValue = computed(() => {
+    const snapshot = this.engineState() as Record<string, unknown>;
+    const node = snapshot[this.fieldName()] as { kind: string; value: unknown } | undefined;
+    return node?.kind === 'value' ? (node.value as number) : undefined;
+  });
 
   hasError(): boolean {
-    return this.formService.hasError(this.fieldName);
+    return this.formService.hasError(this.fieldName());
   }
 
   getErrorMessage(): string {
-    const errors = this.formService.getErrors(this.fieldName);
-    if (errors?.['required']) {
-      return 'This field is required';
-    }
+    const errors = this.formService.getErrors(this.fieldName());
+    if (errors?.['required']) return 'Required';
+    if (errors?.['email']) return 'Invalid email';
+    if (errors?.['min']) return `Minimum value is ${(errors['min'] as MinError).min}`;
+    if (errors?.['max']) return `Maximum value is ${(errors['max'] as MaxError).max}`;
+    if (errors?.['eav']) return (errors['eav'] as EavError).message;
     return 'Invalid value';
   }
 
   isRequired(): boolean {
-    return this.field.validations?.some((v) => v.rule === 'required') || false;
-  }
-
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
+    return this.field().validations?.some((v) => v.rule === EavValidationRule.Required) ?? false;
   }
 }

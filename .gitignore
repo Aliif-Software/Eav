@@ -36,6 +36,10 @@ coverage/
 .env.test
 .env.production
 
+# AI Agents, skills (downloaded tooling - install via `npx skills add`)
+.claude/
+.agents/
+
 # IDE - VSCode
 .vscode/*
 !.vscode/settings.json

@@ -1,0 +1,178 @@
+/**
+ * Invoice Demo — Visual Regression Tests
+ *
+ * Verifies UI structure, styling, and content without image snapshots.
+ * Tests check CSS classes, computed styles, DOM structure, and text content.
+ */
+describe('Invoice Demo — Visual', () => {
+  beforeEach(() => {
+    cy.visit('/');
+  });
+
+  describe('App shell', () => {
+    it('shows logo and title in header', () => {
+      cy.get('header').within(() => {
+        cy.contains('EAV Invoice Demo').should('be.visible');
+        cy.get('svg').should('exist');
+      });
+    });
+
+    it('shows dark mode toggle button', () => {
+      cy.get('header button[title*="dark mode"]').should('be.visible');
+    });
+
+    it('shows footer with year, license and version', () => {
+      cy.get('footer').within(() => {
+        cy.contains('Built with EAV Angular').should('be.visible');
+        cy.contains('MIT License').should('be.visible');
+        cy.contains(/v\d+\.\d+\.\d+/).should('be.visible');
+        cy.contains(new Date().getFullYear().toString()).should('be.visible');
+      });
+    });
+  });
+
+  describe('Invoice form layout', () => {
+    it('places Summary title outside the card', () => {
+      cy.contains('h2', 'Summary')
+        .should('be.visible')
+        .parent()
+        .should('not.have.class', 'bg-surface');
+    });
+
+    it('shows Summary description aligned with field labels', () => {
+      cy.contains('Review calculated totals before finalizing.')
+        .should('be.visible')
+        .should('have.class', 'text-sm')
+        .should('have.class', 'text-dim');
+    });
+
+    it('renders the summary card with border and padding', () => {
+      cy.contains('Subtotal')
+        .closest('.bg-surface')
+        .should('have.class', 'border')
+        .should('have.class', 'rounded-lg')
+        .should('have.class', 'p-5');
+    });
+
+    it('shows Finalize Invoice as a solid primary button', () => {
+      cy.contains('button', 'Finalize Invoice')
+        .should('be.visible')
+        .should('have.class', 'bg-brand')
+        .should('have.class', 'text-white')
+        .should('have.class', 'font-semibold');
+    });
+  });
+
+  describe('Line Items section', () => {
+    it('aligns Line Items title with Add button in one row', () => {
+      cy.contains('h2', 'Line Items')
+        .parent()
+        .should('have.class', 'flex')
+        .should('have.class', 'justify-between');
+    });
+
+    it('has a sticky table header', () => {
+      cy.get('[data-cy="add-item-btn"]').click();
+      cy.get('table thead').should('have.class', 'sticky');
+    });
+  });
+
+  describe('Field alignment', () => {
+    it('reserves space for error messages so fields stay aligned', () => {
+      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.contains('Required').should('be.visible');
+
+      // All visible eav-field wrappers should have the same total height
+      cy.get('eav-field').then(($fields) => {
+        const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
+        const firstHeight = heights[0];
+        heights.forEach((h) => {
+          expect(h).to.be.closeTo(firstHeight, 2);
+        });
+      });
+    });
+  });
+
+  describe('Finalization flow', () => {
+    it('hides editable form and shows read-only snapshot after finalize', () => {
+      // Fill required fields so validation passes
+      cy.get('[data-cy="customerName-input"]').clear().type('Test Corp');
+
+      cy.contains('button', 'Finalize Invoice').click();
+
+      // Form fields should be gone
+      cy.get('[data-cy="customerName-input"]').should('not.exist');
+
+      // Read-only snapshot should appear
+      cy.contains('Invoice finalized.').should('be.visible');
+      cy.contains('Test Corp').should('be.visible');
+    });
+
+    it('shows success banner and + New Invoice button after finalize', () => {
+      cy.get('[data-cy="customerName-input"]').clear().type('Test Corp');
+      cy.contains('button', 'Finalize Invoice').click();
+
+      cy.contains('Invoice finalized.').should('be.visible');
+      cy.contains('button', '+ New Invoice').should('be.visible');
+    });
+
+    it('shows validation error when required fields are empty', () => {
+      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.contains('button', 'Finalize Invoice').click();
+
+      cy.contains('Please fix the highlighted errors before finalizing.').should(
+        'be.visible',
+      );
+    });
+
+    it('clears validation error when deleting the invalid item', () => {
+      cy.get('[data-cy="add-item-btn"]').click();
+      cy.get('[data-cy="items[0].description-input"]').clear().blur();
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.contains('Please fix the highlighted errors before finalizing.').should(
+        'be.visible',
+      );
+
+      // Delete the invalid item — error should disappear automatically.
+      cy.get('tbody tr').first().find('button[title="Remove"]').click();
+      cy.contains('Please fix the highlighted errors before finalizing.').should(
+        'not.exist',
+      );
+    });
+
+    it('clears validation error automatically when fixing fields', () => {
+      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.contains('Please fix the highlighted errors before finalizing.').should(
+        'be.visible',
+      );
+
+      // Fix the field — error should disappear without clicking Finalize again.
+      cy.get('[data-cy="customerName-input"]').type('Fixed').blur();
+      cy.contains('Please fix the highlighted errors before finalizing.').should(
+        'not.exist',
+      );
+    });
+  });
+
+  describe('Finalized invoices history', () => {
+    it('shows history table after finalizing', () => {
+      cy.get('[data-cy="customerName-input"]').clear().type('Acme');
+      cy.contains('button', 'Finalize Invoice').click();
+
+      cy.contains('Finalized Invoices').should('be.visible');
+      cy.get('table').contains('Acme').should('be.visible');
+    });
+
+    it('shows pagination when more than 10 invoices exist', () => {
+      // When no history table is rendered (0 invoices), pagination is absent.
+      cy.get('body').then(($body) => {
+        const $rows = $body.find('[data-cy="history-table"] tbody tr');
+        if ($rows.length > 10) {
+          cy.contains('Prev').should('exist');
+          cy.contains('Next').should('exist');
+        }
+      });
+    });
+  });
+});
