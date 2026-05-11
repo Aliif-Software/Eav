@@ -10,6 +10,8 @@ Main computation engine for rule evaluation and state management.
 class EavEngine implements IEavEngine, IExecutionEngine {
   constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry)
 
+  registerFunction(name: string, evaluate: FunctionCallback): void
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
   compile(schema: EavSchema): void
   dispatch(command: ActionCommand): ChangeSet
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
@@ -30,6 +32,36 @@ class EavEngine implements IEavEngine, IExecutionEngine {
 - `registry?: IFunctionRegistry` - Optional custom function registry
 
 #### Methods
+
+**`registerFunction(name: string, evaluate: FunctionCallback): void`**
+
+Registers a custom variadic function. Must be called before `compile()`.
+
+```typescript
+const engine = new EavEngine();
+
+engine.registerFunction('DOUBLE_SUM', (args) => {
+  return args.reduce<number>((sum, value) => sum + Number(value), 0) * 2;
+});
+
+engine.compile({
+  a: { value: 10 },
+  b: { value: 20 },
+  result: { rule: 'DOUBLE_SUM(a, b)' }
+});
+```
+
+**`registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void`**
+
+Registers a custom function with fixed arity or explicit variadic arity.
+
+```typescript
+engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+engine.registerFunction('ANY_COUNT', 'variadic', (args) => args.length);
+```
+
+The callback may return a raw `EngineValue` for success, or an
+`EvalResult<EngineValue>` for structured errors.
 
 **`compile(schema: EavSchema): void`**
 
@@ -206,12 +238,17 @@ Registry for built-in and custom functions.
 class FunctionRegistry implements IFunctionRegistry {
   static createWithBuiltins(): FunctionRegistry
 
-  register(name: string, fn: FunctionImplementation): void
-  lookup(name: string): FunctionImplementation | undefined
+  get(name: string): FunctionDefinition | undefined
+  register(def: FunctionDefinition): void
+  registerFunction(name: string, evaluate: FunctionCallback): void
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
   freeze(): void
   isFrozen(): boolean
 }
 ```
+
+Use `registerFunction()` for simple custom functions. Use `register()` when you
+need to provide a complete `FunctionDefinition` manually.
 
 #### Built-in Functions
 
@@ -373,6 +410,18 @@ type ValueNode =
 ```
 
 Discriminated union for value or error states.
+
+### `FunctionArity`
+
+```typescript
+type FunctionArity = number | 'variadic';
+```
+
+### `FunctionCallback`
+
+```typescript
+type FunctionCallback = (args: EngineValue[]) => EngineValue | EvalResult<EngineValue>;
+```
 
 ### `EavPlugin`
 

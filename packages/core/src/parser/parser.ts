@@ -7,20 +7,34 @@ import type {
   ParseResult,
 } from './ast';
 
-type BinaryOperator = BinaryExpressionNode['operator'];
+export type ParserBinaryOperator = BinaryExpressionNode['operator'];
+
+export interface ParserOperatorOptions {
+  additive?: readonly ParserBinaryOperator[];
+  multiplicative?: readonly ParserBinaryOperator[];
+  comparison?: readonly ParserBinaryOperator[];
+}
+
+export interface ParserOptions {
+  keywordLiterals?: Readonly<Record<string, LiteralNode['value']>>;
+  stringEscapes?: Readonly<Record<string, string>>;
+  operators?: ParserOperatorOptions;
+}
+
+type BinaryOperator = ParserBinaryOperator;
 type BinaryParser = () => ASTNode;
 
-const ADDITIVE_OPERATORS = new Set<BinaryOperator>(['+', '-']);
-const MULTIPLICATIVE_OPERATORS = new Set<BinaryOperator>(['*', '/']);
-const COMPARISON_OPERATORS: readonly BinaryOperator[] = ['==', '!=', '>=', '<=', '>', '<'];
+const DEFAULT_ADDITIVE_OPERATORS: readonly BinaryOperator[] = ['+', '-'];
+const DEFAULT_MULTIPLICATIVE_OPERATORS: readonly BinaryOperator[] = ['*', '/'];
+const DEFAULT_COMPARISON_OPERATORS: readonly BinaryOperator[] = ['==', '!=', '>=', '<=', '>', '<'];
 
-const KEYWORD_LITERALS: Readonly<Record<string, LiteralNode['value']>> = {
+const DEFAULT_KEYWORD_LITERALS: Readonly<Record<string, LiteralNode['value']>> = {
   true: true,
   false: false,
   null: null,
 };
 
-const STRING_ESCAPES: Readonly<Record<string, string>> = {
+const DEFAULT_STRING_ESCAPES: Readonly<Record<string, string>> = {
   n: '\n',
   t: '\t',
   r: '\r',
@@ -32,6 +46,11 @@ const STRING_ESCAPES: Readonly<Record<string, string>> = {
 export class Parser {
   private input: string = '';
   private pos: number = 0;
+  private readonly additiveOperators: ReadonlySet<BinaryOperator>;
+  private readonly multiplicativeOperators: ReadonlySet<BinaryOperator>;
+  private readonly comparisonOperators: readonly BinaryOperator[];
+  private readonly keywordLiterals: Readonly<Record<string, LiteralNode['value']>>;
+  private readonly stringEscapes: Readonly<Record<string, string>>;
 
   private readonly accessParsers: Readonly<Record<string, (node: ASTNode) => ASTNode>> = {
     '.': (node) => this.parseMemberAccess(node),
@@ -42,6 +61,21 @@ export class Parser {
     '*': (object) => this.parseWildcardAccess(object),
     '-': () => this.error('Negative indices not supported in v0.1'),
   };
+
+  constructor(options: ParserOptions = {}) {
+    this.additiveOperators = new Set(
+      resolveOperators(DEFAULT_ADDITIVE_OPERATORS, options.operators?.additive),
+    );
+    this.multiplicativeOperators = new Set(
+      resolveOperators(DEFAULT_MULTIPLICATIVE_OPERATORS, options.operators?.multiplicative),
+    );
+    this.comparisonOperators = resolveOperators(
+      DEFAULT_COMPARISON_OPERATORS,
+      options.operators?.comparison,
+    );
+    this.keywordLiterals = { ...DEFAULT_KEYWORD_LITERALS, ...options.keywordLiterals };
+    this.stringEscapes = { ...DEFAULT_STRING_ESCAPES, ...options.stringEscapes };
+  }
 
   parse(input: string): ParseResult {
     this.input = input.trim();
@@ -104,11 +138,17 @@ export class Parser {
   }
 
   private parseAdditive(): ASTNode {
-    return this.parseLeftAssociativeBinary(() => this.parseMultiplicative(), ADDITIVE_OPERATORS);
+    return this.parseLeftAssociativeBinary(
+      () => this.parseMultiplicative(),
+      this.additiveOperators,
+    );
   }
 
   private parseMultiplicative(): ASTNode {
-    return this.parseLeftAssociativeBinary(() => this.parseComparison(), MULTIPLICATIVE_OPERATORS);
+    return this.parseLeftAssociativeBinary(
+      () => this.parseComparison(),
+      this.multiplicativeOperators,
+    );
   }
 
   private parseLeftAssociativeBinary(
@@ -132,7 +172,7 @@ export class Parser {
   private parseComparison(): ASTNode {
     let left = this.parsePrimary();
 
-    const operator = this.matchOperator(COMPARISON_OPERATORS);
+    const operator = this.matchOperator(this.comparisonOperators);
 
     if (operator !== undefined) {
       left = this.createBinaryExpression(operator, left, this.parsePrimary());
@@ -170,8 +210,8 @@ export class Parser {
       return this.parseCallExpression(name);
     }
 
-    if (Object.hasOwn(KEYWORD_LITERALS, name)) {
-      return { type: AstNodeType.Literal, value: KEYWORD_LITERALS[name]! };
+    if (Object.hasOwn(this.keywordLiterals, name)) {
+      return { type: AstNodeType.Literal, value: this.keywordLiterals[name]! };
     }
 
     return this.parseAccessChain({ type: AstNodeType.Identifier, name });
@@ -369,7 +409,7 @@ export class Parser {
 
       if (char === '\\') {
         this.pos++;
-        value += STRING_ESCAPES[this.peek()] ?? this.peek();
+        value += this.stringEscapes[this.peek()] ?? this.peek();
         this.pos++;
         continue;
       }
@@ -473,4 +513,13 @@ class ParseErrorException extends Error {
     super(message);
     this.name = 'ParseErrorException';
   }
+}
+
+function resolveOperators(
+  defaults: readonly BinaryOperator[],
+  configured?: readonly BinaryOperator[],
+): readonly BinaryOperator[] {
+  return Array.from(new Set(configured ?? defaults)).sort(
+    (left, right) => right.length - left.length,
+  );
 }

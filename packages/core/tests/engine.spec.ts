@@ -62,6 +62,69 @@ describe('EavEngine', () => {
     });
   });
 
+  describe('custom functions', () => {
+    it('should register and evaluate a raw-value custom function', () => {
+      engine.registerFunction(
+        'DOUBLE_SUM',
+        (args) => args.reduce<number>((sum, value) => sum + Number(value), 0) * 2,
+      );
+
+      engine.compile({
+        A: { value: 10 },
+        B: { value: 20 },
+        Result: { rule: 'DOUBLE_SUM(A, B)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({ kind: 'value', value: 60 });
+    });
+
+    it('should register a custom function with explicit arity', () => {
+      engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+
+      engine.compile({
+        A: { value: 10 },
+        Result: { rule: 'DOUBLE(A)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({ kind: 'value', value: 20 });
+    });
+
+    it('should store custom function errors as value-node errors', () => {
+      engine.registerFunction('REQUIRE_NUMBER', 1, ([value]) => {
+        if (typeof value !== 'number') {
+          return {
+            ok: false,
+            error: {
+              code: 'EVAL_TYPE_MISMATCH',
+              message: `Expected number, got ${typeof value}`,
+            },
+          };
+        }
+
+        return value;
+      });
+
+      engine.compile({
+        A: { value: 'bad' },
+        Result: { rule: 'REQUIRE_NUMBER(A)' },
+      });
+
+      expect(engine.getBlackboard().get('Result')).toEqual({
+        kind: 'error',
+        error: {
+          code: 'EVAL_TYPE_MISMATCH',
+          message: 'Expected number, got string',
+        },
+      });
+    });
+
+    it('should reject custom function registration after compile', () => {
+      engine.compile({ A: { value: 1 } });
+
+      expect(() => engine.registerFunction('LATE', () => 1)).toThrow('registry is frozen');
+    });
+  });
+
   describe('dispatch', () => {
     beforeEach(() => {
       engine.compile({

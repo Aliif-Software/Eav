@@ -118,6 +118,8 @@ export interface IExecutionEngine {
 }
 
 export interface IEavEngine {
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   compile(schema: EavSchema): void;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
@@ -133,8 +135,11 @@ export interface IEavEngine {
   removeItem(collectionPath: string, index: number): ChangeSet;
 }
 
+export type FunctionArity = number | 'variadic';
+export type FunctionCallback = (args: EngineValue[]) => EngineValue | EvalResult<EngineValue>;
+
 export interface FunctionDefinition {
   name: string;
-  arity: number | 'variadic';
+  arity: FunctionArity;
   evaluate(args: EngineValue[]): EvalResult<EngineValue>;
 }

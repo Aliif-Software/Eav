@@ -76,6 +76,33 @@ import { InvoiceDemoComponent } from '@eav/angular/runtime';
 - `visibility` - Conditional display based on engine state
 - `validations` - Required fields, email format, min/max values
 - Built-in functions: `SUM()`, `COUNT()`, `IF()`, `AVG()`
+- Custom functions via `engine.registerFunction()`
+
+### Custom functions
+
+Custom functions must be registered before `compile()`, because the function registry is frozen during compilation.
+
+```typescript
+import { EavEngine } from '@eav/core';
+
+const engine = new EavEngine();
+
+engine.registerFunction('DOUBLE_SUM', (args) => {
+  return args.reduce<number>((sum, value) => sum + Number(value), 0) * 2;
+});
+
+engine.compile({
+  a: { value: 10 },
+  b: { value: 20 },
+  result: { rule: 'DOUBLE_SUM(a, b)' },
+});
+```
+
+Pass an explicit arity when the function should receive a fixed number of arguments:
+
+```typescript
+engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+```
 
 **Angular features demonstrated:**
 - `eav-form` - Host component with reactive forms

@@ -78,6 +78,74 @@ describe('Parser', () => {
     });
   });
 
+  describe('configuration', () => {
+    it('should merge custom keyword literals with defaults', () => {
+      const configuredParser = new Parser({
+        keywordLiterals: {
+          yes: true,
+          none: null,
+        },
+      });
+
+      expect(configuredParser.parse('yes')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: true },
+      });
+      expect(configuredParser.parse('none')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: null },
+      });
+      expect(configuredParser.parse('false')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: false },
+      });
+    });
+
+    it('should merge custom string escapes with defaults', () => {
+      const configuredParser = new Parser({
+        stringEscapes: {
+          s: ' ',
+        },
+      });
+
+      expect(configuredParser.parse('"first\\ssecond"')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: 'first second' },
+      });
+      expect(configuredParser.parse('"first\\nsecond"')).toEqual({
+        ok: true,
+        node: { type: 'Literal', value: 'first\nsecond' },
+      });
+    });
+
+    it('should use configured operator groups', () => {
+      const configuredParser = new Parser({
+        operators: {
+          additive: ['+'],
+        },
+      });
+
+      expect(configuredParser.parse('5 + 3').ok).toBe(true);
+      expect(configuredParser.parse('5 - 3').ok).toBe(false);
+    });
+
+    it('should match longer configured comparison operators first', () => {
+      const configuredParser = new Parser({
+        operators: {
+          comparison: ['>', '>='],
+        },
+      });
+
+      const result = configuredParser.parse('5 >= 3');
+      expect(result.ok).toBe(true);
+
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('>=');
+      }
+    });
+  });
+
   describe('binary expressions', () => {
     it('should parse addition', () => {
       const result = parser.parse('1 + 2');

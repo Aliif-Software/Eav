@@ -19,6 +19,8 @@ import {
   EngineValue,
   AppendItemCommand,
   RemoveItemCommand,
+  FunctionArity,
+  FunctionCallback,
 } from './model';
 import { IBlackboard } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
@@ -72,6 +74,25 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
     // Provide schema access to transaction coordinator for RESET operations
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
+  }
+
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arityOrEvaluate: FunctionArity | FunctionCallback,
+    evaluate?: FunctionCallback,
+  ): void {
+    if (typeof arityOrEvaluate === 'function') {
+      this.functionRegistry.registerFunction(name, arityOrEvaluate);
+      return;
+    }
+
+    if (evaluate === undefined) {
+      throw new Error(`Cannot register function "${name}": missing implementation`);
+    }
+
+    this.functionRegistry.registerFunction(name, arityOrEvaluate, evaluate);
   }
 
   compile(schema: EavSchema): void {

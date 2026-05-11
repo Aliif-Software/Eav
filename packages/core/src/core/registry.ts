@@ -1,9 +1,17 @@
 import { ErrorCode } from '../constants';
-import { FunctionDefinition, EvalResult, EngineValue } from './model';
+import {
+  FunctionDefinition,
+  EvalResult,
+  EngineValue,
+  FunctionArity,
+  FunctionCallback,
+} from './model';
 
 export interface IFunctionRegistry {
   get(name: string): FunctionDefinition | undefined;
   register(def: FunctionDefinition): void;
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   freeze(): void;
   isFrozen(): boolean;
 }
@@ -29,6 +37,27 @@ export class FunctionRegistry implements IFunctionRegistry {
     }
 
     this.definitions.set(def.name, def);
+  }
+
+  registerFunction(name: string, evaluate: FunctionCallback): void;
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arityOrEvaluate: FunctionArity | FunctionCallback,
+    evaluate?: FunctionCallback,
+  ): void {
+    const arity = typeof arityOrEvaluate === 'function' ? 'variadic' : arityOrEvaluate;
+    const callback = typeof arityOrEvaluate === 'function' ? arityOrEvaluate : evaluate;
+
+    if (callback === undefined) {
+      throw new Error(`Cannot register function "${name}": missing implementation`);
+    }
+
+    this.register({
+      name,
+      arity,
+      evaluate: (args) => normalizeFunctionResult(callback(args)),
+    });
   }
 
   freeze(): void {
@@ -281,4 +310,20 @@ export class FunctionRegistry implements IFunctionRegistry {
 
     return registry;
   }
+}
+
+function normalizeFunctionResult(
+  result: EngineValue | EvalResult<EngineValue>,
+): EvalResult<EngineValue> {
+  if (isEvalResult(result)) {
+    return result;
+  }
+
+  return { ok: true, value: result };
+}
+
+function isEvalResult(
+  result: EngineValue | EvalResult<EngineValue>,
+): result is EvalResult<EngineValue> {
+  return typeof result === 'object' && result !== null && !Array.isArray(result) && 'ok' in result;
 }

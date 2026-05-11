@@ -44,6 +44,47 @@ describe('FunctionRegistry', () => {
       registry.register(fn1);
       expect(() => registry.register(fn2)).toThrow('already registered');
     });
+
+    it('should register a raw-value function with variadic arity by default', () => {
+      registry.registerFunction(
+        'DOUBLE_SUM',
+        (args) => args.reduce<number>((sum, value) => sum + Number(value), 0) * 2,
+      );
+
+      const fn = registry.get('DOUBLE_SUM')!;
+
+      expect(fn.arity).toBe('variadic');
+      expect(fn.evaluate([1, 2, 3])).toEqual({ ok: true, value: 12 });
+    });
+
+    it('should register a raw-value function with explicit arity', () => {
+      registry.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+
+      const fn = registry.get('DOUBLE')!;
+
+      expect(fn.arity).toBe(1);
+      expect(fn.evaluate([4])).toEqual({ ok: true, value: 8 });
+    });
+
+    it('should preserve structured function errors', () => {
+      registry.registerFunction('FAIL', 0, () => ({
+        ok: false,
+        error: {
+          code: 'EVAL_INVALID_ARGUMENTS',
+          message: 'Custom failure',
+        },
+      }));
+
+      const fn = registry.get('FAIL')!;
+
+      expect(fn.evaluate([])).toEqual({
+        ok: false,
+        error: {
+          code: 'EVAL_INVALID_ARGUMENTS',
+          message: 'Custom failure',
+        },
+      });
+    });
   });
 
   describe('freeze lifecycle', () => {
