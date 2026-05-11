@@ -1,5 +1,12 @@
-import { DecimalPipe, PercentPipe, KeyValuePipe } from '@angular/common';
-import { Component, ChangeDetectionStrategy, computed, inject, afterNextRender } from '@angular/core';
+import { DecimalPipe, PercentPipe, KeyValuePipe, DatePipe } from '@angular/common';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  computed,
+  inject,
+  afterNextRender,
+  signal,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 
@@ -10,6 +17,18 @@ import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
 import { EavEngineService } from '../services/eav-engine.service';
 import { invoiceSchema } from './invoice.schema';
 
+interface FinalizedInvoice {
+  id: number;
+  customerName: string;
+  invoiceDate: string;
+  itemCount: number;
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  total: number;
+  finalizedAt: Date;
+}
+
 @Component({
   selector: 'eav-invoice-demo',
   standalone: true,
@@ -19,6 +38,7 @@ import { invoiceSchema } from './invoice.schema';
     DecimalPipe,
     PercentPipe,
     KeyValuePipe,
+    DatePipe,
     EavFormComponent,
     EavFieldComponent,
     EavCollectionComponent,
@@ -26,86 +46,208 @@ import { invoiceSchema } from './invoice.schema';
   ],
   template: `
     <eav-form [schema]="schema">
-      <!-- Full-width header -->
+      <!-- Header -->
       <div class="mb-8">
         <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
-        <p class="text-sm text-muted mt-1">Complete the form below to generate an invoice.</p>
+        <p class="text-sm text-muted mt-1">
+          @if (isFinalized()) {
+            Invoice finalized. Create a new one below.
+          } @else {
+            Complete the form to generate an invoice.
+          }
+        </p>
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        <!-- Main Form -->
+        <!-- Main content -->
         <div class="xl:col-span-2 space-y-8">
-          <!-- Customer -->
-          <div>
-            <h2 class="text-sm font-semibold text-foreground">Customer</h2>
-            <div class="h-px bg-line mt-3 mb-4"></div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
-              <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
-              <eav-field fieldName="invoiceDate" [field]="schema.fields['invoiceDate']" />
-            </div>
-          </div>
+          @if (!isFinalized()) {
+            <!-- Customer -->
+            <section>
+              <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
+                <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
+                <eav-field fieldName="invoiceDate" [field]="schema.fields['invoiceDate']" />
+              </div>
+            </section>
 
-          <!-- Line Items -->
-          <div class="pt-6">
-            <h2 class="text-sm font-semibold text-foreground">Line Items</h2>
-            <div class="h-px bg-line mt-3 mb-4"></div>
-            <eav-collection [field]="schema.fields['items']" collectionPath="items" />
-          </div>
+            <!-- Line Items -->
+            <section>
+              <eav-collection [field]="schema.fields['items']" collectionPath="items">
+                <h2 slot="title" class="text-sm font-semibold text-foreground">Line Items</h2>
+              </eav-collection>
+            </section>
+          }
+
+          <!-- Finalized Invoices (shows in both states when there are any) -->
+          @if (finalizedInvoices().length > 0) {
+            <section>
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-sm font-semibold text-foreground">Finalized Invoices</h2>
+                @if (isFinalized()) {
+                  <button
+                    type="button"
+                    (click)="reset()"
+                    class="h-8 px-3 text-xs font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors"
+                  >
+                    + New Invoice
+                  </button>
+                }
+              </div>
+              <div class="bg-surface border border-line rounded-lg overflow-hidden">
+                <table class="w-full text-sm">
+                  <thead class="bg-page border-b border-line">
+                    <tr>
+                      <th class="px-4 py-2.5 text-left text-xs font-semibold text-muted">
+                        Customer
+                      </th>
+                      <th class="px-4 py-2.5 text-left text-xs font-semibold text-muted">Date</th>
+                      <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Items</th>
+                      <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">
+                        Subtotal
+                      </th>
+                      <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">Total</th>
+                      <th class="px-4 py-2.5 text-right text-xs font-semibold text-muted">
+                        Finalized
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-line">
+                    @for (invoice of finalizedInvoices(); track invoice.id) {
+                      <tr class="hover:bg-page transition-colors">
+                        <td class="px-4 py-3 font-medium text-foreground">
+                          {{ invoice.customerName }}
+                        </td>
+                        <td class="px-4 py-3 text-muted">{{ invoice.invoiceDate }}</td>
+                        <td class="px-4 py-3 text-right font-mono text-foreground">
+                          {{ invoice.itemCount }}
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono text-foreground">
+                          {{ invoice.subtotal | number: '1.2-2' }}
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono font-medium text-foreground">
+                          {{ invoice.total | number: '1.2-2' }}
+                        </td>
+                        <td class="px-4 py-3 text-right text-xs text-muted">
+                          {{ invoice.finalizedAt | date: 'short' }}
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          }
         </div>
 
-        <!-- Summary -->
-        <div class="xl:col-span-1">
+        <!-- Sidebar -->
+        <aside class="xl:col-span-1">
           <div class="xl:sticky xl:top-20 space-y-6">
+            <!-- Summary -->
             <div>
-              <h2 class="text-sm font-semibold text-foreground">Summary</h2>
-              <div class="h-px bg-line mt-3 mb-4"></div>
-              <p class="text-sm text-muted mb-1.5">Review calculated totals before finalizing.</p>
-              <div class="bg-surface border border-line rounded-lg p-5 space-y-4">
-                <div class="flex justify-between text-sm">
-                  <span class="text-dim">Subtotal</span>
-                  <span class="font-mono font-medium text-foreground">{{ subtotal() | number: '1.2-2' }}</span>
-                </div>
-
-                <div [eavVisibility]="'discountRate'">
+              <h2 class="text-sm font-semibold text-foreground mb-4">Summary</h2>
+              <p class="text-sm font-medium text-dim mb-1.5">
+                Review calculated totals before finalizing.
+              </p>
+              <div class="bg-surface border border-line rounded-lg p-5 space-y-3">
+                @if (isFinalized()) {
                   <div class="flex justify-between text-sm">
-                    <span class="text-dim">Discount ({{ discountRate() | percent: '1.0-0' }})</span>
-                    <span class="font-mono font-medium text-ok">-{{ discountAmount() | number: '1.2-2' }}</span>
+                    <span class="text-dim">Subtotal</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      snapshot()?.subtotal | number: '1.2-2'
+                    }}</span>
                   </div>
-                </div>
-
-                <div class="flex justify-between text-sm">
-                  <span class="text-dim">Taxable</span>
-                  <span class="font-mono font-medium text-foreground">{{ taxableAmount() | number: '1.2-2' }}</span>
-                </div>
-
-                <div class="flex justify-between text-sm">
-                  <span class="text-dim">Tax</span>
-                  <span class="font-mono font-medium text-foreground">{{ taxAmount() | number: '1.2-2' }}</span>
-                </div>
-
-                <div class="h-px bg-line"></div>
-
-                <div class="flex justify-between items-baseline">
-                  <span class="text-sm font-medium text-foreground">Total</span>
-                  <span class="text-2xl font-semibold font-mono text-foreground">{{ total() | number: '1.2-2' }}</span>
-                </div>
-
-                <button type="submit" class="w-full h-10 text-sm font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors">
-                  Finalize Invoice
-                </button>
-
-
+                  @if (snapshot()?.discountRate && (snapshot()?.discountRate ?? 0) > 0) {
+                    <div class="flex justify-between text-sm">
+                      <span class="text-dim"
+                        >Discount ({{ snapshot()?.discountRate | percent: '1.0-0' }})</span
+                      >
+                      <span class="font-mono font-medium text-ok"
+                        >-{{ snapshot()?.discountAmount | number: '1.2-2' }}</span
+                      >
+                    </div>
+                  }
+                  <div class="flex justify-between text-sm">
+                    <span class="text-dim">Taxable</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      snapshot()?.taxableAmount | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div class="flex justify-between text-sm">
+                    <span class="text-dim">Tax</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      snapshot()?.taxAmount | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div class="h-px bg-line"></div>
+                  <div class="flex justify-between items-baseline">
+                    <span class="text-sm font-medium text-foreground">Total</span>
+                    <span class="text-2xl font-semibold font-mono text-foreground">{{
+                      snapshot()?.total | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div class="bg-ok/10 border border-ok/20 rounded-md p-3 text-sm text-ok">
+                    <p class="font-semibold">Invoice finalized.</p>
+                  </div>
+                } @else {
+                  <div class="flex justify-between text-sm">
+                    <span class="text-dim">Subtotal</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      subtotal() | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div [eavVisibility]="'discountRate'">
+                    <div class="flex justify-between text-sm">
+                      <span class="text-dim"
+                        >Discount ({{ discountRate() | percent: '1.0-0' }})</span
+                      >
+                      <span class="font-mono font-medium text-ok"
+                        >-{{ discountAmount() | number: '1.2-2' }}</span
+                      >
+                    </div>
+                  </div>
+                  <div class="flex justify-between text-sm">
+                    <span class="text-dim">Taxable</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      taxableAmount() | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div class="flex justify-between text-sm">
+                    <span class="text-dim">Tax</span>
+                    <span class="font-mono font-medium text-foreground">{{
+                      taxAmount() | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <div class="h-px bg-line"></div>
+                  <div class="flex justify-between items-baseline">
+                    <span class="text-sm font-medium text-foreground">Total</span>
+                    <span class="text-2xl font-semibold font-mono text-foreground">{{
+                      total() | number: '1.2-2'
+                    }}</span>
+                  </div>
+                  <button
+                    type="button"
+                    (click)="finalize()"
+                    class="w-full h-10 text-sm font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors"
+                  >
+                    Finalize Invoice
+                  </button>
+                }
               </div>
             </div>
 
-            <!-- Engine state -->
+            <!-- Engine State -->
             <details class="group" open>
-              <summary class="flex items-center justify-between cursor-pointer text-xs font-medium text-muted hover:text-dim transition-colors select-none">
+              <summary
+                class="flex items-center justify-between cursor-pointer text-xs font-medium text-muted hover:text-dim transition-colors select-none"
+              >
                 <span>Engine State</span>
                 <span class="group-open:rotate-180 transition-transform">▼</span>
               </summary>
-              <div class="mt-3 bg-surface border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
+              <div
+                class="mt-3 bg-surface border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto"
+              >
                 <table class="w-full text-[11px] font-mono">
                   <thead class="bg-page border-b border-line">
                     <tr>
@@ -116,7 +258,9 @@ import { invoiceSchema } from './invoice.schema';
                   <tbody class="divide-y divide-line">
                     @for (item of engineState() | keyvalue; track item.key) {
                       <tr class="hover:bg-page transition-colors">
-                        <td class="pl-3 pr-6 py-1.5 text-muted whitespace-nowrap">{{ item.key }}</td>
+                        <td class="pl-3 pr-6 py-1.5 text-muted whitespace-nowrap">
+                          {{ item.key }}
+                        </td>
                         <td class="px-3 py-1.5 text-dim">{{ getNodeValue(item.value) }}</td>
                       </tr>
                     }
@@ -125,7 +269,7 @@ import { invoiceSchema } from './invoice.schema';
               </div>
             </details>
           </div>
-        </div>
+        </aside>
       </div>
     </eav-form>
   `,
@@ -164,6 +308,13 @@ export class InvoiceDemoComponent {
     return node?.kind === 'value' ? (node.value as number) : 0;
   }
 
+  private stringFromState(key: string): string {
+    const node = (this.engineState() as Record<string, unknown>)[key] as
+      | { kind: string; value: unknown }
+      | undefined;
+    return node?.kind === 'value' ? String(node.value) : '';
+  }
+
   readonly subtotal = computed(() => this.numericFromState('subtotal'));
   readonly discountRate = computed(() => this.numericFromState('discountRate'));
   readonly discountAmount = computed(() => this.numericFromState('discountAmount'));
@@ -171,12 +322,78 @@ export class InvoiceDemoComponent {
   readonly taxAmount = computed(() => this.numericFromState('taxAmount'));
   readonly total = computed(() => this.numericFromState('total'));
 
+  readonly isFinalized = signal(false);
+  readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
+  private nextInvoiceId = 1;
+
+  // Snapshot of the invoice at finalization time (since clearing items zeros out computed totals).
+  readonly snapshot = signal<{
+    customerName: string;
+    invoiceDate: string;
+    itemCount: number;
+    subtotal: number;
+    discountRate: number;
+    discountAmount: number;
+    taxableAmount: number;
+    taxAmount: number;
+    total: number;
+  } | null>(null);
+
+  finalize(): void {
+    const captured = {
+      customerName: this.stringFromState('customerName'),
+      invoiceDate: this.stringFromState('invoiceDate'),
+      itemCount: this.numericFromState('itemCount'),
+      subtotal: this.subtotal(),
+      discountRate: this.discountRate(),
+      discountAmount: this.discountAmount(),
+      taxableAmount: this.taxableAmount(),
+      taxAmount: this.taxAmount(),
+      total: this.total(),
+    };
+
+    const invoice: FinalizedInvoice = {
+      id: this.nextInvoiceId++,
+      ...captured,
+      finalizedAt: new Date(),
+    };
+
+    this.finalizedInvoices.update((list) => [invoice, ...list]);
+    this.snapshot.set(captured);
+    this.isFinalized.set(true);
+
+    // Clear current items so the form is read-only.
+    this.clearAllItems();
+  }
+
+  reset(): void {
+    this.isFinalized.set(false);
+    this.snapshot.set(null);
+
+    for (const item of this.sampleItems) {
+      this.engineService.appendItem('items', item);
+    }
+  }
+
+  private clearAllItems(): void {
+    const indices = Object.keys(this.engineState())
+      .filter((key) => key.startsWith('items['))
+      .map((key) => {
+        const match = key.match(/items\[(\d+)\]/);
+        return match ? parseInt(match[1]!, 10) : -1;
+      })
+      .filter((idx) => idx >= 0);
+
+    const uniqueIndices = Array.from(new Set(indices)).sort((a, b) => b - a);
+    for (const index of uniqueIndices) {
+      this.engineService.removeItem('items', index);
+    }
+  }
+
   getNodeValue(node: unknown): string {
     const n = node as { kind?: string; value?: unknown };
     if (n?.kind === 'value') return String(n.value);
     if (n?.kind === 'error') return 'ERROR';
     return '-';
   }
-
-
 }

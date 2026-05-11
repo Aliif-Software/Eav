@@ -37,7 +37,9 @@ interface EavError {
 
         @switch (field().type) {
           @case (FieldType.Computed) {
-            <div class="flex items-center justify-between h-10 px-3 bg-page border border-line rounded-md">
+            <div
+              class="flex items-center justify-between h-10 px-3 bg-page border border-line rounded-md"
+            >
               <span class="text-xs text-muted font-medium">Auto</span>
               <span [attr.data-cy]="fieldName() + '-computed'" class="font-mono text-sm text-dim">
                 {{ computedValue() | number: '1.2-2' }}

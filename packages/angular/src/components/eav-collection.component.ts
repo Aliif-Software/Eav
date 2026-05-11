@@ -21,7 +21,7 @@ interface CollectionItem {
     @if (field() && collectionPath()) {
       <div>
         <div class="flex items-center justify-between mb-4">
-          <div></div>
+          <ng-content select="[slot='title']"></ng-content>
           <div class="flex items-center gap-2">
             <button
               type="button"
@@ -44,9 +44,9 @@ interface CollectionItem {
         </div>
 
         @if (items().length > 0) {
-          <div class="overflow-x-auto border border-line rounded-lg">
+          <div class="overflow-x-auto border border-line rounded-lg max-h-[480px] overflow-y-auto">
             <table class="w-full text-sm">
-              <thead>
+              <thead class="sticky top-0 z-10">
                 <tr class="border-b border-line bg-page">
                   <th class="w-10 px-3 py-2.5 text-left text-xs font-semibold text-muted"></th>
                   @for (key of itemFieldKeys(); track key) {
@@ -59,8 +59,12 @@ interface CollectionItem {
               </thead>
               <tbody>
                 @for (item of paginatedItems(); track item.engineIndex) {
-                  <tr class="border-b border-page last:border-0 hover:bg-surface-hover transition-colors">
-                    <td class="px-3 py-2.5 text-xs text-muted font-mono">{{ currentPage() * pageSize + $index + 1 }}</td>
+                  <tr
+                    class="border-b border-page last:border-0 hover:bg-surface-hover transition-colors"
+                  >
+                    <td class="px-3 py-2.5 text-xs text-muted font-mono">
+                      {{ currentPage() * pageSize + $index + 1 }}
+                    </td>
                     @for (key of itemFieldKeys(); track key) {
                       <td class="px-3 py-2 align-middle min-w-[140px]">
                         <eav-field
@@ -77,8 +81,20 @@ interface CollectionItem {
                         class="text-muted hover:text-danger transition-colors"
                         title="Remove"
                       >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                          <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                        <svg
+                          xmlns="http://www.w3.org/2000/svg"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          stroke-width="2"
+                        >
+                          <path
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                          />
                         </svg>
                       </button>
                     </td>
@@ -90,7 +106,9 @@ interface CollectionItem {
                   <td [attr.colspan]="itemFieldKeys().length + 2" class="px-3 py-2">
                     <div class="flex items-center justify-between">
                       <span class="text-xs text-muted">
-                        {{ startIndex() + 1 }}–{{ endIndex() }} of {{ items().length }} row{{ items().length === 1 ? '' : 's' }}
+                        {{ startIndex() + 1 }}–{{ endIndex() }} of {{ items().length }} row{{
+                          items().length === 1 ? '' : 's'
+                        }}
                       </span>
                       @if (totalPages() > 1) {
                         <div class="flex items-center gap-1">
@@ -105,7 +123,9 @@ interface CollectionItem {
                           >
                             Prev
                           </button>
-                          <span class="text-xs text-muted px-1">{{ currentPage() + 1 }} / {{ totalPages() }}</span>
+                          <span class="text-xs text-muted px-1"
+                            >{{ currentPage() + 1 }} / {{ totalPages() }}</span
+                          >
                           <button
                             type="button"
                             (click)="nextPage()"
@@ -166,14 +186,16 @@ export class EavCollectionComponent {
     });
 
     return Array.from(indices)
-      .sort((a, b) => a - b)
+      .sort((a, b) => b - a)
       .map((idx) => ({ engineIndex: idx }));
   });
 
   readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
 
   readonly startIndex = computed(() => this.currentPage() * this.pageSize);
-  readonly endIndex = computed(() => Math.min(this.startIndex() + this.pageSize, this.items().length));
+  readonly endIndex = computed(() =>
+    Math.min(this.startIndex() + this.pageSize, this.items().length),
+  );
 
   readonly paginatedItems = computed<CollectionItem[]>(() => {
     const all = this.items();
@@ -206,7 +228,9 @@ export class EavCollectionComponent {
   }
 
   clearAll(): void {
-    const indices = this.items().map((item) => item.engineIndex).sort((a, b) => b - a);
+    const indices = this.items()
+      .map((item) => item.engineIndex)
+      .sort((a, b) => b - a);
     for (const index of indices) {
       this.engineService.removeItem(this.collectionPath(), index);
     }
