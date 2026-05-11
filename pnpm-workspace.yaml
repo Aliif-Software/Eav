@@ -2,4 +2,8 @@ packages:
   - packages/*
   - apps/*/*
 allowBuilds:
+  '@parcel/watcher': true
   cypress: true
+  esbuild: true
+  lmdb: true
+  msgpackr-extract: true

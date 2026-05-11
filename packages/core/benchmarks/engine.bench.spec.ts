@@ -76,9 +76,9 @@ describe('benchmarks', () => {
         Root: { value: 1 },
       };
 
-      // Create chain: Root -> L1 -> L2 -> L3 ... -> L50
-      for (let i = 1; i <= 50; i++) {
-        schema[`L${i}`] = { rule: `L${i - 1} + 1` };
+      // Create chain: Root -> L0 -> L1 -> L2 ... -> L49
+      for (let i = 0; i < 50; i++) {
+        schema[`L${i}`] = { rule: i === 0 ? 'Root + 1' : `L${i - 1} + 1` };
       }
 
       const engine = new EavEngine();
