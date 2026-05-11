@@ -118,21 +118,24 @@ describe('Parser', () => {
       });
     });
 
-    it('should use configured operator groups', () => {
+    it('should merge operator config with defaults', () => {
       const configuredParser = new Parser({
         operators: {
-          additive: ['+'],
+          '+': { precedence: 3, associativity: 'left' },
         },
       });
 
+      // Overridden operator works with custom precedence.
       expect(configuredParser.parse('5 + 3').ok).toBe(true);
-      expect(configuredParser.parse('5 - 3').ok).toBe(false);
+      // Default operators not mentioned in config are preserved.
+      expect(configuredParser.parse('5 - 3').ok).toBe(true);
     });
 
     it('should match longer configured comparison operators first', () => {
       const configuredParser = new Parser({
         operators: {
-          comparison: ['>', '>='],
+          '>': { precedence: 1, associativity: 'none' },
+          '>=': { precedence: 1, associativity: 'none' },
         },
       });
 
@@ -142,6 +145,25 @@ describe('Parser', () => {
       if (result.ok) {
         const node = result.node as BinaryExpressionNode;
         expect(node.operator).toBe('>=');
+      }
+    });
+
+    it('should allow custom precedence through operator config', () => {
+      const configuredParser = new Parser({
+        operators: {
+          '+': { precedence: 3, associativity: 'left' },
+          '*': { precedence: 2, associativity: 'left' },
+        },
+      });
+
+      // With reversed precedence: + binds tighter than *
+      const result = configuredParser.parse('1 + 2 * 3');
+      expect(result.ok).toBe(true);
+
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('*');
+        expect((node.left as BinaryExpressionNode).operator).toBe('+');
       }
     });
   });
@@ -249,6 +271,32 @@ describe('Parser', () => {
       if (result.ok) {
         const node = result.node as BinaryExpressionNode;
         expect(node.operator).toBe('!=');
+      }
+    });
+
+    it('should reject chained comparisons', () => {
+      const result = parser.parse('a > b > c');
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain('Comparison operators cannot be chained');
+      }
+    });
+
+    it('should reject mixed comparison chains', () => {
+      const result = parser.parse('a > b == c');
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toContain('Comparison operators cannot be chained');
+      }
+    });
+
+    it('should allow arithmetic inside comparisons', () => {
+      const result = parser.parse('a + b > c');
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        const node = result.node as BinaryExpressionNode;
+        expect(node.operator).toBe('>');
+        expect(node.left.type).toBe('BinaryExpression');
       }
     });
   });

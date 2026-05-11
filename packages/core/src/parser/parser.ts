@@ -9,24 +9,33 @@ import type {
 
 export type ParserBinaryOperator = BinaryExpressionNode['operator'];
 
-export interface ParserOperatorOptions {
-  additive?: readonly ParserBinaryOperator[];
-  multiplicative?: readonly ParserBinaryOperator[];
-  comparison?: readonly ParserBinaryOperator[];
+export type Associativity = 'left' | 'right' | 'none';
+
+export interface BinaryOperatorConfig {
+  precedence: number;
+  associativity: Associativity;
 }
 
 export interface ParserOptions {
   keywordLiterals?: Readonly<Record<string, LiteralNode['value']>>;
   stringEscapes?: Readonly<Record<string, string>>;
-  operators?: ParserOperatorOptions;
+  operators?: Partial<Record<ParserBinaryOperator, BinaryOperatorConfig>>;
 }
 
 type BinaryOperator = ParserBinaryOperator;
-type BinaryParser = () => ASTNode;
 
-const DEFAULT_ADDITIVE_OPERATORS: readonly BinaryOperator[] = ['+', '-'];
-const DEFAULT_MULTIPLICATIVE_OPERATORS: readonly BinaryOperator[] = ['*', '/'];
-const DEFAULT_COMPARISON_OPERATORS: readonly BinaryOperator[] = ['==', '!=', '>=', '<=', '>', '<'];
+const DEFAULT_BINARY_OPERATORS: Readonly<Record<BinaryOperator, BinaryOperatorConfig>> = {
+  '==': { precedence: 1, associativity: 'none' },
+  '!=': { precedence: 1, associativity: 'none' },
+  '>=': { precedence: 1, associativity: 'none' },
+  '<=': { precedence: 1, associativity: 'none' },
+  '>': { precedence: 1, associativity: 'none' },
+  '<': { precedence: 1, associativity: 'none' },
+  '+': { precedence: 2, associativity: 'left' },
+  '-': { precedence: 2, associativity: 'left' },
+  '*': { precedence: 3, associativity: 'left' },
+  '/': { precedence: 3, associativity: 'left' },
+};
 
 const DEFAULT_KEYWORD_LITERALS: Readonly<Record<string, LiteralNode['value']>> = {
   true: true,
@@ -45,10 +54,9 @@ const DEFAULT_STRING_ESCAPES: Readonly<Record<string, string>> = {
 
 export class Parser {
   private input: string = '';
-  private pos: number = 0;
-  private readonly additiveOperators: ReadonlySet<BinaryOperator>;
-  private readonly multiplicativeOperators: ReadonlySet<BinaryOperator>;
-  private readonly comparisonOperators: readonly BinaryOperator[];
+  private position: number = 0;
+  private readonly binaryOperators: Readonly<Record<BinaryOperator, BinaryOperatorConfig>>;
+  private readonly operatorTokens: readonly BinaryOperator[];
   private readonly keywordLiterals: Readonly<Record<string, LiteralNode['value']>>;
   private readonly stringEscapes: Readonly<Record<string, string>>;
 
@@ -63,23 +71,15 @@ export class Parser {
   };
 
   constructor(options: ParserOptions = {}) {
-    this.additiveOperators = new Set(
-      resolveOperators(DEFAULT_ADDITIVE_OPERATORS, options.operators?.additive),
-    );
-    this.multiplicativeOperators = new Set(
-      resolveOperators(DEFAULT_MULTIPLICATIVE_OPERATORS, options.operators?.multiplicative),
-    );
-    this.comparisonOperators = resolveOperators(
-      DEFAULT_COMPARISON_OPERATORS,
-      options.operators?.comparison,
-    );
+    this.binaryOperators = mergeOperatorTables(DEFAULT_BINARY_OPERATORS, options.operators);
+    this.operatorTokens = sortOperatorTokens(Object.keys(this.binaryOperators) as BinaryOperator[]);
     this.keywordLiterals = { ...DEFAULT_KEYWORD_LITERALS, ...options.keywordLiterals };
     this.stringEscapes = { ...DEFAULT_STRING_ESCAPES, ...options.stringEscapes };
   }
 
   parse(input: string): ParseResult {
     this.input = input.trim();
-    this.pos = 0;
+    this.position = 0;
 
     if (this.input === '') {
       return {
@@ -92,12 +92,12 @@ export class Parser {
       const node = this.parseExpression();
       this.skipWhitespace();
 
-      if (this.pos < this.input.length) {
+      if (this.position < this.input.length) {
         return {
           ok: false,
           error: {
-            message: `Unexpected token at position ${this.pos}`,
-            position: this.pos,
+            message: `Unexpected token at position ${this.position}`,
+            position: this.position,
           },
         };
       }
@@ -115,13 +115,13 @@ export class Parser {
   }
 
   // Expression parsing with operator precedence
-  // Lowest: ?:, then +/-, then */, then comparisons, then member/index/calls.
+  // Lowest: ternary, then binary operators by precedence table.
   private parseExpression(): ASTNode {
     return this.parseConditional();
   }
 
   private parseConditional(): ASTNode {
-    let test = this.parseAdditive();
+    const test = this.parseBinaryExpression(0);
 
     this.skipWhitespace();
     if (this.match('?')) {
@@ -137,48 +137,48 @@ export class Parser {
     return test;
   }
 
-  private parseAdditive(): ASTNode {
-    return this.parseLeftAssociativeBinary(
-      () => this.parseMultiplicative(),
-      this.additiveOperators,
-    );
-  }
-
-  private parseMultiplicative(): ASTNode {
-    return this.parseLeftAssociativeBinary(
-      () => this.parseComparison(),
-      this.multiplicativeOperators,
-    );
-  }
-
-  private parseLeftAssociativeBinary(
-    parseOperand: BinaryParser,
-    operators: ReadonlySet<BinaryOperator>,
-  ): ASTNode {
-    let left = parseOperand();
+  // Precedence-climbing parser for binary operators.
+  // See https://eli.thegreenplace.net/2012/08/02/parsing-expressions-by-precedence-climbing
+  private parseBinaryExpression(minimumPrecedence: number): ASTNode {
+    let left = this.parsePrimaryWithAccess();
 
     while (true) {
-      const operator = this.matchOperator(operators);
+      this.skipWhitespace();
+      const operator = this.matchOperatorFromTable();
 
       if (operator === undefined) {
         return left;
       }
 
-      const right = parseOperand();
+      const operatorConfig = this.binaryOperators[operator];
+      if (operatorConfig.precedence < minimumPrecedence) {
+        // Rollback: the operator belongs to an outer level.
+        this.position -= operator.length;
+        return left;
+      }
+
+      // Non-associative operators cannot be chained.
+      if (operatorConfig.associativity === 'none' && left.type === AstNodeType.BinaryExpression) {
+        const leftNode = left as BinaryExpressionNode;
+        const leftConfig = this.binaryOperators[leftNode.operator];
+        if (leftConfig !== undefined && leftConfig.associativity === 'none') {
+          this.error('Comparison operators cannot be chained');
+        }
+      }
+
+      const nextMinimumPrecedence =
+        operatorConfig.associativity === 'right'
+          ? operatorConfig.precedence
+          : operatorConfig.precedence + 1;
+
+      const right = this.parseBinaryExpression(nextMinimumPrecedence);
       left = this.createBinaryExpression(operator, left, right);
     }
   }
 
-  private parseComparison(): ASTNode {
-    let left = this.parsePrimary();
-
-    const operator = this.matchOperator(this.comparisonOperators);
-
-    if (operator !== undefined) {
-      left = this.createBinaryExpression(operator, left, this.parsePrimary());
-    }
-
-    return left;
+  private parsePrimaryWithAccess(): ASTNode {
+    const primary = this.parsePrimary();
+    return this.parseAccessChain(primary);
   }
 
   private parsePrimary(): ASTNode {
@@ -214,7 +214,7 @@ export class Parser {
       return { type: AstNodeType.Literal, value: this.keywordLiterals[name]! };
     }
 
-    return this.parseAccessChain({ type: AstNodeType.Identifier, name });
+    return { type: AstNodeType.Identifier, name };
   }
 
   private parseParenthesizedExpression(): ASTNode {
@@ -233,13 +233,11 @@ export class Parser {
 
     this.skipWhitespace();
 
-    // Check for empty args
     if (this.peek() === ')') {
       this.consume(')');
       return { type: AstNodeType.CallExpression, callee, args };
     }
 
-    // Parse arguments
     while (true) {
       this.skipWhitespace();
       args.push(this.parseExpression());
@@ -335,11 +333,11 @@ export class Parser {
   private parseIdentifier(): string {
     let result = '';
 
-    while (this.pos < this.input.length) {
+    while (this.position < this.input.length) {
       const char = this.peek();
       if (this.isAlpha(char) || this.isDigit(char) || char === '_') {
         result += char;
-        this.pos++;
+        this.position++;
       } else {
         break;
       }
@@ -353,27 +351,26 @@ export class Parser {
   }
 
   private parseNumberLiteral(): LiteralNode {
-    const start = this.pos;
+    const start = this.position;
     let hasDot = false;
 
-    // Handle negative sign
     if (this.peek() === '-') {
-      this.pos++;
+      this.position++;
     }
 
-    while (this.pos < this.input.length) {
+    while (this.position < this.input.length) {
       const char = this.peek();
       if (this.isDigit(char)) {
-        this.pos++;
+        this.position++;
       } else if (char === '.' && !hasDot) {
         hasDot = true;
-        this.pos++;
+        this.position++;
       } else {
         break;
       }
     }
 
-    const numStr = this.input.substring(start, this.pos);
+    const numStr = this.input.substring(start, this.position);
     const value = parseFloat(numStr);
 
     if (isNaN(value)) {
@@ -384,69 +381,69 @@ export class Parser {
   }
 
   private parseNumberString(): string {
-    const start = this.pos;
+    const start = this.position;
 
-    while (this.pos < this.input.length && this.isDigit(this.peek())) {
-      this.pos++;
+    while (this.position < this.input.length && this.isDigit(this.peek())) {
+      this.position++;
     }
 
-    return this.input.substring(start, this.pos);
+    return this.input.substring(start, this.position);
   }
 
   private parseStringLiteral(): LiteralNode {
     const quote = this.peek();
-    this.pos++; // consume opening quote
+    this.position++; // consume opening quote
 
     let value = '';
 
-    while (this.pos < this.input.length) {
+    while (this.position < this.input.length) {
       const char = this.peek();
 
       if (char === quote) {
-        this.pos++; // consume closing quote
+        this.position++; // consume closing quote
         return { type: AstNodeType.Literal, value };
       }
 
       if (char === '\\') {
-        this.pos++;
+        this.position++;
         value += this.stringEscapes[this.peek()] ?? this.peek();
-        this.pos++;
+        this.position++;
         continue;
       }
 
       value += char;
-      this.pos++;
+      this.position++;
     }
 
     this.error('Unterminated string literal');
   }
 
   private peek(): string {
-    if (this.pos >= this.input.length) {
+    if (this.position >= this.input.length) {
       return '\0';
     }
 
-    const char = this.input[this.pos];
+    const char = this.input[this.position];
     return char !== undefined ? char : '\0';
   }
 
   private match(expected: string): boolean {
     this.skipWhitespace();
 
-    if (!this.input.startsWith(expected, this.pos)) {
+    if (!this.input.startsWith(expected, this.position)) {
       return false;
     }
 
-    this.pos += expected.length;
+    this.position += expected.length;
     return true;
   }
 
-  private matchOperator(operators: Iterable<BinaryOperator>): BinaryOperator | undefined {
+  private matchOperatorFromTable(): BinaryOperator | undefined {
     this.skipWhitespace();
 
-    for (const operator of operators) {
-      if (this.input.startsWith(operator, this.pos)) {
-        this.pos += operator.length;
+    for (const operator of this.operatorTokens) {
+      if (this.input.startsWith(operator, this.position)) {
+        this.position += operator.length;
         return operator;
       }
     }
@@ -457,16 +454,16 @@ export class Parser {
   private consume(expected: string): void {
     this.skipWhitespace();
 
-    if (!this.input.startsWith(expected, this.pos)) {
+    if (!this.input.startsWith(expected, this.position)) {
       this.error(`Expected: ${expected}`);
     }
 
-    this.pos += expected.length;
+    this.position += expected.length;
   }
 
   private skipWhitespace(): void {
-    while (this.pos < this.input.length && /\s/.test(this.peek())) {
-      this.pos++;
+    while (this.position < this.input.length && /\s/.test(this.peek())) {
+      this.position++;
     }
   }
 
@@ -486,7 +483,7 @@ export class Parser {
     const current = this.peek();
 
     if (current === '-') {
-      return this.isDigit(this.input[this.pos + 1] ?? '\0');
+      return this.isDigit(this.input[this.position + 1] ?? '\0');
     }
 
     return this.isDigit(current) || current === '.';
@@ -501,7 +498,7 @@ export class Parser {
   }
 
   private error(message: string): never {
-    throw new ParseErrorException(message, this.pos);
+    throw new ParseErrorException(message, this.position);
   }
 }
 
@@ -515,11 +512,30 @@ class ParseErrorException extends Error {
   }
 }
 
-function resolveOperators(
-  defaults: readonly BinaryOperator[],
-  configured?: readonly BinaryOperator[],
-): readonly BinaryOperator[] {
-  return Array.from(new Set(configured ?? defaults)).sort(
-    (left, right) => right.length - left.length,
-  );
+function mergeOperatorTables(
+  defaults: Readonly<Record<BinaryOperator, BinaryOperatorConfig>>,
+  overrides?: Partial<Record<BinaryOperator, BinaryOperatorConfig>>,
+): Readonly<Record<BinaryOperator, BinaryOperatorConfig>> {
+  if (overrides === undefined) {
+    return defaults;
+  }
+
+  const merged: Record<BinaryOperator, BinaryOperatorConfig> = { ...defaults };
+
+  for (const [operator, config] of Object.entries(overrides) as [
+    BinaryOperator,
+    BinaryOperatorConfig | undefined,
+  ][]) {
+    if (config !== undefined) {
+      merged[operator] = config;
+    } else {
+      delete merged[operator];
+    }
+  }
+
+  return merged;
+}
+
+function sortOperatorTokens(operators: BinaryOperator[]): BinaryOperator[] {
+  return operators.slice().sort((left, right) => right.length - left.length);
 }

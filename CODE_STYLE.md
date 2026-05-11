@@ -30,7 +30,7 @@ document focuses on readable, maintainable TypeScript.
 
 - Keep grammar precedence encoded in one place per precedence level.
 - Use shared helpers for repeated AST construction.
-- Extend parser keyword literals, string escapes, and supported operator groups
+- Extend parser keyword literals, string escapes, and operator precedence tables
   through `ParserOptions` before changing parser internals.
 - Preserve parse error messages unless a test or feature intentionally changes
   them.
