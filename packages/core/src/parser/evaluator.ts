@@ -1,7 +1,7 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import { EvalResult, EngineValue, ValueNode } from '../core/model';
-import { IFunctionRegistry } from '../core/registry';
-import {
+import type { EvalResult, EngineValue, ValueNode } from '../core/model';
+import type { IFunctionRegistry } from '../core/registry';
+import type {
   ASTNode,
   LiteralNode,
   IdentifierNode,
@@ -17,42 +17,62 @@ export interface IEvaluator {
   evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
 }
 
+type EvalContext = Readonly<Record<string, ValueNode>>;
+type NumericBinaryHandler = (left: number, right: number) => EvalResult<EngineValue>;
+
+type TypedNodeEvaluator<T extends ASTNode> = (
+  node: T,
+  context: EvalContext,
+) => EvalResult<EngineValue>;
+
+type NodeEvaluatorMap = {
+  [K in AstNodeType]: TypedNodeEvaluator<Extract<ASTNode, { type: K }>>;
+};
+
+type TypedPathBuilder<T extends ASTNode> = (node: T) => string;
+
+type PathBuilderMap = {
+  [K in AstNodeType]?: TypedPathBuilder<Extract<ASTNode, { type: K }>>;
+};
+
 export class Evaluator implements IEvaluator {
   constructor(private functionRegistry: IFunctionRegistry) {}
 
-  evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue> {
+  evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     return this.evaluateNode(ast, context);
   }
 
-  private evaluateNode(
-    node: ASTNode,
-    context: Readonly<Record<string, ValueNode>>,
-  ): EvalResult<EngineValue> {
+  private readonly nodeEvaluators: NodeEvaluatorMap = {
+    [AstNodeType.Literal]: (node) => this.evaluateLiteral(node),
+    [AstNodeType.Identifier]: (node, context) => this.evaluateIdentifier(node, context),
+    [AstNodeType.BinaryExpression]: (node, context) => this.evaluateBinaryExpression(node, context),
+    [AstNodeType.MemberExpression]: (node, context) => this.evaluateMemberExpression(node, context),
+    [AstNodeType.IndexExpression]: (node, context) => this.evaluateIndexExpression(node, context),
+    [AstNodeType.WildcardExpression]: (node, context) =>
+      this.evaluateWildcardExpression(node, context),
+    [AstNodeType.CallExpression]: (node, context) => this.evaluateCallExpression(node, context),
+    [AstNodeType.ConditionalExpression]: (node, context) =>
+      this.evaluateConditionalExpression(node, context),
+  };
+
+  private evaluateNode(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     switch (node.type) {
       case AstNodeType.Literal:
-        return this.evaluateLiteral(node);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.Identifier:
-        return this.evaluateIdentifier(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.BinaryExpression:
-        return this.evaluateBinaryExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.MemberExpression:
-        return this.evaluateMemberExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.IndexExpression:
-        return this.evaluateIndexExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.WildcardExpression:
-        return this.evaluateWildcardExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.CallExpression:
-        return this.evaluateCallExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       case AstNodeType.ConditionalExpression:
-        return this.evaluateConditionalExpression(node, context);
-
+        return this.nodeEvaluators[node.type](node, context);
       default:
         return {
           ok: false,
@@ -68,10 +88,7 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: node.value };
   }
 
-  private evaluateIdentifier(
-    node: IdentifierNode,
-    context: Readonly<Record<string, ValueNode>>,
-  ): EvalResult<EngineValue> {
+  private evaluateIdentifier(node: IdentifierNode, context: EvalContext): EvalResult<EngineValue> {
     const valueNode = context[node.name];
 
     if (valueNode === undefined) {
@@ -95,9 +112,31 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: valueNode.value };
   }
 
+  private readonly numericOperators: Readonly<Record<string, NumericBinaryHandler>> = {
+    '+': (left, right) => ({ ok: true, value: left + right }),
+    '-': (left, right) => ({ ok: true, value: left - right }),
+    '*': (left, right) => ({ ok: true, value: left * right }),
+    '/': (left, right) => {
+      if (right === 0) {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalDivisionByZero,
+            message: 'Division by zero',
+          },
+        };
+      }
+      return { ok: true, value: left / right };
+    },
+    '>': (left, right) => ({ ok: true, value: left > right }),
+    '<': (left, right) => ({ ok: true, value: left < right }),
+    '>=': (left, right) => ({ ok: true, value: left >= right }),
+    '<=': (left, right) => ({ ok: true, value: left <= right }),
+  };
+
   private evaluateBinaryExpression(
     node: BinaryExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const leftResult = this.evaluateNode(node.left, context);
     if (!leftResult.ok) return leftResult;
@@ -108,91 +147,16 @@ export class Evaluator implements IEvaluator {
     const left = leftResult.value;
     const right = rightResult.value;
 
-    // Strict type checking - no implicit coercion
+    const numericHandler = this.numericOperators[node.operator];
+    if (numericHandler !== undefined) {
+      return this.applyNumericBinary(node.operator, left, right, numericHandler);
+    }
+
     switch (node.operator) {
-      case '+':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('+', left, right);
-        }
-        return { ok: true, value: left + right };
-
-      case '-':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('-', left, right);
-        }
-        return { ok: true, value: left - right };
-
-      case '*':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('*', left, right);
-        }
-        return { ok: true, value: left * right };
-
-      case '/':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('/', left, right);
-        }
-        if (right === 0) {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalDivisionByZero,
-              message: 'Division by zero',
-            },
-          };
-        }
-        return { ok: true, value: left / right };
-
-      case '>':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('>', left, right);
-        }
-        return { ok: true, value: left > right };
-
-      case '<':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('<', left, right);
-        }
-        return { ok: true, value: left < right };
-
-      case '>=':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('>=', left, right);
-        }
-        return { ok: true, value: left >= right };
-
-      case '<=':
-        if (typeof left !== 'number' || typeof right !== 'number') {
-          return this.typeMismatchError('<=', left, right);
-        }
-        return { ok: true, value: left <= right };
-
       case '==':
-        // Strict equality - no type coercion
-        if (typeof left !== typeof right) {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `Cannot compare ${typeof left} with ${typeof right} using ==`,
-            },
-          };
-        }
-        return { ok: true, value: left === right };
-
+        return this.evaluateEquality(left, right);
       case '!=':
-        // Strict inequality - no type coercion
-        if (typeof left !== typeof right) {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `Cannot compare ${typeof left} with ${typeof right} using !=`,
-            },
-          };
-        }
-        return { ok: true, value: left !== right };
-
+        return this.evaluateInequality(left, right);
       default:
         return {
           ok: false,
@@ -204,12 +168,49 @@ export class Evaluator implements IEvaluator {
     }
   }
 
+  private applyNumericBinary(
+    operator: string,
+    left: EngineValue,
+    right: EngineValue,
+    handler: NumericBinaryHandler,
+  ): EvalResult<EngineValue> {
+    if (typeof left !== 'number' || typeof right !== 'number') {
+      return this.typeMismatchError(operator, left, right);
+    }
+    return handler(left, right);
+  }
+
+  private evaluateEquality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (typeof left !== typeof right) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `Cannot compare ${typeof left} with ${typeof right} using ==`,
+        },
+      };
+    }
+    return { ok: true, value: left === right };
+  }
+
+  private evaluateInequality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (typeof left !== typeof right) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `Cannot compare ${typeof left} with ${typeof right} using !=`,
+        },
+      };
+    }
+    return { ok: true, value: left !== right };
+  }
+
   private evaluateMemberExpression(
     node: MemberExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
-    // Special case: wildcard with member access, e.g., Items[*].Total
-    if (node.object.type === 'WildcardExpression') {
+    if (node.object.type === AstNodeType.WildcardExpression) {
       const wildcardPath = this.getPathFromNode(node.object);
       const fullWildcardPath = `${wildcardPath}.${node.property}`;
       return this.evaluateWildcardPath(fullWildcardPath, context);
@@ -220,8 +221,6 @@ export class Evaluator implements IEvaluator {
 
     const obj = objectResult.value;
 
-    // For now, member expressions on non-objects return error
-    // In full implementation, this would handle nested structures
     if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
       return {
         ok: false,
@@ -232,7 +231,6 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    // Object should be a record (from blackboard)
     const record = obj as Record<string, EngineValue>;
     const value = record[node.property];
 
@@ -252,7 +250,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateWildcardPath(
     wildcardPath: string,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const regexPattern = wildcardPath.replace(/\./g, '\\.').replace(/\[\*\]/g, '\\[\\d+\\]');
     const regex = new RegExp(`^${regexPattern}$`);
@@ -271,7 +269,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateIndexExpression(
     node: IndexExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const objectResult = this.evaluateNode(node.object, context);
     if (!objectResult.ok) return objectResult;
@@ -315,22 +313,30 @@ export class Evaluator implements IEvaluator {
 
   private evaluateWildcardExpression(
     node: WildcardExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const wildcardPath = this.getPathFromNode(node);
     return this.evaluateWildcardPath(wildcardPath, context);
   }
 
+  private readonly pathBuilders: PathBuilderMap = {
+    [AstNodeType.Identifier]: (node) => node.name,
+    [AstNodeType.MemberExpression]: (node) =>
+      `${this.getPathFromNode(node.object)}.${node.property}`,
+    [AstNodeType.IndexExpression]: (node) => `${this.getPathFromNode(node.object)}[${node.index}]`,
+    [AstNodeType.WildcardExpression]: (node) => `${this.getPathFromNode(node.object)}[*]`,
+  };
+
   private getPathFromNode(node: ASTNode): string {
     switch (node.type) {
-      case 'Identifier':
-        return node.name;
-      case 'MemberExpression':
-        return `${this.getPathFromNode(node.object)}.${node.property}`;
-      case 'IndexExpression':
-        return `${this.getPathFromNode(node.object)}[${node.index}]`;
-      case 'WildcardExpression':
-        return `${this.getPathFromNode(node.object)}[*]`;
+      case AstNodeType.Identifier:
+        return this.pathBuilders[node.type]!(node);
+      case AstNodeType.MemberExpression:
+        return this.pathBuilders[node.type]!(node);
+      case AstNodeType.IndexExpression:
+        return this.pathBuilders[node.type]!(node);
+      case AstNodeType.WildcardExpression:
+        return this.pathBuilders[node.type]!(node);
       default:
         return '';
     }
@@ -338,7 +344,7 @@ export class Evaluator implements IEvaluator {
 
   private evaluateCallExpression(
     node: CallExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const func = this.functionRegistry.get(node.callee);
 
@@ -353,7 +359,6 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    // Check arity
     if (func.arity !== 'variadic' && node.args.length !== func.arity) {
       return {
         ok: false,
@@ -365,21 +370,28 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    // Evaluate arguments
-    const argValues: EngineValue[] = [];
-    for (const arg of node.args) {
+    const argsResult = this.evaluateArgumentList(node.args, context);
+    if (!argsResult.ok) return argsResult;
+
+    return func.evaluate(argsResult.value);
+  }
+
+  private evaluateArgumentList(
+    args: readonly ASTNode[],
+    context: EvalContext,
+  ): EvalResult<EngineValue[]> {
+    const values: EngineValue[] = [];
+    for (const arg of args) {
       const result = this.evaluateNode(arg, context);
       if (!result.ok) return result;
-      argValues.push(result.value);
+      values.push(result.value);
     }
-
-    // Call function
-    return func.evaluate(argValues);
+    return { ok: true, value: values };
   }
 
   private evaluateConditionalExpression(
     node: ConditionalExpressionNode,
-    context: Readonly<Record<string, ValueNode>>,
+    context: EvalContext,
   ): EvalResult<EngineValue> {
     const testResult = this.evaluateNode(node.test, context);
     if (!testResult.ok) return testResult;

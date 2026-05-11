@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
+import { AstNodeType } from '../src/constants';
 import { ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
+import { BinaryExpressionNode } from '../src/parser/ast';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
 
@@ -468,6 +470,33 @@ describe('Evaluator', () => {
         if (!evalResult.ok) {
           expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
         }
+      }
+    });
+  });
+
+  describe('handler map coverage', () => {
+    it('should return error for unknown AST node type', () => {
+      const unknownNode = { type: 'UnknownNode' } as unknown as BinaryExpressionNode;
+      const result = evaluator.evaluate(unknownNode, {});
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+        expect(result.error.message).toBe('Unknown AST node type');
+      }
+    });
+
+    it('should return error for unknown binary operator', () => {
+      const node: BinaryExpressionNode = {
+        type: AstNodeType.BinaryExpression,
+        operator: '^^' as any,
+        left: { type: AstNodeType.Literal, value: 1 },
+        right: { type: AstNodeType.Literal, value: 2 },
+      };
+      const result = evaluator.evaluate(node, {});
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+        expect(result.error.message).toBe('Unknown operator: ^^');
       }
     });
   });
