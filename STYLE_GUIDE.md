@@ -1,4 +1,4 @@
-# Code Style
+# Style Guide
 
 This guide captures the project-level style for contributors who do not need the
 full `.agents/skills` context. Formatting rules live in `FORMATTING.md`; this

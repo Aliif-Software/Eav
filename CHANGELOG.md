@@ -5,6 +5,62 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+#### Core Engine
+- **Ternary operator** (`?:`) support in rules and expressions
+- **Unary operators** `-` (negation) and `!` (logical NOT)
+- **Logical operators** `&&` and `||` with full precedence support
+- **Comparison operators** `>`, `<`, `>=`, `<=`, `==`, `!=` with non-associative guard (chains like `a > b > c` are rejected)
+- **New built-in functions**: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`
+- **Custom operator precedence**: Parser supports configurable precedence tables via `BinaryOperatorConfig`
+- **Style guide** (`STYLE_GUIDE.md`) documenting project conventions
+
+#### Parser & Evaluator Refactor
+- **Precedence-climbing parser** replacing recursive descent for binary expressions
+- **Typed `NodeEvaluatorMap`** with switch dispatch — zero casts at evaluation sites
+- **`numericOperators` lookup table** for arithmetic operations
+- Extracted all built-ins into `packages/core/src/core/builtins.ts`; `registry.ts` reduced from ~330 to ~80 lines
+
+#### Angular Components
+- **`EavCollectionComponent`** — paginated collection table with sticky headers, inline add/remove, and "Clear all"
+- **`EavFieldComponent`** — reactive field rendering with validation, hints, computed value display, and error state styling
+- **`EavFormComponent`** — form host with bidirectional engine sync
+- **`EavVisibilityDirective`** — conditional field visibility based on engine rules
+- **`EavEngineService`** — Angular injectable wrapper around `EavEngine` with RxJS state observables
+- **`EavFormService`** — bridges Angular `FormGroup` with EAV engine state, handles collection structural diffs
+- **Dark mode toggle** with localStorage persistence and semantic CSS variables
+
+#### Invoice Demo App (`apps/angular/invoice-demo`)
+- Complete invoice form with customer info, line items, computed totals, discount logic, and tax calculation
+- **Finalize / Reset flow** — captures read-only snapshot, clears form, shows success banner
+- **Finalized invoices history** table with pagination (page size 10)
+- **Reactive validation gate** — marks all touched on finalize, auto-clears error when form becomes valid
+- **Cypress E2E tests** (25 specs) covering visual regression, calculations, validation, and finalization flow
+
+#### Testing
+- 313 evaluator tests covering unary, logical, and new built-ins
+- Parser tests for precedence, custom config, and non-associative comparisons
+- Angular unit tests for components and services
+- Visual regression tests via DOM/class/text assertions (no image snapshots)
+
+### Changed
+- **Operator precedence** now follows: `||` → `&&` → comparisons → `+`/`-` → `*`/`/` → unary `-`/`!`
+- **`ParserOptions.operators`** changed from grouped arrays to `Partial<Record<ParserBinaryOperator, BinaryOperatorConfig>>`
+- **Angular migration to Signals** (`computed`, `signal`, `toSignal`) with `OnPush` change detection
+- **Strict typing** throughout Angular package with constants for field types and validation rules
+
+### Fixed
+- `NG0950` runtime crash in `EavVisibilityDirective` when state updates before input binding
+- Validation error persisting in summary card after deleting an invalid collection item
+- Field alignment stability with reserved error/hint spacing
+- Trash icon vertical alignment in collection table rows when validation errors appear
+- E2E test stability by skipping sample data load when `window.Cypress` is detected
+
+---
+
 ## [0.0.1] - 2026-04-12
 
 ### Added
