@@ -5,10 +5,12 @@ import {
   computed,
   inject,
   afterNextRender,
+  effect,
   signal,
+  viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule } from '@angular/forms';
+import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 
 import { EavCollectionComponent } from '../components/eav-collection.component';
 import { EavFieldComponent } from '../components/eav-field.component';
@@ -45,7 +47,7 @@ interface FinalizedInvoice {
     EavVisibilityDirective,
   ],
   template: `
-    <eav-form [schema]="schema">
+    <eav-form #eavFormRef [schema]="schema">
       <!-- Header -->
       <div class="mb-8">
         <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -96,7 +98,7 @@ interface FinalizedInvoice {
                 }
               </div>
               <div class="bg-surface border border-line rounded-lg overflow-hidden">
-                <table class="w-full text-sm">
+                <table data-cy="history-table" class="w-full text-sm">
                   <thead class="bg-page border-b border-line">
                     <tr>
                       <th class="px-4 py-2.5 text-left text-xs font-semibold text-muted">
@@ -114,7 +116,7 @@ interface FinalizedInvoice {
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-line">
-                    @for (invoice of finalizedInvoices(); track invoice.id) {
+                    @for (invoice of paginatedHistory(); track invoice.id) {
                       <tr class="hover:bg-page transition-colors">
                         <td class="px-4 py-3 font-medium text-foreground">
                           {{ invoice.customerName }}
@@ -136,6 +138,45 @@ interface FinalizedInvoice {
                     }
                   </tbody>
                 </table>
+                @if (historyTotalPages() > 1) {
+                  <div
+                    class="flex items-center justify-between px-4 py-3 border-t border-line bg-page"
+                  >
+                    <span class="text-xs text-muted">
+                      {{ historyCurrentPage() * historyPageSize + 1 }}–{{ historyEndIndex() }} of
+                      {{ finalizedInvoices().length }}
+                    </span>
+                    <div class="flex items-center gap-1">
+                      <button
+                        type="button"
+                        (click)="prevHistoryPage()"
+                        [disabled]="historyCurrentPage() === 0"
+                        class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
+                        [class.text-muted]="historyCurrentPage() === 0"
+                        [class.hover:text-foreground]="historyCurrentPage() > 0"
+                        [class.cursor-not-allowed]="historyCurrentPage() === 0"
+                      >
+                        Prev
+                      </button>
+                      <span class="text-xs text-muted px-1"
+                        >{{ historyCurrentPage() + 1 }} / {{ historyTotalPages() }}</span
+                      >
+                      <button
+                        type="button"
+                        (click)="nextHistoryPage()"
+                        [disabled]="historyCurrentPage() >= historyTotalPages() - 1"
+                        class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
+                        [class.text-muted]="historyCurrentPage() >= historyTotalPages() - 1"
+                        [class.hover:text-foreground]="
+                          historyCurrentPage() < historyTotalPages() - 1
+                        "
+                        [class.cursor-not-allowed]="historyCurrentPage() >= historyTotalPages() - 1"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                }
               </div>
             </section>
           }
@@ -226,6 +267,13 @@ interface FinalizedInvoice {
                       total() | number: '1.2-2'
                     }}</span>
                   </div>
+                  @if (validationError()) {
+                    <div
+                      class="bg-danger/10 border border-danger/20 rounded-md p-3 text-sm text-danger"
+                    >
+                      <p class="font-medium">{{ validationError() }}</p>
+                    </div>
+                  }
                   <button
                     type="button"
                     (click)="finalize()"
@@ -295,9 +343,41 @@ export class InvoiceDemoComponent {
 
   constructor() {
     afterNextRender(() => {
+      // Skip sample data in E2E tests so specs start from a clean slate.
+      if (typeof window !== 'undefined' && (window as unknown as { Cypress?: unknown }).Cypress) {
+        return;
+      }
       for (const item of this.sampleItems) {
         this.engineService.appendItem('items', item);
       }
+    });
+
+    // Reactive validation error cleanup: clear error when form becomes valid again.
+    effect((onCleanup) => {
+      const form = this.eavForm().form();
+      if (!form) return;
+
+      const valueSub = form.valueChanges.subscribe(() => {
+        if (this.validationError() && form.valid) {
+          this.validationError.set(null);
+        }
+      });
+
+      // Engine structural changes (e.g. deleting an item) remove controls with
+      // emitEvent:false, so valueChanges never fires. Listen to state$ and defer
+      // the validity check until after EavFormService.syncFromEngine finishes.
+      const stateSub = this.engineService.state$.subscribe(() => {
+        Promise.resolve().then(() => {
+          if (this.validationError() && form.valid) {
+            this.validationError.set(null);
+          }
+        });
+      });
+
+      onCleanup(() => {
+        valueSub.unsubscribe();
+        stateSub.unsubscribe();
+      });
     });
   }
 
@@ -324,7 +404,26 @@ export class InvoiceDemoComponent {
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
+  readonly validationError = signal<string | null>(null);
+  readonly historyPageSize = 10;
+  readonly historyCurrentPage = signal(0);
+  readonly paginatedHistory = computed(() => {
+    const all = this.finalizedInvoices();
+    const start = this.historyCurrentPage() * this.historyPageSize;
+    return all.slice(start, start + this.historyPageSize);
+  });
+  readonly historyTotalPages = computed(() =>
+    Math.ceil(this.finalizedInvoices().length / this.historyPageSize),
+  );
+  readonly historyEndIndex = computed(() =>
+    Math.min(
+      (this.historyCurrentPage() + 1) * this.historyPageSize,
+      this.finalizedInvoices().length,
+    ),
+  );
   private nextInvoiceId = 1;
+
+  private readonly eavForm = viewChild.required<EavFormComponent>('eavFormRef');
 
   // Snapshot of the invoice at finalization time (since clearing items zeros out computed totals).
   readonly snapshot = signal<{
@@ -340,6 +439,14 @@ export class InvoiceDemoComponent {
   } | null>(null);
 
   finalize(): void {
+    this.validationError.set(null);
+    const form = this.eavForm().form();
+    if (form && form.invalid) {
+      this.markAllTouched(form);
+      this.validationError.set('Please fix the highlighted errors before finalizing.');
+      return;
+    }
+
     const captured = {
       customerName: this.stringFromState('customerName'),
       invoiceDate: this.stringFromState('invoiceDate'),
@@ -366,13 +473,32 @@ export class InvoiceDemoComponent {
     this.clearAllItems();
   }
 
+  private markAllTouched(form: FormGroup): void {
+    Object.values(form.controls).forEach((control) => {
+      control.markAsTouched();
+      if (control instanceof FormGroup) {
+        this.markAllTouched(control);
+      }
+    });
+  }
+
   reset(): void {
     this.isFinalized.set(false);
     this.snapshot.set(null);
+    this.validationError.set(null);
+    this.historyCurrentPage.set(0);
 
     for (const item of this.sampleItems) {
       this.engineService.appendItem('items', item);
     }
+  }
+
+  prevHistoryPage(): void {
+    this.historyCurrentPage.update((p) => Math.max(0, p - 1));
+  }
+
+  nextHistoryPage(): void {
+    this.historyCurrentPage.update((p) => Math.min(this.historyTotalPages() - 1, p + 1));
   }
 
   private clearAllItems(): void {

@@ -61,13 +61,13 @@ interface EavError {
           }
         }
 
-        @if (field().ui?.hint && !hasError() && !hideLabel()) {
-          <p class="mt-1.5 text-xs text-muted">{{ field().ui!.hint }}</p>
-        }
-
-        @if (hasError()) {
-          <p class="mt-1.5 text-xs text-danger font-medium">{{ getErrorMessage() }}</p>
-        }
+        <div class="mt-1.5">
+          @if (hasError()) {
+            <p class="text-xs text-danger font-medium">{{ getErrorMessage() }}</p>
+          } @else if (field().ui?.hint && !hideLabel()) {
+            <p class="text-xs text-muted">{{ field().ui!.hint }}</p>
+          }
+        </div>
       </div>
     }
   `,
@@ -100,8 +100,8 @@ export class EavFieldComponent {
 
   getErrorMessage(): string {
     const errors = this.formService.getErrors(this.fieldName());
-    if (errors?.['required']) return 'This field is required';
-    if (errors?.['email']) return 'Please enter a valid email';
+    if (errors?.['required']) return 'Required';
+    if (errors?.['email']) return 'Invalid email';
     if (errors?.['min']) return `Minimum value is ${(errors['min'] as MinError).min}`;
     if (errors?.['max']) return `Maximum value is ${(errors['max'] as MaxError).max}`;
     if (errors?.['eav']) return (errors['eav'] as EavError).message;

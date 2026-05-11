@@ -11,7 +11,7 @@ describe('Invoice Demo', () => {
 
   it('should load the invoice page', () => {
     cy.contains('h1', 'Invoice').should('be.visible');
-    cy.contains('SYNCED').should('be.visible');
+    cy.contains('Complete the form').should('be.visible');
   });
 
   describe('Line item calculations', () => {
@@ -45,7 +45,7 @@ describe('Invoice Demo', () => {
       cy.get('[data-cy="items[0].quantity-input"]').clear().type('1');
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('100').blur();
 
-      cy.contains('Tax (8%)').siblings().should('contain', '8.00');
+      cy.contains('span.text-dim', /^Tax$/).siblings().should('contain', '8.00');
     });
 
     it('shows the discount section when subtotal exceeds 1000', () => {
@@ -53,7 +53,7 @@ describe('Invoice Demo', () => {
       cy.get('[data-cy="items[0].quantity-input"]').clear().type('1');
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('1100').blur();
 
-      cy.contains('Loyalty Discount').should('be.visible');
+      cy.contains('Discount').should('be.visible');
     });
 
     it('removes an item and updates totals', () => {
@@ -62,10 +62,9 @@ describe('Invoice Demo', () => {
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('50').blur();
 
       // Remove the item via the row's delete button
-      cy.get('tr.group').first().trigger('mouseover');
-      cy.get('tr.group').first().find('button[title="Remove item"]').click();
+      cy.get('tbody tr').first().find('button[title="Remove"]').click();
 
-      cy.contains('No Items').should('be.visible');
+      cy.contains('No items added yet').should('be.visible');
     });
   });
 

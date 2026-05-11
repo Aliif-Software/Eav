@@ -20,13 +20,17 @@ export class EavVisibilityDirective {
   private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
+    let currentPath: string | undefined;
+
     effect(() => {
-      const path = this.fieldPath();
-      this.updateVisibility(path);
+      currentPath = this.fieldPath();
+      this.updateVisibility(currentPath);
     });
 
     this.engineService.state$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.updateVisibility(this.fieldPath());
+      if (currentPath !== undefined) {
+        this.updateVisibility(currentPath);
+      }
     });
   }
 
