@@ -53,9 +53,7 @@ Custom functions must be registered **before** `compile()`.
 ## Angular demo
 
 ```bash
-pnpm install
-cd apps/angular/invoice-demo
-pnpm start
+pnpm run demo:angular
 # http://localhost:4200
 ```
 
@@ -69,37 +67,41 @@ providers: provideEavForm()
 
 See [`packages/angular/README.md`](./packages/angular/README.md).
 
-## React (minimal)
+## React demo & minimal usage
+
+```bash
+pnpm run demo:react
+# http://localhost:4201
+```
 
 ```tsx
 import { EavForm, EavField } from '@eav/react';
 
 <EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
-  {(eav) => (
-    <>
-      <EavField engine={eav} path="price" type="number" label="Price" />
-      <p>Total: {String(eav.getValue('total'))}</p>
-    </>
-  )}
+  <EavField path="price" type="number" label="Price" />
+  <EavField path="total" type="computed" label="Total" />
 </EavForm>
 ```
 
 ## Monorepo commands
 
 ```bash
-pnpm run check      # typecheck + lint + format + test + benchmark + build
+pnpm run demo:angular # start Angular 22 invoice demo on :4200
+pnpm run demo:react   # start React 19 invoice demo on :4201
+pnpm run check        # typecheck + lint + format + test + benchmark + build + verify:pack
 pnpm run test
-pnpm run benchmark  # latency budgets — fail on regression
+pnpm run benchmark    # latency budgets — fail on regression
 pnpm run build
 ```
 
 ## Architecture
 
 ```
-apps/angular/invoice-demo     demo
-packages/angular              transform + runtime UI
-packages/react                hooks + thin UI
-packages/core                 engine only (no framework)
+apps/angular/invoice-demo     Angular 22 invoice demo
+apps/react/invoice-demo       React 19 invoice demo (with EngineHistory undo/redo)
+packages/angular              Angular reactive form adapter & field registry
+packages/react                React hooks, form context, renderer registry & UI
+packages/core                 Framework-agnostic rule engine & schema transform
 ```
 
 ## Docs

@@ -3,6 +3,8 @@
   "private": true,
   "packageManager": "pnpm@11.0.9",
   "scripts": {
+    "demo:angular": "pnpm --filter @eav/angular-invoice-demo run start",
+    "demo:react": "pnpm --filter @eav/react-invoice-demo run start",
     "typecheck": "pnpm --filter @eav/core run build:types && pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "benchmark": "pnpm --filter @eav/core run benchmark",

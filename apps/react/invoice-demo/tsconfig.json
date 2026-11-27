@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "paths": {
+      "@eav/core": ["../../../packages/core/src/index.ts"],
+      "@eav/react": ["../../../packages/react/src/index.ts"]
+    }
+  },
+  "include": ["src"]
+}
