@@ -801,4 +801,54 @@ describe('@eav/react hooks & UI components', () => {
 
     harness.unmount();
   });
+
+  it('re-renders prefilled collection items when a child mutates eav before parent useEffect subscribes', () => {
+    const authoring: AuthoringSchema = {
+      version: '2.0',
+      fields: {
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '2.0',
+              fields: {
+                description: { type: 'text', value: '' },
+                quantity: { type: 'number', value: 1 },
+                unitPrice: { type: 'number', value: 0 },
+                lineTotal: { type: 'computed', rule: 'quantity * unitPrice' },
+              },
+            },
+          },
+        },
+        subtotal: {
+          type: 'computed',
+          rule: 'SUM(items[*].lineTotal)',
+        },
+        discountRate: {
+          type: 'number',
+          value: 0,
+          visibility: { rule: 'subtotal > 1000' },
+        },
+      },
+    };
+
+    const harness = mountHook(() => {
+      const eav = useEavEngine(authoring);
+      return eav;
+    });
+
+    // Simulate child useEffect firing appendItem before parent subscription effect
+    harness.firstRenderResult.appendItem('items', {
+      description: 'Consulting Services',
+      quantity: 40,
+      unitPrice: 150,
+    });
+
+    expect(harness.result.getValue('items[0].lineTotal')).toBe(6000);
+    expect(harness.result.getValue('subtotal')).toBe(6000);
+    expect(harness.result.visibility['discountRate']).toBe(true);
+    expect(Object.keys(harness.result.snapshot)).toContain('items[0].description');
+
+    harness.unmount();
+  });
 });

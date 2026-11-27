@@ -24,6 +24,11 @@ const sampleItems: Array<Record<string, EngineValue>> = [
   { description: 'Frontend Development', quantity: 80, unitPrice: 95 },
   { description: 'Backend API Development', quantity: 60, unitPrice: 110 },
   { description: 'Database Architecture', quantity: 20, unitPrice: 130 },
+  { description: 'DevOps Setup', quantity: 15, unitPrice: 140 },
+  { description: 'QA & Testing', quantity: 30, unitPrice: 85 },
+  { description: 'Project Management', quantity: 35, unitPrice: 100 },
+  { description: 'Technical Documentation', quantity: 12, unitPrice: 75 },
+  { description: 'Deployment & Launch', quantity: 8, unitPrice: 160 },
 ];
 
 function fmtMoney(n: unknown): string {
@@ -141,6 +146,21 @@ function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
   const total = Number(eav.getValue('total') ?? 0);
   const discountVisible = eav.visibility['discountRate'] !== false;
 
+  const clearAllItems = () => {
+    const indices = Object.keys(eav.snapshot)
+      .filter((key) => key.startsWith('items['))
+      .map((key) => {
+        const match = key.match(/items\[(\d+)\]/);
+        return match ? parseInt(match[1]!, 10) : -1;
+      })
+      .filter((idx) => idx >= 0);
+
+    const uniqueIndices = Array.from(new Set(indices)).sort((a, b) => b - a);
+    for (const index of uniqueIndices) {
+      eav.removeItem('items', index);
+    }
+  };
+
   const finalize = () => {
     const invalid = eav.validations.filter((v) => !v.valid);
     if (invalid.length > 0) {
@@ -168,12 +188,17 @@ function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
     setFinalizedInvoices((prev) => [record, ...prev]);
     setSnapshot(record);
     setIsFinalized(true);
+    clearAllItems();
   };
 
   const resetInvoice = () => {
     setIsFinalized(false);
     setSnapshot(null);
     setValidationError(null);
+    for (const item of sampleItems) {
+      eav.appendItem('items', item);
+    }
+    historyRef.current?.clear();
   };
 
   return (
@@ -299,13 +324,18 @@ function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
                                     {rowNum + 1}
                                   </td>
                                   <td className="px-3 py-2">
-                                    <EavField path={itemPath(idx, 'description')} label="" />
+                                    <EavField
+                                      path={itemPath(idx, 'description')}
+                                      label=""
+                                      showErrorsOnTouchOnly
+                                    />
                                   </td>
                                   <td className="px-3 py-2">
                                     <EavField
                                       path={itemPath(idx, 'quantity')}
                                       type="number"
                                       label=""
+                                      showErrorsOnTouchOnly
                                     />
                                   </td>
                                   <td className="px-3 py-2">
@@ -313,6 +343,7 @@ function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
                                       path={itemPath(idx, 'unitPrice')}
                                       type="number"
                                       label=""
+                                      showErrorsOnTouchOnly
                                     />
                                   </td>
                                   <td className="px-3 py-2 font-mono text-sm">

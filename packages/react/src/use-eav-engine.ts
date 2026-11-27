@@ -164,20 +164,22 @@ export function useEavEngine(
     const unsub = engine.subscribe((cs) => {
       bumpEngineVersion(engine, cs);
       setChangeSet(cs);
+      setValidations(engine.validateAll());
       setVersion((v) => v + 1);
     });
     const unsubVal = engine.subscribeToValidations((results) => {
       setValidations(results);
     });
 
+    // Sync in case a child useEffect mutated the engine before parent useEffect subscribed
+    if (engine.isCompiled()) {
+      setValidations(engine.validateAll());
+      setVersion((v) => v + 1);
+    }
+
     return () => {
       unsub();
       unsubVal();
-      if (engine.isCompiled()) {
-        lastStateRef.current = engine.exportState();
-      }
-      engine.destroy();
-      destroyedRef.current = true;
     };
   }, [engine]);
 
@@ -226,18 +228,50 @@ export function useEavEngine(
     return lookupUiField(uiSchemaRef.current, path);
   }, []);
 
-  const dispatch = useCallback((command: ActionCommand) => engine.dispatch(command), [engine]);
-
-  const setValue = useCallback(
-    (path: string, value: EngineValue) => {
-      engine.dispatch({ type: 'SET_VALUE', path, payload: value, origin: 'USER' });
+  const syncAfterMutation = useCallback(
+    (cs: ChangeSet): ChangeSet => {
+      bumpEngineVersion(engine, cs);
+      setChangeSet(cs);
+      setValidations(engine.validateAll());
+      setVersion((v) => v + 1);
+      return cs;
     },
     [engine],
   );
 
+  const dispatch = useCallback(
+    (command: ActionCommand) => syncAfterMutation(engine.dispatch(command)),
+    [engine, syncAfterMutation],
+  );
+
+  const setValue = useCallback(
+    (path: string, value: EngineValue) => {
+      syncAfterMutation(
+        engine.dispatch({ type: 'SET_VALUE', path, payload: value, origin: 'USER' }),
+      );
+    },
+    [engine, syncAfterMutation],
+  );
+
   const batch = useCallback(
-    (fn: (dispatch: (cmd: ActionCommand) => void) => void) => engine.batch(fn),
-    [engine],
+    (fn: (dispatch: (cmd: ActionCommand) => void) => void) => syncAfterMutation(engine.batch(fn)),
+    [engine, syncAfterMutation],
+  );
+
+  const appendItem = useCallback(
+    (path: string, overrides?: Record<string, EngineValue>) =>
+      syncAfterMutation(engine.appendItem(path, overrides)),
+    [engine, syncAfterMutation],
+  );
+
+  const removeItem = useCallback(
+    (path: string, index: number) => syncAfterMutation(engine.removeItem(path, index)),
+    [engine, syncAfterMutation],
+  );
+
+  const importState = useCallback(
+    (state: ExportedEngineState) => syncAfterMutation(engine.importState(state)),
+    [engine, syncAfterMutation],
   );
 
   const getValue = useCallback(
@@ -278,9 +312,9 @@ export function useEavEngine(
     validations,
     explain: (path: string) => engine.explain(path),
     exportState: () => engine.exportState(),
-    importState: (state: ExportedEngineState) => engine.importState(state),
-    appendItem: (path, overrides) => engine.appendItem(path, overrides),
-    removeItem: (path, index) => engine.removeItem(path, index),
+    importState,
+    appendItem,
+    removeItem,
     engine,
   };
 }

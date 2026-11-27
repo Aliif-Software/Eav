@@ -71,7 +71,8 @@ export class EavFormService implements OnDestroy {
     this.uiSchema = result.uiSchema;
     this.fieldPathMap = result.pathMaps.toCanonical;
 
-    if (!this.engineService.isCompiled() || this.compiledSchema !== schema) {
+    const schemaChanged = !this.engineService.isCompiled() || this.compiledSchema !== schema;
+    if (schemaChanged) {
       this.engineService.compile(result.coreSchema, { schemaVersion: result.schemaVersion });
       this.compiledSchema = schema;
     }
@@ -82,7 +83,7 @@ export class EavFormService implements OnDestroy {
     const controls = this.buildControls(this.uiSchema);
 
     if (this.formSignal()) {
-      this.applyControlDiff(controls);
+      this.applyControlDiff(controls, schemaChanged);
     } else {
       const group = new FormGroup(controls);
       this.formSignal.set(group);
@@ -150,13 +151,18 @@ export class EavFormService implements OnDestroy {
     return controls;
   }
 
-  private applyControlDiff(nextControls: Record<string, AbstractControl>): void {
+  private applyControlDiff(
+    nextControls: Record<string, AbstractControl>,
+    replaceExisting: boolean = false,
+  ): void {
     const group = this.formSignal();
     if (!group) return;
 
     Object.entries(nextControls).forEach(([key, control]) => {
       if (!group.contains(key)) {
         group.addControl(key, control, { emitEvent: false });
+      } else if (replaceExisting) {
+        group.setControl(key, control, { emitEvent: false });
       }
     });
 
@@ -280,9 +286,19 @@ export class EavFormService implements OnDestroy {
     return String(value);
   }
 
+  private revalidateAllControls(): void {
+    const group = this.formSignal();
+    if (!group) return;
+    Object.values(group.controls).forEach((ctrl) => {
+      ctrl.updateValueAndValidity({ onlySelf: true, emitEvent: false });
+    });
+    group.updateValueAndValidity({ emitEvent: false });
+  }
+
   private syncToEngine(values: Record<string, unknown>): void {
     this.isSyncing = true;
     try {
+      let didDispatch = false;
       this.engineService.batch((dispatch) => {
         Object.entries(values).forEach(([safeKey, value]) => {
           const path = this.safeKeyToCanonical.get(safeKey);
@@ -290,6 +306,7 @@ export class EavFormService implements OnDestroy {
 
           const engineVal = this.coerceEngineValue(path, value);
           if (!Object.is(this.engineService.getValue(path), engineVal)) {
+            didDispatch = true;
             dispatch({
               type: 'SET_VALUE',
               path,
@@ -298,6 +315,9 @@ export class EavFormService implements OnDestroy {
           }
         });
       });
+      if (didDispatch) {
+        this.revalidateAllControls();
+      }
     } finally {
       this.isSyncing = false;
     }
@@ -323,6 +343,7 @@ export class EavFormService implements OnDestroy {
           }
         }
       });
+      this.revalidateAllControls();
     } finally {
       this.isSyncing = false;
     }

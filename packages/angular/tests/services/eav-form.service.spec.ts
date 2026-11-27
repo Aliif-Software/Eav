@@ -254,29 +254,74 @@ describe('EavFormService', () => {
     scope.destroy();
   });
 
-  it('should recompile engine and update controls on dynamic schema swap', () => {
+  it('should recompile engine and update controls (including same-named fields) on dynamic schema swap', () => {
     const scope = createFormScope();
     const schemaA: NgEavSchema = {
       version: '1.0',
       fields: {
         firstField: { type: 'text', value: 'Hello' },
+        sharedPrice: { type: 'number', value: 10 },
       },
     };
     const schemaB: NgEavSchema = {
-      version: '1.0',
+      version: '2.0',
       fields: {
         secondField: { type: 'number', value: 42 },
+        sharedPrice: {
+          type: 'number',
+          value: 99,
+          validations: [{ rule: 'value >= 100', message: 'Min 100 in v2' }],
+        },
       },
     };
 
     const form = scope.formService.createForm(schemaA);
     expect(form.contains('firstField')).toBe(true);
     expect(form.contains('secondField')).toBe(false);
+    expect(scope.formService.getControl('sharedPrice')?.value).toBe(10);
+    expect(scope.formService.getControl('sharedPrice')?.valid).toBe(true);
 
     scope.formService.createForm(schemaB);
     expect(form.contains('firstField')).toBe(false);
     expect(form.contains('secondField')).toBe(true);
     expect(scope.formService.getFieldValue('secondField')).toBe(42);
+    expect(scope.formService.getControl('sharedPrice')?.value).toBe(99);
+    expect(scope.formService.getControl('sharedPrice')?.invalid).toBe(true);
+    expect(scope.formService.getControl('sharedPrice')?.errors?.['eav']?.message).toBe(
+      'Min 100 in v2',
+    );
+
+    scope.destroy();
+  });
+
+  it('should re-evaluate cross-field validations when a sibling dependency changes', () => {
+    const scope = createFormScope();
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        price: { type: 'number', value: 100 },
+        discount: {
+          type: 'number',
+          value: 80,
+          validations: [{ rule: 'discount < price', message: 'Discount must be less than price' }],
+        },
+      },
+    };
+
+    scope.formService.createForm(schema);
+    const priceCtrl = scope.formService.getControl('price')!;
+    const discountCtrl = scope.formService.getControl('discount')!;
+
+    expect(discountCtrl.valid).toBe(true);
+
+    // Lowering price below discount invalidates discount control automatically
+    priceCtrl.setValue(50);
+    expect(discountCtrl.invalid).toBe(true);
+    expect(discountCtrl.errors?.['eav']?.message).toBe('Discount must be less than price');
+
+    // Raising price above discount makes discount valid again
+    priceCtrl.setValue(120);
+    expect(discountCtrl.valid).toBe(true);
 
     scope.destroy();
   });

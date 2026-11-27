@@ -8,6 +8,7 @@ import type {
 import {
   createContext,
   useContext,
+  useState,
   type ComponentType,
   type FormEvent,
   type ReactNode,
@@ -33,6 +34,7 @@ export type EavFieldRendererMap = Record<string, ComponentType<EavCustomFieldRen
 export interface EavFormContextValue {
   engine: UseEavEngineResult;
   renderers?: EavFieldRendererMap;
+  submitted: boolean;
 }
 
 export const EavFormContext = createContext<EavFormContextValue | null>(null);
@@ -53,7 +55,7 @@ export interface EavFormProps {
 
 /**
  * Form shell that owns one `useEavEngine` instance, provides `EavFormContext` (engine + pluggable
- * renderers), and supports both render-prop children and standard JSX children.
+ * renderers + submitted state), and supports both render-prop children and standard JSX children.
  */
 export function EavForm({
   schema,
@@ -64,18 +66,20 @@ export function EavForm({
   className,
 }: EavFormProps) {
   const api = useEavEngine(schema, options);
+  const [submitted, setSubmitted] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
+    setSubmitted(true);
     onSubmit?.(api);
   };
 
   const contextValue: EavFormContextValue = {
     engine: api,
+    submitted,
     ...(renderers ? { renderers } : {}),
   };
 
-  // Ensure direct function-call test harnesses also see the active context during render-prop execution
   const ctxInternal = EavFormContext as unknown as { _currentValue?: EavFormContextValue | null };
   const prevValue = ctxInternal._currentValue ?? null;
   ctxInternal._currentValue = contextValue;

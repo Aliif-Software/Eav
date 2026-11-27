@@ -78,22 +78,9 @@ export class EavEngineWithValidation extends EavEngine {
     this.initializeValidationRules();
   }
 
-  dispatch(command: ActionCommand): ChangeSet {
-    const result = super.dispatch(command);
+  protected override emit(changeSet: ChangeSet): void {
     this.runValidations();
-    return result;
-  }
-
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet {
-    const result = super.batch(fn);
-    this.runValidations();
-    return result;
-  }
-
-  execute(commands: ActionCommand[]): ChangeSet {
-    const result = super.execute(commands);
-    this.runValidations();
-    return result;
+    super.emit(changeSet);
   }
 
   validateField(path: string): ValidationResult {

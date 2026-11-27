@@ -31,6 +31,12 @@ export interface EavFieldProps extends Omit<
   type?: EavFieldType | (string & {});
   options?: EavSelectOption[];
   rows?: number;
+  /**
+   * When true, only display validation errors after the user edits/blurs the field or submits
+   * `<EavForm>`. Defaults to `false` when `engine` is passed directly, or `true` inside `<EavForm>`
+   * unless overridden.
+   */
+  showErrorsOnTouchOnly?: boolean;
   /** Custom component override for this specific field. */
   renderer?: ComponentType<EavCustomFieldRendererProps>;
 }
@@ -45,12 +51,14 @@ const fieldStyle: CSSProperties = {
 const inputStyle: CSSProperties = {
   padding: '8px 10px',
   borderRadius: 6,
-  border: '1px solid #d0d5dd',
+  border: '1px solid var(--color-line, #d0d5dd)',
+  backgroundColor: 'var(--color-surface, #ffffff)',
+  color: 'var(--color-foreground, #171717)',
   fontSize: 14,
 };
 
 const errorStyle: CSSProperties = {
-  color: '#b42318',
+  color: 'var(--color-danger, #b42318)',
   fontSize: 12,
   margin: 0,
 };
@@ -66,8 +74,10 @@ export function EavField({
   type: typeProp,
   options: optionsProp,
   rows,
+  showErrorsOnTouchOnly = false,
   renderer,
   id,
+  onBlur,
   ...rest
 }: EavFieldProps) {
   const formCtx = useEavFormContext();
@@ -85,6 +95,7 @@ export function EavField({
 
   const field = useEavField(engine, path);
   const [rawDraft, setRawDraft] = useState<string | null>(null);
+  const [interacted, setInteracted] = useState(false);
 
   if (!field.visible) return null;
 
@@ -112,8 +123,14 @@ export function EavField({
   const safeId = path.replace(/[^a-zA-Z0-9_-]/g, '_');
   const inputId = id ?? `eav-field-${safeId}`;
   const errorId = `${inputId}-error`;
-  const hasError = !!field.error;
+  const shouldGateErrors = showErrorsOnTouchOnly && !interacted && !formCtx?.submitted;
+  const hasError = !!field.error && !shouldGateErrors;
   const describedBy = hasError ? errorId : undefined;
+
+  const handleBlur: InputHTMLAttributes<HTMLInputElement>['onBlur'] = (e) => {
+    setInteracted(true);
+    onBlur?.(e);
+  };
 
   if (type === 'checkbox') {
     return (
@@ -125,7 +142,11 @@ export function EavField({
           id={inputId}
           type="checkbox"
           checked={Boolean(field.value)}
-          onChange={(e) => field.setValue(e.target.checked)}
+          onChange={(e) => {
+            setInteracted(true);
+            field.setValue(e.target.checked);
+          }}
+          onBlur={handleBlur}
           aria-invalid={hasError}
           aria-describedby={describedBy}
           {...rest}
@@ -258,7 +279,9 @@ export function EavField({
         style={inputStyle}
         type={type}
         value={displayValue}
+        onBlur={handleBlur}
         onChange={(e) => {
+          setInteracted(true);
           const raw = e.target.value;
           if (type === 'number') {
             if (raw === '') {
