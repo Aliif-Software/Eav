@@ -8,56 +8,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- (none yet)
+
+---
+
+## [0.1.0] - 2026-07-30
+
+Release posture: **experimental**. See `docs/LIMITATIONS.md` and `docs/RELEASING.md`.
+
+### Added
 
 #### Core Engine
 - **Ternary operator** (`?:`) support in rules and expressions
 - **Unary operators** `-` (negation) and `!` (logical NOT)
 - **Logical operators** `&&` and `||` with full precedence support
-- **Comparison operators** `>`, `<`, `>=`, `<=`, `==`, `!=` with non-associative guard (chains like `a > b > c` are rejected)
-- **New built-in functions**: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`
-- **Custom operator precedence**: Parser supports configurable precedence tables via `BinaryOperatorConfig`
-- **Style guide** (`STYLE_GUIDE.md`) documenting project conventions
+- **Comparison operators** `>`, `<`, `>=`, `<=`, `==`, `!=` with non-associative guard
+- **Built-in functions**: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`, variadic `MIN`/`MAX`
+- **`explain(path)`** diagnostic API
+- **`exportState` / `importState`** (rehydrates collection structure for undo/history)
+- **`EngineHistory`** undo/redo stack
+- **`applyMigrations` / `renamePath` / `ensureDefault`** schema migration helpers
+- **`lintSchema`** static schema linter
+- **`collection-runtime`** / **`state-io`** helpers extracted from the engine
+- Compiled **visibility ASTs**; validation **`value` alias** and `email` rule
+- Honest release docs: `docs/LIMITATIONS.md`, `docs/RELEASING.md`, package maturity notes
 
-#### Parser & Evaluator Refactor
-- **Precedence-climbing parser** replacing recursive descent for binary expressions
-- **Typed `NodeEvaluatorMap`** with switch dispatch — zero casts at evaluation sites
-- **`numericOperators` lookup table** for arithmetic operations
-- Extracted all built-ins into `packages/core/src/core/builtins.ts`; `registry.ts` reduced from ~330 to ~80 lines
+#### Angular (`@eav/angular`)
+- Form/field/collection components, visibility directive, Signals + OnPush
+- **`provideEavForm()`** form-scoped DI (not root singleton)
+- Engine-backed validators; schema transform preserves visibility + named collection refs
 
-#### Angular Components
-- **`EavCollectionComponent`** — paginated collection table with sticky headers, inline add/remove, and "Clear all"
-- **`EavFieldComponent`** — reactive field rendering with validation, hints, computed value display, and error state styling
-- **`EavFormComponent`** — form host with bidirectional engine sync
-- **`EavVisibilityDirective`** — conditional field visibility based on engine rules
-- **`EavEngineService`** — Angular injectable wrapper around `EavEngine` with RxJS state observables
-- **`EavFormService`** — bridges Angular `FormGroup` with EAV engine state, handles collection structural diffs
-- **Dark mode toggle** with localStorage persistence and semantic CSS variables
+#### React (`@eav/react`)
+- **`useEavEngine` / `useEavField`** hooks
+- Minimal UI kit: **`EavForm`**, **`EavField`**
 
-#### Invoice Demo App (`apps/angular/invoice-demo`)
-- Complete invoice form with customer info, line items, computed totals, discount logic, and tax calculation
-- **Finalize / Reset flow** — captures read-only snapshot, clears form, shows success banner
-- **Finalized invoices history** table with pagination (page size 10)
-- **Reactive validation gate** — marks all touched on finalize, auto-clears error when form becomes valid
-- **Cypress E2E tests** (25 specs) covering visual regression, calculations, validation, and finalization flow
-
-#### Testing
-- 313 evaluator tests covering unary, logical, and new built-ins
-- Parser tests for precedence, custom config, and non-associative comparisons
-- Angular unit tests for components and services
-- Visual regression tests via DOM/class/text assertions (no image snapshots)
-
-### Changed
-- **Operator precedence** now follows: `||` → `&&` → comparisons → `+`/`-` → `*`/`/` → unary `-`/`!`
-- **`ParserOptions.operators`** changed from grouped arrays to `Partial<Record<ParserBinaryOperator, BinaryOperatorConfig>>`
-- **Angular migration to Signals** (`computed`, `signal`, `toSignal`) with `OnPush` change detection
-- **Strict typing** throughout Angular package with constants for field types and validation rules
+#### Tooling
+- CI: typecheck, lint, format, tests, benchmarks, build, **Cypress e2e**
+- Release workflow on `v*` tags (npm publish when `NPM_TOKEN` is set)
+- Repository metadata → `https://github.com/abdebek/Eav`
 
 ### Fixed
-- `NG0950` runtime crash in `EavVisibilityDirective` when state updates before input binding
-- Validation error persisting in summary card after deleting an invalid collection item
-- Field alignment stability with reserved error/hint spacing
-- Trash icon vertical alignment in collection table rows when validation errors appear
-- E2E test stability by skipping sample data load when `window.Cypress` is detected
+- Schema transform dropped visibility; Angular `value > N` used inclusive min
+- Angular package tests resolve `@eav/core` without pre-build
+- Form host no longer logs every state update
 
 ---
 
@@ -152,17 +145,3 @@ For users upgrading from earlier versions:
 - Transaction support
 - Initial test suite
 
----
-
-## Future Roadmap
-
-### M8: React Adapter (Post-v1.0)
-- React hooks (`useEavEngine`, `useEavField`)
-- Schema transform reuse from Angular adapter
-- Component registry adaptation
-
-### M9: Advanced Features (Future)
-- Custom function registration at runtime
-- Schema versioning and migration
-- DevTools integration
-- Visual schema builder

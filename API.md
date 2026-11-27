@@ -21,302 +21,54 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   destroy(): void
 
   getBlackboard(): IBlackboard
-  getFunctionRegistry(): IFunctionRegistry
+  getSchema(): EavSchema
+  getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
+  evaluateVisibility(): Record<string, boolean>
+  isFieldVisible(path: string): boolean
+  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
+  removeItem(collectionPath: string, index: number): ChangeSet
+  explain(path: string): FieldExplanation
+  exportState(): ExportedEngineState
+  importState(state: ExportedEngineState): ChangeSet
 }
 ```
 
-#### Constructor
-
-- `blackboard?: IBlackboard` - Optional custom blackboard implementation
-- `registry?: IFunctionRegistry` - Optional custom function registry
-
-#### Methods
-
-**`registerFunction(name: string, evaluate: FunctionCallback): void`**
-
-Registers a custom variadic function. Must be called before `compile()`.
-
-```typescript
-const engine = new EavEngine();
-
-engine.registerFunction('DOUBLE_SUM', (args) => {
-  return args.reduce<number>((sum, value) => sum + Number(value), 0) * 2;
-});
-
-engine.compile({
-  a: { value: 10 },
-  b: { value: 20 },
-  result: { rule: 'DOUBLE_SUM(a, b)' }
-});
-```
-
-**`registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void`**
-
-Registers a custom function with fixed arity or explicit variadic arity.
-
-```typescript
-engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
-engine.registerFunction('ANY_COUNT', 'variadic', (args) => args.length);
-```
-
-The callback may return a raw `EngineValue` for success, or an
-`EvalResult<EngineValue>` for structured errors.
-
-**`compile(schema: EavSchema): void`**
-
-Compiles a schema and initializes the engine. Must be called before dispatching commands.
-
-```typescript
-const engine = new EavEngine();
-engine.compile({
-  price: { value: 100 },
-  quantity: { value: 2 },
-  total: { rule: 'price * quantity' }
-});
-```
-
-**`dispatch(command: ActionCommand): ChangeSet`**
-
-Dispatches a single command to the engine.
-
-```typescript
-const changeSet = engine.dispatch({
-  path: 'price',
-  type: 'SET_VALUE',
-  payload: 200,
-  origin: 'USER'
-});
-```
-
-**`batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet`**
-
-Executes multiple commands atomically. If any command fails, all changes are rolled back.
-
-```typescript
-engine.batch((dispatch) => {
-  dispatch({ path: 'price', type: 'SET_VALUE', payload: 100, origin: 'USER' });
-  dispatch({ path: 'quantity', type: 'SET_VALUE', payload: 5, origin: 'USER' });
-});
-```
-
-**`subscribe(listener: (cs: ChangeSet) => void): () => void`**
-
-Subscribes to state changes. Returns an unsubscribe function.
-
-```typescript
-const unsubscribe = engine.subscribe((changeSet) => {
-  console.log('Changes:', changeSet.changes);
-});
-
-// Later...
-unsubscribe();
-```
-
-**`registerPlugin(plugin: EavPlugin): void`**
-
-Registers a plugin with the engine.
-
-```typescript
-engine.registerPlugin({
-  name: 'my-plugin',
-  init: (context) => { /* ... */ },
-  onDestroy: () => { /* ... */ }
-});
-```
-
-**`destroy(): void`**
-
-Cleans up all resources, removes listeners, and destroys plugins.
-
-```typescript
-engine.destroy();
-```
-
----
+Custom functions must be registered **before** `compile()` (registry freezes at compile).
 
 ### `EavEngineWithValidation`
 
-Extended engine with built-in validation support.
+Extends `EavEngine` with schema validation rules, email/required helpers, and the `value` alias in expressions.
 
 ```typescript
 class EavEngineWithValidation extends EavEngine {
-  registerValidator(path: string, validator: Validator): void
-  validate(path?: string): ValidationResult[]
-  getValidationState(path: string): ValidationState
+  validateField(path: string): ValidationResult
+  validateFieldValue(path: string, value: EngineValue): ValidationResult
+  validateAll(): ValidationResult[]
+  getValidationState(path: string): ValidationResult | undefined
+  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
 }
 ```
 
-#### Methods
+Validation rule forms:
 
-**`registerValidator(path: string, validator: Validator): void`**
-
-Registers a synchronous validator for a field.
-
-```typescript
-engine.registerValidator('email', (value) => {
-  if (!value.includes('@')) {
-    return { valid: false, message: 'Invalid email' };
-  }
-  return { valid: true };
-});
-```
-
----
+| Rule | Behavior |
+|------|----------|
+| `required` | Non-empty value |
+| `email` | Practical email shape when non-empty |
+| Expression | EAV expression; `value` aliases the field under validation (e.g. `value > 0`) |
 
 ### `AsyncValidationService`
 
-Service for managing asynchronous validations with debouncing and cancellation.
+Debounced async validators with AbortController cancellation.
 
-```typescript
-class AsyncValidationService {
-  constructor(
-    engine: EavEngineWithValidation,
-    options?: { debounceMs?: number }
-  )
+### `lintSchema(schema)`
 
-  registerAsyncValidator(path: string, validator: AsyncValidator): void
-  validateAsync(path: string, value: EngineValue): Promise<ValidationResult>
-  destroy(): void
-}
-```
-
-#### Constructor
-
-- `engine: EavEngineWithValidation` - The validation engine instance
-- `options.debounceMs?: number` - Debounce delay in milliseconds (default: 300)
-
-#### Methods
-
-**`registerAsyncValidator(path: string, validator: AsyncValidator): void`**
-
-Registers an async validator for a field.
-
-```typescript
-const asyncValidator = new AsyncValidationService(engine, {
-  debounceMs: 200
-});
-
-asyncValidator.registerAsyncValidator('username', async (request) => {
-  const response = await fetch(`/api/check-username?value=${request.value.value}`);
-  const available = await response.json();
-
-  return {
-    path: request.path,
-    valid: available,
-    message: available ? 'Username available' : 'Username taken'
-  };
-});
-```
-
-**`validateAsync(path: string, value: EngineValue): Promise<ValidationResult>`**
-
-Triggers async validation for a field. Automatically cancels previous pending validations.
-
----
-
-### `InMemoryBlackboard`
-
-Default blackboard implementation with immutable snapshots.
-
-```typescript
-class InMemoryBlackboard implements IBlackboard {
-  get(path: string): ValueNode | undefined
-  set(path: string, node: ValueNode): void
-  delete(path: string): void
-  snapshot(): Readonly<Record<string, ValueNode>>
-}
-```
-
----
-
-### `FunctionRegistry`
-
-Registry for built-in and custom functions.
-
-```typescript
-class FunctionRegistry implements IFunctionRegistry {
-  static createWithBuiltins(): FunctionRegistry
-
-  get(name: string): FunctionDefinition | undefined
-  register(def: FunctionDefinition): void
-  registerFunction(name: string, evaluate: FunctionCallback): void
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
-  freeze(): void
-  isFrozen(): boolean
-}
-```
-
-Use `registerFunction()` for simple custom functions. Use `register()` when you
-need to provide a complete `FunctionDefinition` manually.
-
-#### Built-in Functions
-
-| Function | Description | Example |
-|----------|-------------|---------|
-| `ABS(x)` | Absolute value | `ABS(-5)` → `5` |
-| `MIN(a, b, ...)` | Minimum value | `MIN(1, 2, 3)` → `1` |
-| `MAX(a, b, ...)` | Maximum value | `MAX(1, 2, 3)` → `3` |
-| `ROUND(x, digits)` | Round to decimal places | `ROUND(3.14159, 2)` → `3.14` |
-| `SUM(a, b, ...)` | Sum of values | `SUM(1, 2, 3)` → `6` |
-
----
-
-### `Parser`
-
-Recursive descent parser for expression rules.
-
-```typescript
-class Parser {
-  parse(input: string): ParseResult<ASTNode>
-}
-```
-
----
-
-### `Evaluator`
-
-AST evaluator with context support.
-
-```typescript
-class Evaluator {
-  constructor(registry: IFunctionRegistry)
-
-  evaluate(
-    node: ASTNode,
-    context: Record<string, ValueNode>
-  ): EvalResult<EngineValue>
-}
-```
-
----
-
-### `DependencyGraph`
-
-Directed Acyclic Graph for dependency tracking.
-
-```typescript
-class DependencyGraph implements IDependencyGraph {
-  register(target: string, dependencies: string[]): void
-  unregister(target: string): void
-  getExecutionPlan(changedPaths: string[]): string[]
-  detectCycles(): string[][]
-  hasPath(path: string): boolean
-  getDependencies(path: string): string[]
-}
-```
+Static schema analysis (empty rules, bad syntax, undefined deps). Returns `{ ok, issues }`.
 
 ---
 
 ## Types
-
-### `EavSchema`
-
-```typescript
-type EavSchema = Record<string, EavField>;
-```
-
-Schema definition mapping paths to field definitions.
 
 ### `EavField`
 
@@ -324,67 +76,23 @@ Schema definition mapping paths to field definitions.
 interface EavField {
   value?: EngineValue;
   rule?: string;
-  metadata?: Record<string, unknown>;
+  precision?: PrecisionMode;
+  validations?: FieldValidationRule[];
+  visibility?: { rule: string };
+  collection?: { itemSchema: Record<string, EavField> };
 }
 ```
-
-- `value` - Static initial value
-- `rule` - Expression rule for computed values
-- `metadata` - Arbitrary metadata for plugins/UI
 
 ### `ActionCommand`
 
 ```typescript
 type ActionCommand =
-  | SetValueCommand
-  | DeleteCommand
-  | ResetCommand
-  | PatchMetadataCommand;
-```
-
-Union type for all supported commands.
-
-#### `SetValueCommand`
-
-```typescript
-interface SetValueCommand {
-  path: string;
-  type: 'SET_VALUE';
-  payload: EngineValue;
-  origin: string;
-}
-```
-
-#### `DeleteCommand`
-
-```typescript
-interface DeleteCommand {
-  path: string;
-  type: 'DELETE';
-  origin: string;
-}
-```
-
-#### `ResetCommand`
-
-```typescript
-interface ResetCommand {
-  path: string;
-  type: 'RESET';
-  resetTo: 'TO_SCHEMA_DEFAULT' | 'DELETE';
-  origin: string;
-}
-```
-
-#### `PatchMetadataCommand`
-
-```typescript
-interface PatchMetadataCommand {
-  path: string;
-  type: 'PATCH_METADATA';
-  metadata: Partial<EavField>;
-  origin: string;
-}
+  | SetValueCommand      // SET_VALUE
+  | DeleteCommand        // DELETE
+  | ResetCommand         // RESET (scope/mode payload)
+  | PatchMetadataCommand // PATCH_METADATA
+  | AppendItemCommand    // APPEND_ITEM
+  | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
 ### `ChangeSet`
@@ -399,55 +107,125 @@ interface ChangeSet {
 }
 ```
 
-Result of a transaction containing all changes, errors, and deleted paths.
-
-### `ValueNode`
+### `FieldExplanation` / `ExportedEngineState`
 
 ```typescript
-type ValueNode =
-  | { kind: 'value'; value: EngineValue }
-  | { kind: 'error'; error: EvalError };
+interface FieldExplanation {
+  path: string;
+  exists: boolean;
+  value?: EngineValue;
+  error?: EvalError;
+  rule?: string;
+  dependencies: string[];
+  dependents: string[];
+  visibilityRule?: string;
+  visible: boolean;
+  validations: FieldValidationRule[];
+}
+
+interface ExportedEngineState {
+  version: 1;
+  values: Record<string, EngineValue>;
+  errors: Record<string, EvalError>;
+}
 ```
 
-Discriminated union for value or error states.
-
-### `FunctionArity`
-
-```typescript
-type FunctionArity = number | 'variadic';
-```
-
-### `FunctionCallback`
-
-```typescript
-type FunctionCallback = (args: EngineValue[]) => EngineValue | EvalResult<EngineValue>;
-```
+`importState` rehydrates **editable** (non-rule) paths and triggers recompute.
 
 ### `EavPlugin`
 
 ```typescript
 interface EavPlugin {
-  name: string;
-  init: (context: EngineContext) => void;
-  onDestroy: () => void;
+  name?: string;
+  init(ctx: EngineContext): void;
+  onDestroy(): void;
 }
 ```
 
-Plugin interface for extending engine functionality.
+---
 
-### `EngineContext`
+## Built-in Functions
+
+| Function | Arity | Notes |
+|----------|-------|--------|
+| `ABS` | 1 | |
+| `MIN` / `MAX` | variadic | At least one number |
+| `ROUND` | 1–2 | |
+| `SUM` / `COUNT` / `AVG` | variadic | Collection wildcards supported |
+| `IF` | 3 | |
+| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | fixed | |
+| `CONCAT` / `CONTAINS` | string helpers | |
+
+---
+
+## Angular (`@eav/angular`)
+
+### Entrypoints
+
+- `@eav/angular` — schema transform only (framework-light)
+- `@eav/angular/runtime` — services, components, directives, demo
+
+### Schema transform
 
 ```typescript
-interface EngineContext {
-  id: string;
-  getState(path: string): ValueNode | undefined;
-  getSnapshot(): Readonly<Record<string, ValueNode>>;
-  metadata: Record<string, unknown>;
-  dispatch(command: ActionCommand): void;
-}
+const result = new SchemaTransform({
+  schemaRegistry: { LineItem: lineItemSchema }, // optional named collection refs
+}).transform(ngSchema);
+
+// result.coreSchema includes visibility, validations, collections
 ```
 
-Context provided to plugins for interacting with the engine.
+`NgEavSchema.version` is required.
+
+### DI
+
+Projected `eav-field` content resolves injectors from the **declaring parent**. Provide once on that host:
+
+```typescript
+@Component({
+  providers: provideEavForm(), // EavEngineService + EavFormService
+  template: `<eav-form [schema]="schema">...</eav-form>`,
+})
+```
+
+`EavEngineService` is **not** `providedIn: 'root'` (multi-form safe).
+
+### Components
+
+- `eav-form` — form host; outputs `formReady`, `valueChange`, `statusChange`, `submitted`
+- `eav-field` — text/number/email/date/textarea/select/checkbox/computed + a11y
+- `eav-collection` — dynamic rows
+- `eavVisibility` — show/hide from engine visibility rules
+
+Validation on form controls is **engine-backed** (same rules as core).
+
+---
+
+## History & migrations (`@eav/core`)
+
+```typescript
+import { EngineHistory, applyMigrations, renamePath } from '@eav/core';
+
+const history = new EngineHistory(engine);
+history.attach();
+// … user edits …
+history.undo();
+history.redo();
+
+const migrated = applyMigrations(state, schema, '1.0', '2.0', [
+  { from: '1.0', to: '2.0', migrate: (s) => renamePath(s, 'oldPrice', 'price') },
+]);
+engine.importState(migrated.state);
+```
+
+## React (`@eav/react`)
+
+```typescript
+const eav = useEavEngine(schema);
+const price = useEavField(eav, 'price');
+// UI kit:
+// <EavForm schema={…}>{(eav) => <EavField engine={eav} path="price" />}</EavForm>
+```
 
 ---
 
@@ -457,108 +235,9 @@ Context provided to plugins for interacting with the engine.
 |------|-------------|
 | `COMPILE_INVALID_SYNTAX` | Rule syntax error during compilation |
 | `COMPILE_CYCLE_DETECTED` | Circular dependency detected |
+| `COMPILE_UNDEFINED_IDENTIFIER` | Rule references unknown path |
 | `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value |
 | `EVAL_TYPE_MISMATCH` | Type error during evaluation |
 | `EVAL_DIVISION_BY_ZERO` | Division by zero |
 | `EVAL_UNKNOWN_FUNCTION` | Function not found in registry |
-| `EVAL_INVALID_ARGUMENT_COUNT` | Wrong number of function arguments |
-| `TRANSACTION_INVALID_COMMAND` | Invalid command structure |
-
----
-
-## Usage Examples
-
-### Basic Form with Calculations
-
-```typescript
-import { EavEngine } from 'eav';
-
-const engine = new EavEngine();
-
-engine.compile({
-  price: { value: 100 },
-  quantity: { value: 2 },
-  discount: { value: 0.1 },
-  subtotal: { rule: 'price * quantity' },
-  discountAmount: { rule: 'subtotal * discount' },
-  total: { rule: 'subtotal - discountAmount' }
-});
-
-// Subscribe to changes
-const unsubscribe = engine.subscribe((changeSet) => {
-  console.log('Changed:', Object.keys(changeSet.changes));
-});
-
-// Update value - triggers cascading recalculation
-engine.dispatch({
-  path: 'quantity',
-  type: 'SET_VALUE',
-  payload: 5,
-  origin: 'USER'
-});
-
-// Cleanup
-unsubscribe();
-engine.destroy();
-```
-
-### Async Validation
-
-```typescript
-import { EavEngineWithValidation, AsyncValidationService } from 'eav';
-
-const engine = new EavEngineWithValidation();
-
-engine.compile({
-  username: { value: '' },
-  email: { value: '' }
-});
-
-const asyncValidator = new AsyncValidationService(engine, {
-  debounceMs: 300
-});
-
-// Register async validator
-asyncValidator.registerAsyncValidator('username', async (request) => {
-  const isAvailable = await checkUsername(request.value.value);
-  return {
-    path: request.path,
-    valid: isAvailable,
-    message: isAvailable ? 'Available' : 'Taken'
-  };
-});
-
-// Validation is triggered automatically on value changes
-engine.dispatch({
-  path: 'username',
-  type: 'SET_VALUE',
-  payload: 'johndoe',
-  origin: 'USER'
-});
-```
-
-### Plugin Development
-
-```typescript
-const loggingPlugin = {
-  name: 'logger',
-  init: (context) => {
-    console.log('Plugin initialized:', context.id);
-  },
-  onDestroy: () => {
-    console.log('Plugin destroyed');
-  }
-};
-
-engine.registerPlugin(loggingPlugin);
-```
-
----
-
-## Best Practices
-
-1. **Always call `destroy()`** when done to prevent memory leaks
-2. **Use `batch()`** for multiple related changes to ensure atomicity
-3. **Unsubscribe** from change notifications when components unmount
-4. **Handle errors** in ChangeSet.errors for production robustness
-5. **Freeze function registry** before compiling for thread safety
+| `EVAL_INVALID_ARGUMENTS` | Wrong number/type of function arguments |
