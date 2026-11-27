@@ -71,7 +71,7 @@ export interface ResetCommand extends BaseCommand {
 
 export interface PatchMetadataCommand extends BaseCommand {
   type: 'PATCH_METADATA';
-  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations'>>;
+  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations' | 'visibility'>>;
 }
 
 export interface AppendItemCommand extends BaseCommand {
@@ -109,12 +109,39 @@ export interface EngineContext {
 }
 
 export interface EavPlugin {
+  name?: string;
   init(ctx: EngineContext): void;
   onDestroy(): void;
 }
 
 export interface IExecutionEngine {
   execute(commands: ActionCommand[]): ChangeSet;
+}
+
+/** Serialized engine state for persistence / rehydration after compile. */
+export interface ExportedEngineState {
+  version: 1;
+  values: Record<string, EngineValue>;
+  errors: Record<string, EvalError>;
+}
+
+/** Diagnostic snapshot for a single field path. */
+export interface FieldExplanation {
+  path: string;
+  exists: boolean;
+  value?: EngineValue;
+  error?: EvalError;
+  rule?: string;
+  dependencies: string[];
+  dependents: string[];
+  visibilityRule?: string;
+  visible: boolean;
+  validations: FieldValidationRule[];
+}
+
+export interface IFunctionRegistryView {
+  get(name: string): FunctionDefinition | undefined;
+  isFrozen(): boolean;
 }
 
 export interface IEavEngine {
@@ -128,11 +155,15 @@ export interface IEavEngine {
   destroy(): void;
   getBlackboard(): IBlackboard;
   getSchema(): EavSchema;
-  getFunctionRegistry(): any;
+  getFunctionRegistry(): IFunctionRegistryView;
   isCompiled(): boolean;
   evaluateVisibility(): Record<string, boolean>;
+  isFieldVisible(path: string): boolean;
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
   removeItem(collectionPath: string, index: number): ChangeSet;
+  explain(path: string): FieldExplanation;
+  exportState(): ExportedEngineState;
+  importState(state: ExportedEngineState): ChangeSet;
 }
 
 export type FunctionArity = number | 'variadic';

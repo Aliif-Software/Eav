@@ -1,0 +1,158 @@
+import type { DependencyGraph } from '../graph/dependency-graph';
+import type {
+  AppendItemCommand,
+  EavField,
+  EavSchema,
+  IBlackboard,
+  RemoveItemCommand,
+} from './model';
+import type { TransactionCoordinator } from './transaction';
+import type { CompiledField } from './visibility-runtime';
+
+/** Next free index for `collectionPath[i].…` entries in the schema. */
+export function getNextCollectionIndex(schema: EavSchema, collectionPath: string): number {
+  const prefix = `${collectionPath}[`;
+  let maxIndex = -1;
+
+  for (const path of Object.keys(schema)) {
+    if (!path.startsWith(prefix)) continue;
+    const remainder = path.slice(prefix.length);
+    const match = remainder.match(/^(\d+)/);
+    if (match?.[1]) {
+      const idx = parseInt(match[1], 10);
+      if (idx > maxIndex) maxIndex = idx;
+    }
+  }
+
+  return maxIndex + 1;
+}
+
+/** Expand wildcard edges in the dependency graph for all concrete paths under a collection. */
+export function expandCollectionWildcards(
+  schema: EavSchema,
+  dependencyGraph: DependencyGraph,
+  collectionPath: string,
+): void {
+  const prefix = `${collectionPath}[`;
+  const concretePaths = new Set<string>();
+
+  for (const path of Object.keys(schema)) {
+    if (path.startsWith(prefix) && !path.includes('[*]')) {
+      concretePaths.add(path);
+    }
+  }
+
+  const wildcardGroups = new Map<string, string[]>();
+  for (const path of concretePaths) {
+    const wildcardPath = path.replace(/\[\d+\]/, '[*]');
+    if (!wildcardGroups.has(wildcardPath)) {
+      wildcardGroups.set(wildcardPath, []);
+    }
+    wildcardGroups.get(wildcardPath)!.push(path);
+  }
+
+  for (const [wildcardPath, paths] of wildcardGroups) {
+    dependencyGraph.expandWildcard(wildcardPath, paths);
+  }
+}
+
+/** Concrete item indices present for a collection root path. */
+export function listCollectionIndices(schema: EavSchema, collectionPath: string): number[] {
+  const prefix = `${collectionPath}[`;
+  const indices = new Set<number>();
+  for (const path of Object.keys(schema)) {
+    if (!path.startsWith(prefix)) continue;
+    const remainder = path.slice(prefix.length);
+    const match = remainder.match(/^(\d+)/);
+    if (match?.[1]) indices.add(parseInt(match[1], 10));
+  }
+  return Array.from(indices).sort((a, b) => a - b);
+}
+
+/** Materialize a new collection item index in schema, compile fields, and stage values. */
+export function executeAppendCollectionItem(
+  command: AppendItemCommand,
+  schema: EavSchema,
+  compiledFields: Map<string, CompiledField>,
+  dependencyGraph: DependencyGraph,
+  blackboard: IBlackboard,
+  transactionCoordinator: TransactionCoordinator,
+  compileField: (path: string, field: EavField) => void,
+  recomputeField: (path: string) => void,
+): void {
+  const collectionField = schema[command.path];
+  if (!collectionField?.collection?.itemSchema) {
+    throw new Error(`COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`);
+  }
+
+  const nextIndex = getNextCollectionIndex(schema, command.path);
+  const itemSchema = collectionField.collection.itemSchema;
+  const overrides = command.payload || {};
+
+  const newPaths: string[] = [];
+  for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
+    const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
+    const newValue = overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value;
+    const newField: EavField = { ...fieldDef };
+    if (newValue !== undefined) {
+      newField.value = newValue;
+    }
+
+    schema[itemPath] = newField;
+    compileField(itemPath, newField);
+    newPaths.push(itemPath);
+  }
+
+  expandCollectionWildcards(schema, dependencyGraph, command.path);
+
+  for (const path of newPaths) {
+    const compiled = compiledFields.get(path);
+    if (compiled?.ruleAST?.ok) {
+      recomputeField(path);
+    }
+  }
+
+  for (const path of newPaths) {
+    const node = blackboard.get(path);
+    if (node) {
+      transactionCoordinator.stageNode(path, node);
+    }
+  }
+}
+
+/**
+ * Remove all fields for a collection item index from schema, graph, blackboard, and stage
+ * deletions.
+ */
+export function executeRemoveCollectionItem(
+  command: RemoveItemCommand,
+  schema: EavSchema,
+  compiledFields: Map<string, CompiledField>,
+  dependencyGraph: DependencyGraph,
+  blackboard: IBlackboard,
+  transactionCoordinator: TransactionCoordinator,
+): void {
+  const collectionField = schema[command.path];
+  if (!collectionField?.collection?.itemSchema) {
+    throw new Error(`COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`);
+  }
+
+  const index = command.index;
+  const itemSchema = collectionField.collection.itemSchema;
+  const removedPaths: string[] = [];
+
+  for (const fieldName of Object.keys(itemSchema)) {
+    const itemPath = `${command.path}[${index}].${fieldName}`;
+    removedPaths.push(itemPath);
+    dependencyGraph.unregister(itemPath);
+    compiledFields.delete(itemPath);
+    delete schema[itemPath];
+    blackboard.delete(itemPath);
+  }
+
+  expandCollectionWildcards(schema, dependencyGraph, command.path);
+
+  for (const path of removedPaths) {
+    transactionCoordinator.stageDeletion(path);
+  }
+}

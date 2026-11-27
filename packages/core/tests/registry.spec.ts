@@ -157,6 +157,12 @@ describe('FunctionRegistry', () => {
         expect(result).toEqual({ ok: true, value: -5 });
       });
 
+      it('should accept variadic arguments', () => {
+        const min = registry.get('MIN')!;
+        expect(min.arity).toBe('variadic');
+        expect(min.evaluate([9, 3, 7, 1])).toEqual({ ok: true, value: 1 });
+      });
+
       it('should return error for non-numbers', () => {
         const min = registry.get('MIN')!;
         const result = min.evaluate([1, 'two']);
@@ -181,6 +187,12 @@ describe('FunctionRegistry', () => {
         const result = max.evaluate([-5, -3]);
 
         expect(result).toEqual({ ok: true, value: -3 });
+      });
+
+      it('should accept variadic arguments', () => {
+        const max = registry.get('MAX')!;
+        expect(max.arity).toBe('variadic');
+        expect(max.evaluate([9, 3, 7, 1])).toEqual({ ok: true, value: 9 });
       });
     });
 

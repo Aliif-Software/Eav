@@ -1,9 +1,14 @@
-import { ErrorCode, CommandType } from '../constants';
+import { CommandType } from '../constants';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
 import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
 import { InMemoryBlackboard } from './blackboard';
+import {
+  executeAppendCollectionItem,
+  executeRemoveCollectionItem,
+  getNextCollectionIndex,
+} from './collection-runtime';
 import {
   IEavEngine,
   IExecutionEngine,
@@ -21,19 +26,41 @@ import {
   RemoveItemCommand,
   FunctionArity,
   FunctionCallback,
+  FieldExplanation,
+  ExportedEngineState,
+  IBlackboard,
 } from './model';
-import { IBlackboard } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
+import {
+  canonicalizeItemDependencies,
+  cloneCompiledField as cloneCompiledFieldHelper,
+  cloneField as cloneFieldHelper,
+  cloneSchema as cloneSchemaHelper,
+  cloneValueNode as cloneValueNodeHelper,
+  createReadOnlyBlackboardView,
+  resolveDependencyInSchema as resolveDependencyHelper,
+  validatePatchMetadataCommand,
+  validateSchemaDefinition,
+} from './schema-validator';
+import {
+  buildExportedState,
+  buildFieldExplanation,
+  existingCollectionIndices,
+  findDependents,
+  neededCollectionMaxIndex,
+  presentCollectionIndices,
+} from './state-io';
 import { TransactionCoordinator } from './transaction';
+import {
+  type CompiledField,
+  buildEvaluationContextForPath,
+  evaluateAllVisibility,
+  evaluateFieldVisibility,
+} from './visibility-runtime';
 
-interface CompiledField {
-  path: string;
-  field: EavField;
-  ruleAST?: ReturnType<Parser['parse']>;
-  dependencies: string[];
-}
+export type { CompiledField };
 
-interface EngineStateBackup {
+export interface EngineStateBackup {
   schema: EavSchema;
   compiledFields: Map<string, CompiledField>;
   dependencyGraph: DependencyGraph;
@@ -50,7 +77,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected plugins: EavPlugin[] = [];
   protected pluginContexts: Map<EavPlugin, EngineContext> = new Map();
 
-  // Rule engine components
   protected parser: Parser;
   protected evaluator: Evaluator;
   protected dependencyGraph: DependencyGraph;
@@ -58,7 +84,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected precisionPolicy: PrecisionPolicy | null = null;
   protected precisionEvaluator: PrecisionEvaluator | null = null;
 
-  // Track pending changes during transaction for recomputation
   protected pendingContext: Record<string, ValueNode> = {};
   protected pendingDeletedPaths = new Set<string>();
 
@@ -71,8 +96,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.parser = new Parser();
     this.evaluator = new Evaluator(this.functionRegistry);
     this.dependencyGraph = new DependencyGraph();
-
-    // Provide schema access to transaction coordinator for RESET operations
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
   }
 
@@ -87,33 +110,24 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.functionRegistry.registerFunction(name, arityOrEvaluate);
       return;
     }
-
     if (evaluate === undefined) {
       throw new Error(`Cannot register function "${name}": missing implementation`);
     }
-
     this.functionRegistry.registerFunction(name, arityOrEvaluate, evaluate);
   }
 
   compile(schema: EavSchema): void {
-    // Freeze function registry
     if (!this.functionRegistry.isFrozen()) {
       this.functionRegistry.freeze();
     }
-
-    // Clear previous state for recompile
     this.clearState();
-
-    // Validate and compile schema
     this.validateSchema(schema);
     this.schema = this.cloneSchema(schema);
 
-    // Compile each field
     for (const [path, field] of Object.entries(this.schema)) {
       this.compileField(path, field);
     }
 
-    // Check for cycles
     const cycles = this.dependencyGraph.detectCycles();
     if (cycles.length > 0) {
       throw new Error(
@@ -121,12 +135,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       );
     }
 
-    // Initialize computed values
     this.initializeComputedValues();
-
-    // Initialize precision policy if any field has precision
     this.initializePrecision();
-
     this.compiled = true;
   }
 
@@ -134,7 +144,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-
     return this.execute([command]);
   }
 
@@ -142,50 +151,34 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-
-    this.transactionCoordinator.begin();
-    this.pendingContext = {};
-    this.pendingDeletedPaths.clear();
-    const backup = this.createStateBackup();
-
-    try {
+    return this.runTransaction(() => {
       fn((cmd: ActionCommand) => {
         this.assertValidCommand(cmd);
         this.applyCommandWithRecomputation(cmd);
       });
-
-      const changeSet = this.transactionCoordinator.commit();
-      this.pendingContext = {};
-      this.pendingDeletedPaths.clear();
-      this.emit(changeSet);
-      return changeSet;
-    } catch (error) {
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.rollback();
-      }
-      this.restoreStateBackup(backup);
-      this.pendingContext = {};
-      this.pendingDeletedPaths.clear();
-      throw error;
-    }
+    });
   }
 
   execute(commands: ActionCommand[]): ChangeSet {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
+    return this.runTransaction(() => {
+      for (const command of commands) {
+        this.assertValidCommand(command);
+        this.applyCommandWithRecomputation(command);
+      }
+    });
+  }
 
+  private runTransaction(work: () => void): ChangeSet {
     this.transactionCoordinator.begin();
     this.pendingContext = {};
     this.pendingDeletedPaths.clear();
     const backup = this.createStateBackup();
 
     try {
-      for (const command of commands) {
-        this.assertValidCommand(command);
-        this.applyCommandWithRecomputation(command);
-      }
-
+      work();
       const changeSet = this.transactionCoordinator.commit();
       this.pendingContext = {};
       this.pendingDeletedPaths.clear();
@@ -211,7 +204,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (this.compiled) {
       console.warn('Registering plugin after compile() may miss initial state');
     }
-
     const context: EngineContext = {
       id: `plugin-${this.plugins.length}`,
       getState: (path: string) => this.blackboard.get(path),
@@ -225,7 +217,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         }
       },
     };
-
     this.plugins.push(plugin);
     this.pluginContexts.set(plugin, context);
     plugin.init(context);
@@ -244,27 +235,18 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected clearState(): void {
-    // Clear blackboard
-    const snapshot = this.blackboard.snapshot();
-    for (const path of Object.keys(snapshot)) {
+    for (const path of Object.keys(this.blackboard.snapshot())) {
       this.blackboard.delete(path);
     }
-
-    // Clear compiled fields and dependency graph (including static edges)
     this.compiledFields.clear();
-    this.dependencyGraph = new DependencyGraph(); // Create fresh graph
+    this.dependencyGraph = new DependencyGraph();
     this.pendingContext = {};
     this.pendingDeletedPaths.clear();
   }
 
   protected compileField(path: string, field: EavField, initializeValue: boolean = true): void {
-    const compiled: CompiledField = {
-      path,
-      field,
-      dependencies: [],
-    };
+    const compiled: CompiledField = { path, field, dependencies: [] };
 
-    // Parse rule if present
     if (field.rule) {
       const parseResult = this.parser.parse(field.rule);
       if (!parseResult.ok) {
@@ -277,60 +259,47 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         path,
         extractDependencies(parseResult.node),
       );
-
-      // Register in dependency graph
       this.dependencyGraph.register(path, compiled.dependencies);
     }
 
-    this.compiledFields.set(path, compiled);
+    if (field.visibility?.rule) {
+      const visibilityParse = this.parser.parse(field.visibility.rule);
+      if (!visibilityParse.ok) {
+        throw new Error(
+          `COMPILE_INVALID_SYNTAX: Failed to parse visibility at "${path}": ${visibilityParse.error.message}`,
+        );
+      }
+      compiled.visibilityAST = visibilityParse;
+    }
 
-    // Set initial value if provided and initialization is requested
+    this.compiledFields.set(path, compiled);
     if (initializeValue && field.value !== undefined) {
       this.blackboard.set(path, { kind: 'value', value: field.value });
     }
   }
 
   protected recompileField(path: string, field: EavField): void {
-    // Remove existing dependencies for this field
     this.dependencyGraph.unregister(path);
-
-    // Remove old compiled field
     this.compiledFields.delete(path);
-
-    // Recompile with new field definition without mutating blackboard directly
     this.compileField(path, field, false);
-
-    // Recompute the field
     if (field.rule && this.compiledFields.get(path)?.ruleAST?.ok) {
       this.recomputeField(path);
     }
   }
 
   protected initializeComputedValues(): void {
-    // Compute values for all fields with rules
-    const fieldsWithRules = Array.from(this.compiledFields.values()).filter((f) => f.ruleAST?.ok);
-
-    // Topological sort by dependencies
-    const paths = fieldsWithRules.map((f) => f.path);
-    const executionOrder = this.dependencyGraph.getExecutionPlan(paths);
-
-    for (const path of executionOrder) {
-      const compiled = this.compiledFields.get(path);
-      if (compiled?.ruleAST?.ok) {
+    const paths = Array.from(this.compiledFields.values())
+      .filter((f) => f.ruleAST?.ok)
+      .map((f) => f.path);
+    for (const path of this.dependencyGraph.getExecutionPlan(paths)) {
+      if (this.compiledFields.get(path)?.ruleAST?.ok) {
         this.recomputeField(path);
       }
     }
   }
 
   protected canonicalizeDependencies(path: string, dependencies: string[]): string[] {
-    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    if (!itemMatch) return dependencies;
-
-    const itemPrefix = itemMatch[1];
-    return dependencies.map((dep) => {
-      if (dep.includes('.') || dep.includes('[')) return dep;
-      return `${itemPrefix}.${dep}`;
-    });
+    return canonicalizeItemDependencies(path, dependencies);
   }
 
   protected initializePrecision(): void {
@@ -348,125 +317,77 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected applyCommandWithRecomputation(command: ActionCommand): void {
-    // Track pending change for context building
     if (command.type === CommandType.SetValue) {
-      this.pendingContext[command.path] = {
-        kind: 'value',
-        value: command.payload,
-      };
+      this.pendingContext[command.path] = { kind: 'value', value: command.payload };
     } else if (command.type === CommandType.PatchMetadata) {
-      // Recompile field with new metadata
       const existingField = this.schema[command.path] || {};
-      const newField: EavField = {
-        ...existingField,
-        ...command.payload,
-      };
-
-      // Update schema
+      const newField: EavField = { ...existingField, ...command.payload };
       this.schema[command.path] = newField;
-
-      // Recompile the field
       this.recompileField(command.path, newField);
 
-      // Update pending context if value changed
+      const cycles = this.dependencyGraph.detectCycles();
+      if (cycles.length > 0) {
+        throw new Error(
+          `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
+        );
+      }
+
       if (command.payload.value !== undefined) {
-        this.pendingContext[command.path] = {
-          kind: 'value',
-          value: command.payload.value,
-        };
+        this.pendingContext[command.path] = { kind: 'value', value: command.payload.value };
       }
     } else if (command.type === CommandType.AppendItem) {
       this.handleAppendItem(command);
-      // Recompute all fields that depend on this collection's wildcards
       this.recomputeCollectionDependents(command.path);
-      return; // handleAppendItem already stages in transaction
+      return;
     } else if (command.type === CommandType.RemoveItem) {
       this.handleRemoveItem(command);
-      // Recompute all fields that depend on this collection's wildcards
       this.recomputeCollectionDependents(command.path);
-      return; // handleRemoveItem already stages in transaction
+      return;
     } else if (command.type === CommandType.Delete) {
       this.transactionCoordinator.applyCommand(command);
       this.syncPendingTransactionState();
-      // Recompute fields that depend on the deleted path
       this.recomputeDependents(command.path);
       return;
     } else if (command.type === CommandType.Reset) {
       this.transactionCoordinator.applyCommand(command);
-      const affectedPaths = this.syncPendingTransactionState();
-      for (const path of affectedPaths) {
+      for (const path of this.syncPendingTransactionState()) {
         this.recomputeDependents(path);
       }
       return;
     }
 
-    // Apply the command to transaction
     this.transactionCoordinator.applyCommand(command);
-
-    // Recompute dependent fields
     if (command.type === CommandType.SetValue || command.type === CommandType.PatchMetadata) {
-      const changedPath = command.path;
-      this.recomputeDependents(changedPath);
+      this.recomputeDependents(command.path);
     }
   }
 
   protected recomputeCollectionDependents(collectionPath: string): void {
-    // Find all fields that depend on wildcards in this collection
-    const affectedPaths: string[] = [];
     const prefix = `${collectionPath}[`;
-
+    const affectedPaths: string[] = [];
     for (const [targetPath, compiled] of this.compiledFields) {
-      if (!compiled.ruleAST?.ok) continue;
-
-      const deps = compiled.dependencies;
-      const hasCollectionDep = deps.some((dep) => dep.startsWith(prefix));
-      if (hasCollectionDep) {
+      if (compiled.ruleAST?.ok && compiled.dependencies.some((dep) => dep.startsWith(prefix))) {
         affectedPaths.push(targetPath);
       }
     }
-
-    // Get execution plan and recompute
     if (affectedPaths.length > 0) {
-      const executionPlan = this.dependencyGraph.getExecutionPlan(affectedPaths);
-      for (const path of executionPlan) {
+      for (const path of this.dependencyGraph.getExecutionPlan(affectedPaths)) {
         this.recomputeField(path);
       }
     }
   }
 
   protected buildEvaluationContext(path: string): Record<string, ValueNode> {
-    const context: Record<string, ValueNode> = { ...this.blackboard.snapshot() };
-    for (const deletedPath of this.pendingDeletedPaths) {
-      delete context[deletedPath];
-    }
-    Object.assign(context, this.pendingContext);
-
-    // If this is a collection item field (e.g., Items[0].Total),
-    // add sibling field aliases so rules can reference them by short name
-    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    if (itemMatch) {
-      const itemPrefix = itemMatch[1]; // e.g., "Items[0]"
-      const siblingPrefix = `${itemPrefix}.`;
-
-      for (const [fullPath, node] of Object.entries(context)) {
-        if (fullPath.startsWith(siblingPrefix)) {
-          const shortName = fullPath.slice(siblingPrefix.length);
-          if (!context[shortName]) {
-            context[shortName] = node;
-          }
-        }
-      }
-    }
-
-    return context;
+    return buildEvaluationContextForPath(
+      path,
+      this.blackboard.snapshot(),
+      this.pendingContext,
+      this.pendingDeletedPaths,
+    );
   }
 
   protected recomputeDependents(changedPath: string): void {
-    // Get execution plan for changed path
-    const executionPlan = this.dependencyGraph.getExecutionPlan([changedPath]);
-
-    // Recompute each field in order
-    for (const path of executionPlan) {
+    for (const path of this.dependencyGraph.getExecutionPlan([changedPath])) {
       if (path !== changedPath) {
         this.recomputeField(path);
       }
@@ -477,50 +398,34 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const compiled = this.compiledFields.get(path);
     if (!compiled?.ruleAST?.ok) return;
 
-    // Build context from blackboard + pending changes + collection item aliases
     const context = this.buildEvaluationContext(path);
-
-    // Use precision-aware evaluator if configured
     const result = this.precisionEvaluator
       ? this.precisionEvaluator.evaluateWithPrecision(compiled.ruleAST.node, context)
       : this.evaluator.evaluate(compiled.ruleAST.node, context);
 
-    // Update pending context so subsequent recomputations see this value
-    if (result.ok) {
-      const node: ValueNode = { kind: 'value', value: result.value };
-      this.pendingContext[path] = node;
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.stageNode(path, node);
-      } else {
-        this.blackboard.set(path, node);
-      }
+    const node: ValueNode = result.ok
+      ? { kind: 'value', value: result.value }
+      : { kind: 'error', error: result.error };
+
+    this.pendingContext[path] = node;
+    if (this.transactionCoordinator.isActive()) {
+      this.transactionCoordinator.stageNode(path, node);
     } else {
-      const node: ValueNode = { kind: 'error', error: result.error };
-      this.pendingContext[path] = node;
-      if (this.transactionCoordinator.isActive()) {
-        this.transactionCoordinator.stageNode(path, node);
-      } else {
-        this.blackboard.set(path, node);
-      }
+      this.blackboard.set(path, node);
     }
   }
 
   protected createStateBackup(): EngineStateBackup {
-    const schemaCopy = this.cloneSchema(this.schema);
-
     const compiledFieldsCopy = new Map<string, CompiledField>();
     for (const [path, compiled] of this.compiledFields.entries()) {
       compiledFieldsCopy.set(path, this.cloneCompiledField(compiled));
     }
-
     const blackboardCopy: Record<string, ValueNode> = {};
-    const snapshot = this.blackboard.snapshot();
-    for (const [path, node] of Object.entries(snapshot)) {
+    for (const [path, node] of Object.entries(this.blackboard.snapshot())) {
       blackboardCopy[path] = { ...node };
     }
-
     return {
-      schema: schemaCopy,
+      schema: this.cloneSchema(this.schema),
       compiledFields: compiledFieldsCopy,
       dependencyGraph: this.dependencyGraph.clone(),
       blackboard: blackboardCopy,
@@ -528,19 +433,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected restoreStateBackup(backup: EngineStateBackup): void {
-    const restoredSchema: EavSchema = {};
-    for (const [path, field] of Object.entries(backup.schema)) {
-      restoredSchema[path] = this.cloneField(field);
-    }
-
     const restoredCompiledFields = new Map<string, CompiledField>();
     for (const [path, compiled] of backup.compiledFields.entries()) {
       restoredCompiledFields.set(path, this.cloneCompiledField(compiled));
     }
-
-    // Restore blackboard: delete excess, set/update from backup
-    const currentSnapshot = this.blackboard.snapshot();
-    for (const path of Object.keys(currentSnapshot)) {
+    for (const path of Object.keys(this.blackboard.snapshot())) {
       if (!(path in backup.blackboard)) {
         this.blackboard.delete(path);
       }
@@ -548,168 +445,58 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     for (const [path, node] of Object.entries(backup.blackboard)) {
       this.blackboard.set(path, { ...node });
     }
-
-    this.schema = restoredSchema;
+    this.schema = this.cloneSchema(backup.schema);
     this.compiledFields = restoredCompiledFields;
     this.dependencyGraph = backup.dependencyGraph.clone();
   }
 
   protected cloneCompiledField(compiled: CompiledField): CompiledField {
-    const copy: CompiledField = {
-      path: compiled.path,
-      field: this.cloneField(compiled.field),
-      dependencies: [...compiled.dependencies],
-    };
-
-    if (compiled.ruleAST !== undefined) {
-      copy.ruleAST = compiled.ruleAST;
-    }
-
-    return copy;
+    return cloneCompiledFieldHelper(compiled);
   }
 
   protected cloneSchema(schema: EavSchema): EavSchema {
-    const clone: EavSchema = {};
-    for (const [path, field] of Object.entries(schema)) {
-      clone[path] = this.cloneField(field);
-    }
-    return clone;
+    return cloneSchemaHelper(schema);
   }
 
   protected cloneField(field: EavField): EavField {
-    const clone: EavField = {
-      ...field,
-    };
-    if (field.validations) {
-      clone.validations = field.validations.map((validation) => ({ ...validation }));
-    }
-    if (field.visibility) {
-      clone.visibility = { ...field.visibility };
-    }
-    if (field.collection) {
-      clone.collection = {
-        itemSchema: this.cloneSchema(field.collection.itemSchema),
-      };
-    }
-    return clone;
+    return cloneFieldHelper(field);
   }
 
   protected cloneValueNode(node: ValueNode): ValueNode {
-    if (node.kind === 'value') {
-      return { kind: 'value', value: node.value };
-    }
-    return { kind: 'error', error: { ...node.error } };
+    return cloneValueNodeHelper(node);
   }
 
   protected syncPendingTransactionState(): string[] {
     const affectedPaths = new Set<string>();
-
     for (const [path, node] of this.transactionCoordinator.getPendingChanges()) {
       this.pendingContext[path] = node;
       this.pendingDeletedPaths.delete(path);
       affectedPaths.add(path);
     }
-
     for (const path of this.transactionCoordinator.getDeletedPaths()) {
       delete this.pendingContext[path];
       this.pendingDeletedPaths.add(path);
       affectedPaths.add(path);
     }
-
     return Array.from(affectedPaths);
   }
 
   protected validateSchema(schema: EavSchema): void {
-    const fieldPaths = new Set(Object.keys(schema));
-
-    for (const [path, field] of Object.entries(schema)) {
-      if (field.rule !== undefined) {
-        if (field.rule === '' || field.rule.trim() === '') {
-          throw new Error(`COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`);
-        }
-        const parseResult = this.parser.parse(field.rule);
-        if (!parseResult.ok) {
-          throw new Error(
-            `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
-          );
-        }
-        // Validate that all static identifiers in the rule reference existing fields
-        const deps = extractDependencies(parseResult.node);
-        for (const dep of deps) {
-          // Strip collection index brackets for wildcard matching: Items[0].Price → Items[*].Price
-          const normalizedDep = dep.replace(/\[\d+\]/g, '[*]');
-          if (
-            !fieldPaths.has(dep) &&
-            !fieldPaths.has(normalizedDep) &&
-            !this.resolveDependencyInSchema(dep, schema)
-          ) {
-            throw new Error(
-              `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,
-            );
-          }
-        }
-      }
-    }
+    validateSchemaDefinition(schema, this.parser, (dep, s) =>
+      this.resolveDependencyInSchema(dep, s),
+    );
   }
 
   protected resolveDependencyInSchema(dep: string, schema: EavSchema): boolean {
-    if (schema[dep]) return true;
-
-    let fields: Record<string, EavField> = schema;
-    const parts = dep.split('.');
-
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]!;
-      const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
-
-      if (collectionMatch) {
-        const collectionName = collectionMatch[1]!;
-        const collectionField = fields[collectionName];
-        if (!collectionField?.collection?.itemSchema) return false;
-        fields = collectionField.collection.itemSchema;
-        continue;
-      }
-
-      const field = fields[part];
-      if (!field) return false;
-      if (i === parts.length - 1) return true;
-
-      if (!field.collection?.itemSchema) return false;
-      fields = field.collection.itemSchema;
-    }
-
-    return true;
+    return resolveDependencyHelper(dep, schema);
   }
 
   protected validateCommand(command: ActionCommand): EvalError | null {
-    switch (command.type) {
-      case 'PATCH_METADATA':
-        return this.validatePatchMetadata(command);
-      default:
-        return null;
-    }
+    return command.type === 'PATCH_METADATA' ? this.validatePatchMetadata(command) : null;
   }
 
   protected validatePatchMetadata(command: PatchMetadataCommand): EvalError | null {
-    const { payload } = command;
-    if (payload.rule !== undefined) {
-      if (payload.rule === '' || payload.rule.trim() === '') {
-        return {
-          code: ErrorCode.CompileInvalidMetadata,
-          message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
-          path: command.path,
-        };
-      }
-      const parseResult = this.parser.parse(payload.rule);
-      if (!parseResult.ok) {
-        return {
-          code: ErrorCode.CompileInvalidMetadata,
-          message: `Invalid rule syntax: ${parseResult.error.message}`,
-          path: command.path,
-        };
-      }
-    }
-    return null;
+    return validatePatchMetadataCommand(command, this.parser);
   }
 
   protected assertValidCommand(command: ActionCommand): void {
@@ -719,38 +506,133 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
+  isFieldVisible(path: string): boolean {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    const field = this.schema[path];
+    const compiled = this.compiledFields.get(path);
+    if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
+      return !field?.visibility?.rule;
+    }
+    return evaluateFieldVisibility(
+      field,
+      compiled,
+      this.evaluator,
+      this.buildEvaluationContext(path),
+    );
+  }
+
   evaluateVisibility(): Record<string, boolean> {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
+    const baseContext = this.buildEvaluationContext('');
+    return evaluateAllVisibility(
+      this.schema,
+      this.compiledFields,
+      this.evaluator,
+      baseContext,
+      (path) => this.buildEvaluationContext(path),
+    );
+  }
 
-    const context = this.buildEvaluationContext('');
-    const result: Record<string, boolean> = {};
+  explain(path: string): FieldExplanation {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    const compiled = this.compiledFields.get(path);
+    const compiledList = Array.from(this.compiledFields.values()).map((c) => ({
+      path: c.path,
+      dependencies: c.dependencies,
+    }));
+    return buildFieldExplanation({
+      path,
+      field: this.schema[path],
+      dependencies: compiled?.dependencies ?? [],
+      dependents: findDependents(path, compiledList),
+      node: this.blackboard.get(path),
+      visible: this.isFieldVisible(path),
+    });
+  }
 
-    for (const [path, field] of Object.entries(this.schema)) {
-      if (!field.visibility?.rule) {
-        result[path] = true;
-        continue;
-      }
+  exportState(): ExportedEngineState {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    return buildExportedState(this.blackboard.snapshot());
+  }
 
-      const parseResult = this.parser.parse(field.visibility.rule);
-      if (!parseResult.ok) {
-        result[path] = false;
-        continue;
-      }
-
-      const evalResult = this.evaluator.evaluate(parseResult.node, context);
-      result[path] = evalResult.ok ? Boolean(evalResult.value) : false;
+  importState(state: ExportedEngineState): ChangeSet {
+    if (!this.compiled) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    if (state.version !== 1) {
+      throw new Error(
+        `Unsupported state version: ${String((state as { version: unknown }).version)}`,
+      );
     }
 
-    return result;
+    return this.batch((dispatch) => {
+      this.ensureCollectionStructureForState(state);
+
+      for (const [path, value] of Object.entries(state.values)) {
+        const field = this.schema[path];
+        if (field && !field.rule) {
+          dispatch({ type: CommandType.SetValue, path, payload: value, origin: 'SYSTEM' });
+        }
+      }
+
+      for (const [path, field] of Object.entries(this.schema)) {
+        if (field.rule || field.collection || /\[\d+\]\./.test(path)) continue;
+        if (!(path in state.values) && this.blackboard.get(path) !== undefined) {
+          if (field.value !== undefined) {
+            dispatch({ type: CommandType.SetValue, path, payload: field.value, origin: 'SYSTEM' });
+          } else {
+            dispatch({ type: CommandType.Delete, path, origin: 'SYSTEM' });
+          }
+        }
+      }
+
+      this.pruneCollectionsToState(state, dispatch);
+    });
+  }
+
+  protected ensureCollectionStructureForState(state: ExportedEngineState): void {
+    for (const [collectionPath, maxIndex] of neededCollectionMaxIndex(state)) {
+      if (!this.schema[collectionPath]?.collection) continue;
+      let appended = false;
+      while (getNextCollectionIndex(this.schema, collectionPath) <= maxIndex) {
+        this.handleAppendItem({ type: 'APPEND_ITEM', path: collectionPath, payload: {} });
+        appended = true;
+      }
+      if (appended) {
+        this.recomputeCollectionDependents(collectionPath);
+      }
+    }
+  }
+
+  protected pruneCollectionsToState(
+    state: ExportedEngineState,
+    dispatch: (cmd: ActionCommand) => void,
+  ): void {
+    const present = presentCollectionIndices(state);
+    for (const [path, field] of Object.entries(this.schema)) {
+      if (!field.collection) continue;
+      const keep = present.get(path) ?? new Set<number>();
+      const unique = existingCollectionIndices(this.schema, path).sort((a, b) => b - a);
+      for (const index of unique) {
+        if (!keep.has(index)) {
+          dispatch({ type: CommandType.RemoveItem, path, index, origin: 'SYSTEM' });
+        }
+      }
+    }
   }
 
   appendItem(collectionPath: string, overrides: Record<string, EngineValue> = {}): ChangeSet {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-
     return this.execute([{ type: 'APPEND_ITEM', path: collectionPath, payload: overrides }]);
   }
 
@@ -758,138 +640,31 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-
     return this.execute([{ type: 'REMOVE_ITEM', path: collectionPath, index }]);
   }
 
   protected handleAppendItem(command: AppendItemCommand): void {
-    const collectionField = this.schema[command.path];
-    if (!collectionField?.collection?.itemSchema) {
-      throw new Error(
-        `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
-      );
-    }
-
-    const nextIndex = this.getNextCollectionIndex(command.path);
-    const itemSchema = collectionField.collection.itemSchema;
-    const overrides = command.payload || {};
-
-    // Create new item fields
-    const newPaths: string[] = [];
-    for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
-      const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
-      const newValue = overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value;
-      const newField: EavField = { ...fieldDef };
-      if (newValue !== undefined) {
-        newField.value = newValue;
-      }
-
-      this.schema[itemPath] = newField;
-      this.compileField(itemPath, newField);
-      newPaths.push(itemPath);
-    }
-
-    // Expand wildcards for all affected paths
-    this.expandCollectionWildcards(command.path);
-
-    // Initialize computed values for new fields
-    for (const path of newPaths) {
-      const compiled = this.compiledFields.get(path);
-      if (compiled?.ruleAST?.ok) {
-        this.recomputeField(path);
-      }
-    }
-
-    // Stage new values in transaction
-    for (const path of newPaths) {
-      const node = this.blackboard.get(path);
-      if (node) {
-        this.transactionCoordinator.stageNode(path, node);
-      }
-    }
+    executeAppendCollectionItem(
+      command,
+      this.schema,
+      this.compiledFields,
+      this.dependencyGraph,
+      this.blackboard,
+      this.transactionCoordinator,
+      (p, f) => this.compileField(p, f),
+      (p) => this.recomputeField(p),
+    );
   }
 
   protected handleRemoveItem(command: RemoveItemCommand): void {
-    const collectionField = this.schema[command.path];
-    if (!collectionField?.collection?.itemSchema) {
-      throw new Error(
-        `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
-      );
-    }
-
-    const index = command.index;
-    const itemSchema = collectionField.collection.itemSchema;
-    const removedPaths: string[] = [];
-
-    // Remove all fields for this index
-    for (const fieldName of Object.keys(itemSchema)) {
-      const itemPath = `${command.path}[${index}].${fieldName}`;
-      removedPaths.push(itemPath);
-
-      // Unregister from dependency graph
-      this.dependencyGraph.unregister(itemPath);
-
-      // Remove from compiled fields and schema
-      this.compiledFields.delete(itemPath);
-      delete this.schema[itemPath];
-
-      // Remove from blackboard
-      this.blackboard.delete(itemPath);
-    }
-
-    // Re-expand wildcards to update dependency graph
-    this.expandCollectionWildcards(command.path);
-
-    // Stage deletions in transaction
-    for (const path of removedPaths) {
-      this.transactionCoordinator.stageDeletion(path);
-    }
-  }
-
-  protected getNextCollectionIndex(collectionPath: string): number {
-    const prefix = `${collectionPath}[`;
-    let maxIndex = -1;
-
-    for (const path of Object.keys(this.schema)) {
-      if (path.startsWith(prefix)) {
-        // Match the index part after the collection path, e.g., "Items[0].Price" -> "0"
-        const remainder = path.slice(prefix.length);
-        const match = remainder.match(/^(\d+)/);
-        if (match && match[1]) {
-          const idx = parseInt(match[1], 10);
-          if (idx > maxIndex) maxIndex = idx;
-        }
-      }
-    }
-
-    return maxIndex + 1;
-  }
-
-  protected expandCollectionWildcards(collectionPath: string): void {
-    const prefix = `${collectionPath}[`;
-
-    // Find all concrete paths in this collection
-    const concretePaths = new Set<string>();
-    for (const path of Object.keys(this.schema)) {
-      if (path.startsWith(prefix) && !path.includes('[*]')) {
-        concretePaths.add(path);
-      }
-    }
-
-    // Group by wildcard pattern (e.g., Items[*].Price)
-    const wildcardGroups = new Map<string, string[]>();
-    for (const path of concretePaths) {
-      const wildcardPath = path.replace(/\[\d+\]/, '[*]');
-      if (!wildcardGroups.has(wildcardPath)) {
-        wildcardGroups.set(wildcardPath, []);
-      }
-      wildcardGroups.get(wildcardPath)!.push(path);
-    }
-
-    // Expand each wildcard
-    for (const [wildcardPath, paths] of wildcardGroups) {
-      this.dependencyGraph.expandWildcard(wildcardPath, paths);
-    }
+    executeRemoveCollectionItem(
+      command,
+      this.schema,
+      this.compiledFields,
+      this.dependencyGraph,
+      this.blackboard,
+      this.transactionCoordinator,
+    );
   }
 
   protected emit(changeSet: ChangeSet): void {
@@ -907,25 +682,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   getBlackboard(): IBlackboard {
-    return {
-      get: (path: string) => {
-        const node = this.blackboard.get(path);
-        return node ? this.cloneValueNode(node) : undefined;
-      },
-      set: () => {
-        throw new Error('Blackboard is read-only through the public engine API');
-      },
-      delete: () => {
-        throw new Error('Blackboard is read-only through the public engine API');
-      },
-      snapshot: () => {
-        const snapshot: Record<string, ValueNode> = {};
-        for (const [path, node] of Object.entries(this.blackboard.snapshot())) {
-          snapshot[path] = this.cloneValueNode(node);
-        }
-        return Object.freeze(snapshot);
-      },
-    };
+    return createReadOnlyBlackboardView(this.blackboard, (node) => this.cloneValueNode(node));
   }
 
   getSchema(): EavSchema {

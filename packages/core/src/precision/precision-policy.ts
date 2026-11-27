@@ -1,10 +1,15 @@
 import { ErrorCode } from '../constants';
 import { PrecisionMode, EvalResult, EngineValue, ValueNode } from '../core/model';
+import type { ASTNode } from '../parser/ast';
 
 export interface IPrecisionPolicy {
   promotionEnabled: boolean;
   getResultPrecision(left: PrecisionMode, right: PrecisionMode): PrecisionMode | null;
   validateAssignment(target: PrecisionMode, value: PrecisionMode): boolean;
+}
+
+export interface IBaseEvaluator {
+  evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
 }
 
 export class PrecisionPolicy implements IPrecisionPolicy {
@@ -35,15 +40,13 @@ export class PrecisionPolicy implements IPrecisionPolicy {
 
 export class PrecisionEvaluator {
   constructor(
-    private baseEvaluator: {
-      evaluate(ast: any, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
-    },
+    private baseEvaluator: IBaseEvaluator,
     private precisionPolicy: IPrecisionPolicy,
     private getFieldPrecision: (path: string) => PrecisionMode | undefined,
   ) {}
 
   evaluateWithPrecision(
-    ast: any,
+    ast: ASTNode,
     context: Readonly<Record<string, ValueNode>>,
     leftPath?: string,
     rightPath?: string,
