@@ -5,6 +5,7 @@ export enum EavFieldType {
   Text = 'text',
   Number = 'number',
   Email = 'email',
+  Date = 'date',
   Computed = 'computed',
   Select = 'select',
   Textarea = 'textarea',
