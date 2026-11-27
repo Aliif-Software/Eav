@@ -10,3 +10,5 @@ export type {
   AsyncValidationRequest,
   AsyncValidationResponse,
 } from './async-validation';
+export { lintSchema } from './schema-linter';
+export type { SchemaLintIssue, SchemaLintResult, SchemaLintSeverity } from './schema-linter';

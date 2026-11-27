@@ -1,12 +1,22 @@
 import { CommandType } from '../constants';
-import { EavEngine } from '../core/engine';
-import { EavSchema, EavField, ActionCommand, ChangeSet, EngineValue } from '../core/model';
+import { EavEngine, type EngineStateBackup } from '../core/engine';
+import {
+  EavSchema,
+  EavField,
+  ActionCommand,
+  ChangeSet,
+  EngineValue,
+  RemoveItemCommand,
+  ValueNode,
+} from '../core/model';
+import type { ParseResult } from '../parser/ast';
 
 interface ValidationRule {
   path: string;
   rule: string;
   message: string;
   severity: 'error' | 'warning';
+  ast?: ParseResult;
 }
 
 export interface ValidationResult {
@@ -14,6 +24,10 @@ export interface ValidationResult {
   valid: boolean;
   errors: Array<{ message: string; rule: string }>;
   warnings: Array<{ message: string; rule: string }>;
+}
+
+interface ValidationStateBackup extends EngineStateBackup {
+  validationRules: Map<string, ValidationRule[]>;
 }
 
 export class EavEngineWithValidation extends EavEngine {
@@ -91,6 +105,16 @@ export class EavEngineWithValidation extends EavEngine {
     this.updateValidationRulesForPath(path, field);
   }
 
+  protected handleRemoveItem(command: RemoveItemCommand): void {
+    const itemSchema = this.schema[command.path]?.collection?.itemSchema;
+    super.handleRemoveItem(command);
+    if (itemSchema) {
+      for (const fieldName of Object.keys(itemSchema)) {
+        this.validationRules.delete(`${command.path}[${command.index}].${fieldName}`);
+      }
+    }
+  }
+
   protected applyCommandWithRecomputation(command: ActionCommand): void {
     super.applyCommandWithRecomputation(command);
 
@@ -103,7 +127,7 @@ export class EavEngineWithValidation extends EavEngine {
     }
   }
 
-  protected createStateBackup(): any {
+  protected createStateBackup(): ValidationStateBackup {
     const base = super.createStateBackup();
     return {
       ...base,
@@ -111,9 +135,9 @@ export class EavEngineWithValidation extends EavEngine {
     };
   }
 
-  protected restoreStateBackup(backup: any): void {
+  protected restoreStateBackup(backup: EngineStateBackup | ValidationStateBackup): void {
     super.restoreStateBackup(backup);
-    if (backup.validationRules) {
+    if ('validationRules' in backup && backup.validationRules) {
       this.validationRules = backup.validationRules;
     }
   }
@@ -144,12 +168,16 @@ export class EavEngineWithValidation extends EavEngine {
       return;
     }
 
-    const rules: ValidationRule[] = field.validations.map((v) => ({
-      path,
-      rule: v.rule,
-      message: v.message,
-      severity: v.severity ?? 'error',
-    }));
+    const rules: ValidationRule[] = field.validations.map((v) => {
+      const isBuiltin = v.rule === 'required' || v.rule === 'email';
+      return {
+        path,
+        rule: v.rule,
+        message: v.message,
+        severity: v.severity ?? 'error',
+        ...(isBuiltin ? {} : { ast: this.parser.parse(v.rule) }),
+      };
+    });
     this.validationRules.set(path, rules);
   }
 
@@ -186,30 +214,41 @@ export class EavEngineWithValidation extends EavEngine {
       return value !== undefined && value !== null && value !== '';
     }
 
-    // Parse and evaluate the rule as an EAV expression
-    const parseResult = this.parser.parse(rule.rule);
-    if (!parseResult.ok) {
-      console.error(`Invalid validation rule: ${rule.rule}`);
-      return true; // Fail open on parse error
+    if (rule.rule === 'email') {
+      if (value === undefined || value === null || value === '') return true;
+      if (typeof value !== 'string') return false;
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
     }
 
-    // Build context with current field value set
-    const context = {
-      ...this.blackboard.snapshot(),
-      ...this.pendingContext,
+    const parseResult = rule.ast ?? this.parser.parse(rule.rule);
+    if (!parseResult.ok) {
+      return false;
+    }
+
+    const context: Record<string, ValueNode> = {
+      ...this.buildEvaluationContext(rule.path),
     };
 
-    // If validating a specific field value (not yet committed), override in context
     if (value !== undefined) {
-      context[rule.path] = { kind: 'value' as const, value };
+      const valueNode: ValueNode = { kind: 'value', value };
+      context[rule.path] = valueNode;
+      context['value'] = valueNode;
+      const itemMatch = rule.path.match(/^(.*\[\d+\])\.(.+)$/);
+      if (itemMatch?.[2] && !(itemMatch[2] in this.schema)) {
+        context[itemMatch[2]] = valueNode;
+      }
+    } else {
+      const existing = context[rule.path];
+      if (existing?.kind === 'value') {
+        context['value'] = existing;
+      }
     }
 
     const result = this.evaluator.evaluate(parseResult.node, context);
     if (!result.ok) {
-      return true; // Fail open on evaluation error
+      return false;
     }
 
-    // Rule passes if result is truthy
     return Boolean(result.value);
   }
 
