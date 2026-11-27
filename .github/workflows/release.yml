@@ -1,0 +1,40 @@
+name: Release
+
+# Publishes @eav/* packages when a version tag is pushed (e.g. v0.1.0).
+# Requires repository secret NPM_TOKEN with publish rights.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.0.9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @eav/core run build
+      - run: pnpm run check
+      - name: Publish packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN not set — skipping npm publish (tag release still recorded)."
+            exit 0
+          fi
+          pnpm --filter @eav/core publish --access public --no-git-checks
+          pnpm --filter @eav/angular publish --access public --no-git-checks
+          pnpm --filter @eav/react publish --access public --no-git-checks
