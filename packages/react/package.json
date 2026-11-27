@@ -1,0 +1,67 @@
+{
+	"name": "@eav/react",
+	"version": "0.1.0",
+	"description": "Experimental 0.1 — React hooks and minimal UI components for @eav/core",
+	"main": "./dist/index.js",
+	"module": "./dist/index.mjs",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.mjs",
+			"require": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"scripts": {
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && ../core/node_modules/.bin/rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json",
+		"test": "vitest run --config vitest.config.ts",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
+		"lint": "oxlint src tests --import-plugin --node-plugin",
+		"lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
+		"format": "oxfmt --write src tests",
+		"format:check": "oxfmt --check src tests",
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
+	},
+	"keywords": [
+		"eav",
+		"react",
+		"hooks",
+		"forms",
+		"rules-engine"
+	],
+	"license": "MIT",
+	"dependencies": {
+		"@eav/core": "workspace:*"
+	},
+	"peerDependencies": {
+		"react": ">=18.0.0"
+	},
+	"devDependencies": {
+		"@types/node": "^25.6.0",
+		"@types/react": "^19.0.0",
+		"oxfmt": "^0.44.0",
+		"oxlint": "^1.59.0",
+		"react": "^19.0.0",
+		"typescript": "^6.0.2",
+		"vitest": "^4.1.4"
+	},
+	"engines": {
+		"node": ">=18.0.0"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/abdebek/Eav.git"
+	},
+	"bugs": {
+		"url": "https://github.com/abdebek/Eav/issues"
+	},
+	"homepage": "https://github.com/abdebek/Eav#readme",
+	"publishConfig": {
+		"access": "public",
+		"tag": "latest"
+	}
+}

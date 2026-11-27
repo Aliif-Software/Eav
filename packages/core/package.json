@@ -1,18 +1,17 @@
 {
 	"name": "@eav/core",
-	"version": "0.0.1",
-	"description": "Entity-Attribute-Value computation engine for complex forms with reactive rule evaluation",
+	"version": "0.1.0",
+	"description": "Experimental 0.1 — Entity-Attribute-Value computation engine for complex forms with reactive rule evaluation",
 	"main": "dist/index.js",
 	"module": "dist/index.mjs",
 	"types": "dist/index.d.ts",
 	"exports": {
-	  ".": {
-	    "types": "./dist/index.d.ts",
-	    "import": "./dist/index.mjs",
-	    "require": "./dist/index.js"
-	  }
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.mjs",
+			"require": "./dist/index.js"
+		}
 	},
-
 	"files": [
 		"dist",
 		"README.md"
@@ -22,7 +21,7 @@
 		"test": "tests"
 	},
 	"scripts": {
-		"build": "rolldown -c rolldown.config.cjs -m && pnpm run build:types",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && pnpm run build:types",
 		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
 		"build:fast": "rolldown -c rolldown.config.cjs",
 		"test": "vitest run --dir tests",
@@ -51,12 +50,12 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/yourorg/eav-engine.git"
+		"url": "https://github.com/abdebek/Eav.git"
 	},
 	"bugs": {
-		"url": "https://github.com/yourorg/eav-engine/issues"
+		"url": "https://github.com/abdebek/Eav/issues"
 	},
-	"homepage": "https://github.com/yourorg/eav-engine#readme",
+	"homepage": "https://github.com/abdebek/Eav#readme",
 	"type": "commonjs",
 	"engines": {
 		"node": ">=18.0.0"
@@ -68,5 +67,9 @@
 		"rolldown": "^1.0.0-rc.15",
 		"typescript": "^6.0.2",
 		"vitest": "^4.1.4"
+	},
+	"publishConfig": {
+		"access": "public",
+		"tag": "latest"
 	}
 }

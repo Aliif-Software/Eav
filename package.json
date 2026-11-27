@@ -3,15 +3,16 @@
   "private": true,
   "packageManager": "pnpm@11.0.9",
   "scripts": {
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm --filter @eav/core run build:types && pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "benchmark": "pnpm --filter @eav/core run benchmark",
     "build": "pnpm -r run build",
+    "verify:pack": "node scripts/verify-pack.mjs",
     "lint": "pnpm -r run lint",
     "lint:fix": "pnpm -r run lint:fix",
     "format": "pnpm -r run format",
     "format:check": "pnpm -r run format:check",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build && pnpm run verify:pack"
   },
   "devDependencies": {
     "@angular/cli": "21.2.8",

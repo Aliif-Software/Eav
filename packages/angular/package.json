@@ -1,23 +1,24 @@
 {
 	"name": "@eav/angular",
-	"version": "0.0.1",
-	"description": "Angular schema transform and adapter layer for EAV",
+	"version": "0.1.0",
+	"description": "Experimental 0.1 — Angular schema transform and adapter layer for EAV",
 	"main": "./dist/index.js",
+	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
 	"exports": {
 		".": {
 			"types": "./dist/index.d.ts",
-			"import": "./dist/index.js",
+			"import": "./dist/index.mjs",
 			"require": "./dist/index.js"
 		},
 		"./runtime": {
 			"types": "./dist/runtime.d.ts",
-			"import": "./dist/runtime.js",
+			"import": "./dist/runtime.mjs",
 			"require": "./dist/runtime.js"
 		},
 		"./schema-transform": {
 			"types": "./dist/schema-transform.d.ts",
-			"import": "./dist/schema-transform.js",
+			"import": "./dist/schema-transform.mjs",
 			"require": "./dist/schema-transform.js"
 		}
 	},
@@ -26,11 +27,11 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json",
 		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
-		"test": "vitest run --dir tests",
-		"test:watch": "vitest",
-		"typecheck": "pnpm --filter @eav/core run build:types && tsc -p tsconfig.json --noEmit",
+		"test": "vitest run --config vitest.config.ts",
+		"test:watch": "vitest --config vitest.config.ts",
+		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"lint": "oxlint src tests --import-plugin --node-plugin",
 		"lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
 		"format": "oxfmt --write src tests",
@@ -48,12 +49,12 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/yourorg/eav-engine.git"
+		"url": "https://github.com/abdebek/Eav.git"
 	},
 	"bugs": {
-		"url": "https://github.com/yourorg/eav-engine/issues"
+		"url": "https://github.com/abdebek/Eav/issues"
 	},
-	"homepage": "https://github.com/yourorg/eav-engine#readme",
+	"homepage": "https://github.com/abdebek/Eav#readme",
 	"engines": {
 		"node": ">=18.0.0"
 	},
@@ -84,5 +85,9 @@
 		"tailwindcss": "^4.2.2",
 		"typescript": "^6.0.2",
 		"vitest": "^4.1.4"
+	},
+	"publishConfig": {
+		"access": "public",
+		"tag": "latest"
 	}
 }
