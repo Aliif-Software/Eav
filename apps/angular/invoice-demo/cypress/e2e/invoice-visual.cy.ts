@@ -1,8 +1,8 @@
 /**
  * Invoice Demo — Visual Regression Tests
  *
- * Verifies UI structure, styling, and content without image snapshots.
- * Tests check CSS classes, computed styles, DOM structure, and text content.
+ * Verifies UI structure, styling, and content without image snapshots. Tests check CSS classes,
+ * computed styles, DOM structure, and text content.
  */
 describe('Invoice Demo — Visual', () => {
   beforeEach(() => {
@@ -80,7 +80,7 @@ describe('Invoice Demo — Visual', () => {
   describe('Field alignment', () => {
     it('reserves space for error messages so fields stay aligned', () => {
       cy.get('[data-cy="customerName-input"]').clear().blur();
-      cy.contains('Required').should('be.visible');
+      cy.contains('Customer name is required').should('be.visible');
 
       // All visible eav-field wrappers should have the same total height
       cy.get('eav-field').then(($fields) => {
@@ -120,38 +120,28 @@ describe('Invoice Demo — Visual', () => {
       cy.get('[data-cy="customerName-input"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
 
-      cy.contains('Please fix the highlighted errors before finalizing.').should(
-        'be.visible',
-      );
+      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
     });
 
     it('clears validation error when deleting the invalid item', () => {
       cy.get('[data-cy="add-item-btn"]').click();
       cy.get('[data-cy="items[0].description-input"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should(
-        'be.visible',
-      );
+      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
       // Delete the invalid item — error should disappear automatically.
       cy.get('tbody tr').first().find('button[title="Remove"]').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should(
-        'not.exist',
-      );
+      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });
 
     it('clears validation error automatically when fixing fields', () => {
       cy.get('[data-cy="customerName-input"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should(
-        'be.visible',
-      );
+      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
       // Fix the field — error should disappear without clicking Finalize again.
       cy.get('[data-cy="customerName-input"]').type('Fixed').blur();
-      cy.contains('Please fix the highlighted errors before finalizing.').should(
-        'not.exist',
-      );
+      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });
   });
 

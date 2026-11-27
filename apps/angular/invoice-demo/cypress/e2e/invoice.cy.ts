@@ -1,8 +1,8 @@
 /**
  * Invoice Demo — E2E Tests
  *
- * Runs against a live dev server at http://localhost:4200.
- * All selectors use [data-cy] attributes for resilience to style/class changes.
+ * Runs against a live dev server at http://localhost:4200. All selectors use [data-cy] attributes
+ * for resilience to style/class changes.
  */
 describe('Invoice Demo', () => {
   beforeEach(() => {
@@ -48,12 +48,19 @@ describe('Invoice Demo', () => {
       cy.contains('span.text-dim', /^Tax$/).siblings().should('contain', '8.00');
     });
 
-    it('shows the discount section when subtotal exceeds 1000', () => {
+    it('hides the discount section when subtotal is <= 1000 and shows it when subtotal exceeds 1000', () => {
+      cy.contains('Discount (').should('not.be.visible');
+
       cy.get('[data-cy="add-item-btn"]').click();
       cy.get('[data-cy="items[0].quantity-input"]').clear().type('1');
-      cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('1100').blur();
+      cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('500').blur();
+      cy.contains('Discount (').should('not.be.visible');
 
-      cy.contains('Discount').should('be.visible');
+      cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('1100').blur();
+      cy.contains('Discount (').should('be.visible');
+
+      cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('800').blur();
+      cy.contains('Discount (').should('not.be.visible');
     });
 
     it('removes an item and updates totals', () => {
@@ -71,12 +78,21 @@ describe('Invoice Demo', () => {
   describe('Validation', () => {
     it('shows required error when customer name is cleared and blurred', () => {
       cy.get('[data-cy="customerName-input"]').clear().blur();
-      cy.contains('Required').should('be.visible');
+      cy.contains('Customer name is required').should('be.visible');
     });
 
     it('shows email error for invalid email', () => {
       cy.get('[data-cy="customerEmail-input"]').clear().type('notanemail').blur();
-      cy.contains('Invalid email').should('be.visible');
+      cy.contains('Invalid email address').should('be.visible');
+    });
+
+    it('enforces strict value > 0 validation on line item quantity', () => {
+      cy.get('[data-cy="add-item-btn"]').click();
+      cy.get('[data-cy="items[0].quantity-input"]').clear().type('0').blur();
+      cy.contains('Quantity must be greater than 0').should('be.visible');
+
+      cy.get('[data-cy="items[0].quantity-input"]').clear().type('2').blur();
+      cy.contains('Quantity must be greater than 0').should('not.exist');
     });
   });
 });
