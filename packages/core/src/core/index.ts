@@ -9,3 +9,22 @@ export { FunctionRegistry } from './registry';
 export type { IFunctionRegistry } from './registry';
 export { allBuiltins } from './builtins';
 export { EavEngine } from './engine';
+export {
+  expandCollectionWildcards,
+  getNextCollectionIndex,
+  listCollectionIndices,
+} from './collection-runtime';
+export { EngineHistory } from './history';
+export type { EngineHistoryOptions } from './history';
+export { applyMigrations, ensureDefault, renamePath } from './migration';
+export type { MigrationResult, SchemaMigration } from './migration';
+export {
+  buildExportedState,
+  buildFieldExplanation,
+  existingCollectionIndices,
+  findDependents,
+  neededCollectionMaxIndex,
+  presentCollectionIndices,
+} from './state-io';
+export { evaluateAllVisibility, evaluateFieldVisibility } from './visibility-runtime';
+export type { CompiledField } from './visibility-runtime';
