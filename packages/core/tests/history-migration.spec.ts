@@ -130,4 +130,57 @@ describe('applyMigrations', () => {
     (result.state.values['list'] as string[]).push('c');
     expect(sourceArray).toEqual(['a', 'b']);
   });
+
+  it('automatically infers source version from state.schemaVersion and stamps target schemaVersion', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      version: '1.0',
+      fields: {
+        oldPrice: { type: 'number', value: 99 },
+      },
+    });
+    const exported = engine.exportState();
+    expect(exported.schemaVersion).toBe('1.0');
+
+    const migrated = applyMigrations(exported, { price: { value: 0 } }, '2.0', [
+      {
+        from: '1.0',
+        to: '2.0',
+        migrate: (s) => renamePath(s, 'oldPrice', 'price'),
+      },
+    ]);
+    expect(migrated.from).toBe('1.0');
+    expect(migrated.to).toBe('2.0');
+    expect(migrated.state.schemaVersion).toBe('2.0');
+    expect(migrated.state.values['price']).toBe(99);
+    engine.destroy();
+  });
+
+  it('invokes EavPlugin onCompile, beforeCommand, and afterTransaction hooks', () => {
+    const engine = new EavEngine();
+    const events: string[] = [];
+
+    engine.registerPlugin({
+      name: 'audit-plugin',
+      init: () => events.push('init'),
+      onCompile: () => events.push('onCompile'),
+      beforeCommand: (cmd) => {
+        events.push(`before:${cmd.type}:${cmd.path}`);
+        if (cmd.type === 'SET_VALUE' && typeof cmd.payload === 'number') {
+          return { ...cmd, payload: cmd.payload * 10 };
+        }
+      },
+      afterTransaction: (cs) => {
+        events.push(`after:${Object.keys(cs.changes).join(',')}`);
+      },
+      onDestroy: () => events.push('onDestroy'),
+    });
+
+    engine.compile({ a: { value: 1 } });
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 3, origin: 'USER' });
+    expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
+    engine.destroy();
+
+    expect(events).toEqual(['init', 'onCompile', 'before:SET_VALUE:a', 'after:a', 'onDestroy']);
+  });
 });

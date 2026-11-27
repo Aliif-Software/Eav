@@ -3,6 +3,12 @@ import { DependencyGraph, extractDependencies } from '../graph/dependency-graph'
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
 import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
+import {
+  type AuthoringSchema,
+  type SchemaTransformOptions,
+  SchemaTransform,
+  isAuthoringSchema,
+} from '../schema';
 import { InMemoryBlackboard } from './blackboard';
 import {
   executeAppendCollectionItem,
@@ -16,6 +22,7 @@ import {
   EavField,
   ActionCommand,
   ChangeSet,
+  CompileOptions,
   EngineContext,
   EavPlugin,
   ValueNode,
@@ -72,6 +79,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected transactionCoordinator: TransactionCoordinator;
   protected functionRegistry: IFunctionRegistry;
   protected schema: EavSchema = {};
+  protected schemaVersion: string | undefined = undefined;
   protected compiled = false;
   protected listeners: Set<(cs: ChangeSet) => void> = new Set();
   protected plugins: EavPlugin[] = [];
@@ -116,11 +124,26 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.functionRegistry.registerFunction(name, arityOrEvaluate, evaluate);
   }
 
-  compile(schema: EavSchema): void {
+  compile(
+    schemaInput: EavSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+  ): void {
     if (!this.functionRegistry.isFrozen()) {
       this.functionRegistry.freeze();
     }
     this.clearState();
+
+    let schema: EavSchema;
+    if (isAuthoringSchema(schemaInput)) {
+      const tx = new SchemaTransform(options);
+      const res = tx.transform(schemaInput);
+      schema = res.coreSchema;
+      this.schemaVersion = options?.schemaVersion ?? res.schemaVersion;
+    } else {
+      schema = schemaInput;
+      this.schemaVersion = options?.schemaVersion;
+    }
+
     this.validateSchema(schema);
     this.schema = this.cloneSchema(schema);
 
@@ -138,6 +161,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.initializeComputedValues();
     this.initializePrecision();
     this.compiled = true;
+
+    for (const plugin of this.plugins) {
+      const ctx = this.pluginContexts.get(plugin);
+      if (ctx && plugin.onCompile) {
+        plugin.onCompile(this.getSchema(), ctx);
+      }
+    }
   }
 
   dispatch(command: ActionCommand): ChangeSet {
@@ -153,8 +183,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     return this.runTransaction(() => {
       fn((cmd: ActionCommand) => {
-        this.assertValidCommand(cmd);
-        this.applyCommandWithRecomputation(cmd);
+        const effectiveCmd = this.runBeforeCommandHooks(cmd);
+        this.assertValidCommand(effectiveCmd);
+        this.applyCommandWithRecomputation(effectiveCmd);
       });
     });
   }
@@ -165,10 +196,25 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     return this.runTransaction(() => {
       for (const command of commands) {
-        this.assertValidCommand(command);
-        this.applyCommandWithRecomputation(command);
+        const effectiveCmd = this.runBeforeCommandHooks(command);
+        this.assertValidCommand(effectiveCmd);
+        this.applyCommandWithRecomputation(effectiveCmd);
       }
     });
+  }
+
+  protected runBeforeCommandHooks(command: ActionCommand): ActionCommand {
+    let current = command;
+    for (const plugin of this.plugins) {
+      if (!plugin.beforeCommand) continue;
+      const ctx = this.pluginContexts.get(plugin);
+      if (!ctx) continue;
+      const modified = plugin.beforeCommand(current, ctx);
+      if (modified) {
+        current = modified;
+      }
+    }
+    return current;
   }
 
   private runTransaction(work: () => void): ChangeSet {
@@ -231,6 +277,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.listeners.clear();
     this.compiled = false;
     this.schema = {};
+    this.schemaVersion = undefined;
     this.clearState();
   }
 
@@ -560,7 +607,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-    return buildExportedState(this.blackboard.snapshot());
+    return buildExportedState(this.blackboard.snapshot(), this.schemaVersion);
   }
 
   importState(state: ExportedEngineState): ChangeSet {
@@ -668,6 +715,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected emit(changeSet: ChangeSet): void {
+    for (const plugin of this.plugins) {
+      if (!plugin.afterTransaction) continue;
+      const ctx = this.pluginContexts.get(plugin);
+      if (!ctx) continue;
+      try {
+        plugin.afterTransaction(changeSet, ctx);
+      } catch (error) {
+        console.error('Plugin afterTransaction error:', error);
+      }
+    }
     for (const listener of this.listeners) {
       try {
         listener(changeSet);
@@ -687,6 +744,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   getSchema(): EavSchema {
     return this.cloneSchema(this.schema);
+  }
+
+  getSchemaVersion(): string | undefined {
+    return this.schemaVersion;
   }
 
   getFunctionRegistry(): IFunctionRegistry {

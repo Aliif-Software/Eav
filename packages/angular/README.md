@@ -15,8 +15,8 @@ pnpm add @eav/angular @eav/core
 
 | Import | Contents |
 |--------|----------|
-| `@eav/angular` | Schema transform only (safe outside Angular apps) |
-| `@eav/angular/runtime` | Services, components, directives, invoice demo |
+| `@eav/angular` | Schema transform re-exports (`SchemaTransform`, `NgEavSchema`) |
+| `@eav/angular/runtime` | Services, pluggable field registry (`provideEavFieldRenderers`), components, directives |
 
 ## Critical: dependency injection
 

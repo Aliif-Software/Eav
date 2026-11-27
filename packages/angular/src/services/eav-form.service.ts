@@ -72,7 +72,7 @@ export class EavFormService implements OnDestroy {
     this.fieldPathMap = result.pathMaps.toCanonical;
 
     if (!this.engineService.isCompiled() || this.compiledSchema !== schema) {
-      this.engineService.compile(result.coreSchema);
+      this.engineService.compile(result.coreSchema, { schemaVersion: result.schemaVersion });
       this.compiledSchema = schema;
     }
 

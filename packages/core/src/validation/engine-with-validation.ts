@@ -5,11 +5,20 @@ import {
   EavField,
   ActionCommand,
   ChangeSet,
+  CompileOptions,
   EngineValue,
+  IBlackboard,
   RemoveItemCommand,
   ValueNode,
 } from '../core/model';
+import type { IFunctionRegistry } from '../core/registry';
 import type { ParseResult } from '../parser/ast';
+import type { AuthoringSchema, SchemaTransformOptions } from '../schema';
+
+export type CustomValidatorFn = (
+  value: EngineValue | undefined,
+  context: { path: string; engine: EavEngineWithValidation },
+) => boolean;
 
 interface ValidationRule {
   path: string;
@@ -33,9 +42,39 @@ interface ValidationStateBackup extends EngineStateBackup {
 export class EavEngineWithValidation extends EavEngine {
   private validationRules: Map<string, ValidationRule[]> = new Map();
   private validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
+  private customValidators: Map<string, CustomValidatorFn> = new Map();
 
-  compile(schema: EavSchema): void {
-    super.compile(schema);
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
+    super(blackboard, registry);
+    this.registerValidator(
+      'required',
+      (value) => value !== undefined && value !== null && value !== '',
+    );
+    this.registerValidator('email', (value) => {
+      if (value === undefined || value === null || value === '') return true;
+      if (typeof value !== 'string') return false;
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    });
+  }
+
+  /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
+  registerValidator(name: string, validate: CustomValidatorFn): void {
+    const key = name.trim();
+    if (!key) {
+      throw new Error('Validator name cannot be empty');
+    }
+    this.customValidators.set(key, validate);
+  }
+
+  hasValidator(name: string): boolean {
+    return this.customValidators.has(name.trim());
+  }
+
+  compile(
+    schema: EavSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+  ): void {
+    super.compile(schema, options);
     this.initializeValidationRules();
   }
 
@@ -169,13 +208,13 @@ export class EavEngineWithValidation extends EavEngine {
     }
 
     const rules: ValidationRule[] = field.validations.map((v) => {
-      const isBuiltin = v.rule === 'required' || v.rule === 'email';
+      const isNamedValidator = this.customValidators.has(v.rule.trim());
       return {
         path,
         rule: v.rule,
         message: v.message,
         severity: v.severity ?? 'error',
-        ...(isBuiltin ? {} : { ast: this.parser.parse(v.rule) }),
+        ...(isNamedValidator ? {} : { ast: this.parser.parse(v.rule) }),
       };
     });
     this.validationRules.set(path, rules);
@@ -210,14 +249,9 @@ export class EavEngineWithValidation extends EavEngine {
   }
 
   private evaluateValidationRule(rule: ValidationRule, value: EngineValue | undefined): boolean {
-    if (rule.rule === 'required') {
-      return value !== undefined && value !== null && value !== '';
-    }
-
-    if (rule.rule === 'email') {
-      if (value === undefined || value === null || value === '') return true;
-      if (typeof value !== 'string') return false;
-      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    const customValidator = this.customValidators.get(rule.rule.trim());
+    if (customValidator) {
+      return customValidator(value, { path: rule.path, engine: this });
     }
 
     const parseResult = rule.ast ?? this.parser.parse(rule.rule);

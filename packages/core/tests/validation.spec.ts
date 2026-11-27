@@ -72,6 +72,26 @@ describe('EavEngineWithValidation', () => {
       expect(engine.validateField('email').valid).toBe(true);
     });
 
+    it('should support pluggable custom validators via registerValidator', () => {
+      engine.registerValidator('iban', (value) => {
+        return typeof value === 'string' && /^DE\d{4}$/.test(value);
+      });
+
+      engine.compile({
+        account: {
+          value: 'INVALID',
+          validations: [{ rule: 'iban', message: 'Invalid IBAN' }],
+        },
+      });
+
+      expect(engine.hasValidator('iban')).toBe(true);
+      expect(engine.validateField('account').valid).toBe(false);
+      expect(engine.validateField('account').errors[0]?.message).toBe('Invalid IBAN');
+
+      engine.dispatch({ type: 'SET_VALUE', path: 'account', payload: 'DE1234', origin: 'USER' });
+      expect(engine.validateField('account').valid).toBe(true);
+    });
+
     it('should fail validation when rule evaluates to false', () => {
       const schema: EavSchema = {
         Price: {

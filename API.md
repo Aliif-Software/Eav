@@ -12,7 +12,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
 
   registerFunction(name: string, evaluate: FunctionCallback): void
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
-  compile(schema: EavSchema): void
+  compile(schema: EavSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
@@ -22,6 +22,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
 
   getBlackboard(): IBlackboard
   getSchema(): EavSchema
+  getSchemaVersion(): string | undefined
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
   evaluateVisibility(): Record<string, boolean>
@@ -38,10 +39,12 @@ Custom functions must be registered **before** `compile()` (registry freezes at 
 
 ### `EavEngineWithValidation`
 
-Extends `EavEngine` with schema validation rules, email/required helpers, and the `value` alias in expressions.
+Extends `EavEngine` with schema validation rules, pluggable named validators (`registerValidator`), and the `value` alias in expressions.
 
 ```typescript
 class EavEngineWithValidation extends EavEngine {
+  registerValidator(name: string, validate: CustomValidatorFn): void
+  hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
   validateAll(): ValidationResult[]
@@ -54,8 +57,9 @@ Validation rule forms:
 
 | Rule | Behavior |
 |------|----------|
-| `required` | Non-empty value |
-| `email` | Practical email shape when non-empty |
+| `required` | Non-empty value (built-in registered validator) |
+| `email` | Practical email shape when non-empty (built-in registered validator) |
+| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => ...)` |
 | Expression | EAV expression; `value` aliases the field under validation (e.g. `value > 0`) |
 
 ### `AsyncValidationService`
@@ -125,6 +129,7 @@ interface FieldExplanation {
 
 interface ExportedEngineState {
   version: 1;
+  schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
 }
@@ -138,6 +143,9 @@ interface ExportedEngineState {
 interface EavPlugin {
   name?: string;
   init(ctx: EngineContext): void;
+  onCompile?(schema: EavSchema, ctx: EngineContext): void;
+  beforeCommand?(command: ActionCommand, ctx: EngineContext): ActionCommand | void;
+  afterTransaction?(changeSet: ChangeSet, ctx: EngineContext): void;
   onDestroy(): void;
 }
 ```

@@ -1,5 +1,6 @@
 import { Component } from '@angular/core';
-import { InvoiceDemoComponent } from '@eav/angular/runtime';
+
+import { InvoiceDemoComponent } from './demo/invoice-demo.component';
 
 @Component({
   selector: 'app-root',

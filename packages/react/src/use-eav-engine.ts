@@ -1,18 +1,48 @@
 import {
   ActionCommand,
+  AuthoringField,
+  AuthoringSchema,
   ChangeSet,
+  CompileOptions,
+  CustomValidatorFn,
   EavEngineWithValidation,
+  EavPlugin,
   EavSchema,
   EngineValue,
   ExportedEngineState,
   FieldExplanation,
+  SchemaTransform,
+  SchemaTransformOptions,
   ValidationResult,
+  isAuthoringSchema,
 } from '@eav/core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+const engineVersions = new WeakMap<EavEngineWithValidation, number>();
+const lastEngineChangeSets = new WeakMap<EavEngineWithValidation, ChangeSet>();
+
+function bumpEngineVersion(engine: EavEngineWithValidation, cs?: ChangeSet): void {
+  if (cs) {
+    if (lastEngineChangeSets.get(engine) === cs) {
+      return;
+    }
+    lastEngineChangeSets.set(engine, cs);
+  }
+  const prev = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
+  engineVersions.set(engine, prev + 1);
+}
+
 export interface UseEavEngineResult {
   compiled: boolean;
-  compile: (schema: EavSchema) => void;
+  schemaVersion: string | undefined;
+  uiSchema: AuthoringSchema | undefined;
+  resolveUiField: (path: string) => AuthoringField | undefined;
+  compile: (
+    schema: EavSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+  ) => void;
+  registerValidator: (name: string, validate: CustomValidatorFn) => void;
+  registerPlugin: (plugin: EavPlugin) => void;
   dispatch: (command: ActionCommand) => ChangeSet;
   setValue: (path: string, value: EngineValue) => void;
   batch: (fn: (dispatch: (cmd: ActionCommand) => void) => void) => ChangeSet;
@@ -29,39 +59,62 @@ export interface UseEavEngineResult {
   engine: EavEngineWithValidation;
 }
 
-const engineVersions = new WeakMap<EavEngineWithValidation, number>();
-const lastEngineChangeSets = new WeakMap<EavEngineWithValidation, ChangeSet>();
+function lookupUiField(
+  schema: AuthoringSchema | undefined,
+  path: string,
+): AuthoringField | undefined {
+  if (!schema) return undefined;
+  const normalizedPath = path.replace(/\[\d+\]/g, '');
+  const parts = normalizedPath.split('.');
+  let current: AuthoringField | undefined;
+  let currentFields = schema.fields;
 
-function bumpEngineVersion(engine: EavEngineWithValidation, cs?: ChangeSet): void {
-  if (cs) {
-    if (lastEngineChangeSets.get(engine) === cs) {
-      return;
+  for (const part of parts) {
+    current = currentFields[part];
+    if (!current) return undefined;
+    if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
+      currentFields = current.collection.itemSchema.fields;
+    } else if (current.fields) {
+      currentFields = current.fields;
     }
-    lastEngineChangeSets.set(engine, cs);
   }
-  const current = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
-  engineVersions.set(engine, current + 1);
+  return current;
 }
 
 /**
- * Thin React hook around EavEngineWithValidation. One engine instance per hook call — place at form
- * root.
+ * Thin React hook around EavEngineWithValidation. Supports both flat EavSchema and versioned
+ * AuthoringSchema. One engine instance per hook call — place at form root.
  */
-export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
+export function useEavEngine(
+  initialSchema?: EavSchema | AuthoringSchema,
+  options?: CompileOptions & SchemaTransformOptions,
+): UseEavEngineResult {
   const engineRef = useRef<EavEngineWithValidation | null>(null);
-  if (!engineRef.current) {
-    const instance = new EavEngineWithValidation();
-    if (initialSchema) {
-      instance.compile(initialSchema);
-      engineVersions.set(instance, 1);
-    }
-    engineRef.current = instance;
-  }
-  const engine = engineRef.current;
-
-  const lastSchemaRef = useRef<EavSchema | undefined>(initialSchema);
+  const lastSchemaRef = useRef<EavSchema | AuthoringSchema | undefined>(initialSchema);
+  const lastOptionsRef = useRef<(CompileOptions & SchemaTransformOptions) | undefined>(options);
+  const uiSchemaRef = useRef<AuthoringSchema | undefined>(undefined);
   const lastStateRef = useRef<ExportedEngineState | null>(null);
   const destroyedRef = useRef(false);
+
+  if (!engineRef.current) {
+    const eng = new EavEngineWithValidation();
+    if (initialSchema) {
+      if (isAuthoringSchema(initialSchema)) {
+        const res = new SchemaTransform(options).transform(initialSchema);
+        uiSchemaRef.current = res.uiSchema;
+        eng.compile(res.coreSchema, {
+          ...options,
+          schemaVersion: options?.schemaVersion ?? res.schemaVersion,
+        });
+      } else {
+        uiSchemaRef.current = undefined;
+        eng.compile(initialSchema, options);
+      }
+      bumpEngineVersion(eng);
+    }
+    engineRef.current = eng;
+  }
+  const engine = engineRef.current;
 
   const [version, setVersion] = useState(0);
   const [changeSet, setChangeSet] = useState<ChangeSet | null>(null);
@@ -73,7 +126,17 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
     if (destroyedRef.current) {
       destroyedRef.current = false;
       if (lastSchemaRef.current && !engine.isCompiled()) {
-        engine.compile(lastSchemaRef.current);
+        if (isAuthoringSchema(lastSchemaRef.current)) {
+          const res = new SchemaTransform(lastOptionsRef.current).transform(lastSchemaRef.current);
+          uiSchemaRef.current = res.uiSchema;
+          engine.compile(res.coreSchema, {
+            ...lastOptionsRef.current,
+            schemaVersion: lastOptionsRef.current?.schemaVersion ?? res.schemaVersion,
+          });
+        } else {
+          uiSchemaRef.current = undefined;
+          engine.compile(lastSchemaRef.current, lastOptionsRef.current);
+        }
         if (lastStateRef.current) {
           engine.importState(lastStateRef.current);
         }
@@ -81,6 +144,21 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
         setValidations(engine.validateAll());
         setVersion((v) => v + 1);
       }
+    } else if (lastSchemaRef.current && !engine.isCompiled()) {
+      if (isAuthoringSchema(lastSchemaRef.current)) {
+        const res = new SchemaTransform(lastOptionsRef.current).transform(lastSchemaRef.current);
+        uiSchemaRef.current = res.uiSchema;
+        engine.compile(res.coreSchema, {
+          ...lastOptionsRef.current,
+          schemaVersion: lastOptionsRef.current?.schemaVersion ?? res.schemaVersion,
+        });
+      } else {
+        uiSchemaRef.current = undefined;
+        engine.compile(lastSchemaRef.current, lastOptionsRef.current);
+      }
+      bumpEngineVersion(engine);
+      setValidations(engine.validateAll());
+      setVersion((v) => v + 1);
     }
 
     const unsub = engine.subscribe((cs) => {
@@ -103,27 +181,50 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
     };
   }, [engine]);
 
-  useEffect(() => {
-    if (initialSchema && !engine.isCompiled() && !destroyedRef.current) {
-      lastSchemaRef.current = initialSchema;
-      engine.compile(initialSchema);
-      bumpEngineVersion(engine);
-      setValidations(engine.validateAll());
-      setVersion((v) => v + 1);
-    }
-  }, [engine, initialSchema]);
-
   const compile = useCallback(
-    (schema: EavSchema) => {
+    (
+      schema: EavSchema | AuthoringSchema,
+      compileOpts?: CompileOptions & SchemaTransformOptions,
+    ) => {
       lastSchemaRef.current = schema;
+      lastOptionsRef.current = compileOpts;
       lastStateRef.current = null;
-      engine.compile(schema);
+      destroyedRef.current = false;
+      if (isAuthoringSchema(schema)) {
+        const res = new SchemaTransform(compileOpts).transform(schema);
+        uiSchemaRef.current = res.uiSchema;
+        engine.compile(res.coreSchema, {
+          ...compileOpts,
+          schemaVersion: compileOpts?.schemaVersion ?? res.schemaVersion,
+        });
+      } else {
+        uiSchemaRef.current = undefined;
+        engine.compile(schema, compileOpts);
+      }
       bumpEngineVersion(engine);
       setValidations(engine.validateAll());
       setVersion((v) => v + 1);
     },
     [engine],
   );
+
+  const registerValidator = useCallback(
+    (name: string, validate: CustomValidatorFn) => {
+      engine.registerValidator(name, validate);
+    },
+    [engine],
+  );
+
+  const registerPlugin = useCallback(
+    (plugin: EavPlugin) => {
+      engine.registerPlugin(plugin);
+    },
+    [engine],
+  );
+
+  const resolveUiField = useCallback((path: string): AuthoringField | undefined => {
+    return lookupUiField(uiSchemaRef.current, path);
+  }, []);
 
   const dispatch = useCallback((command: ActionCommand) => engine.dispatch(command), [engine]);
 
@@ -147,22 +248,6 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
     [engine],
   );
 
-  const explain = useCallback((path: string) => engine.explain(path), [engine]);
-  const exportState = useCallback(() => engine.exportState(), [engine]);
-  const importState = useCallback(
-    (state: ExportedEngineState) => engine.importState(state),
-    [engine],
-  );
-  const appendItem = useCallback(
-    (path: string, overrides?: Record<string, EngineValue>) => engine.appendItem(path, overrides),
-    [engine],
-  );
-  const removeItem = useCallback(
-    (path: string, index: number) => engine.removeItem(path, index),
-    [engine],
-  );
-
-  // version forces re-read of snapshot/visibility after changes
   const snapshot = useMemo(() => {
     void version;
     if (!engine.isCompiled()) return {};
@@ -177,7 +262,12 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
 
   return {
     compiled: engine.isCompiled(),
+    schemaVersion: engine.getSchemaVersion(),
+    uiSchema: uiSchemaRef.current,
+    resolveUiField,
     compile,
+    registerValidator,
+    registerPlugin,
     dispatch,
     setValue,
     batch,
@@ -186,11 +276,11 @@ export function useEavEngine(initialSchema?: EavSchema): UseEavEngineResult {
     changeSet,
     visibility,
     validations,
-    explain,
-    exportState,
-    importState,
-    appendItem,
-    removeItem,
+    explain: (path: string) => engine.explain(path),
+    exportState: () => engine.exportState(),
+    importState: (state: ExportedEngineState) => engine.importState(state),
+    appendItem: (path, overrides) => engine.appendItem(path, overrides),
+    removeItem: (path, index) => engine.removeItem(path, index),
     engine,
   };
 }

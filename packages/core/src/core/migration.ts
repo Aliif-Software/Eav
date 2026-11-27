@@ -20,18 +20,44 @@ export interface MigrationResult {
 }
 
 /**
- * Apply an ordered chain of migrations from `fromVersion` until `toVersion`. Throws if a step is
- * missing.
+ * Apply an ordered chain of migrations from `fromVersion` (or `state.schemaVersion`) until
+ * `toVersion`. Throws if a step is missing.
  */
+export function applyMigrations(
+  state: ExportedEngineState,
+  schema: EavSchema,
+  toVersion: string,
+  migrations: SchemaMigration[],
+): MigrationResult;
 export function applyMigrations(
   state: ExportedEngineState,
   schema: EavSchema,
   fromVersion: string,
   toVersion: string,
   migrations: SchemaMigration[],
+): MigrationResult;
+export function applyMigrations(
+  state: ExportedEngineState,
+  schema: EavSchema,
+  fromOrToVersion: string,
+  toVersionOrMigrations: string | SchemaMigration[],
+  maybeMigrations?: SchemaMigration[],
 ): MigrationResult {
+  const isFourArg = Array.isArray(toVersionOrMigrations);
+  const fromVersion = isFourArg ? state.schemaVersion : fromOrToVersion;
+  const toVersion = isFourArg ? fromOrToVersion : (toVersionOrMigrations as string);
+  const migrations = isFourArg ? toVersionOrMigrations : (maybeMigrations ?? []);
+
+  if (!fromVersion) {
+    throw new Error(
+      'Cannot infer migration source version: state.schemaVersion is undefined and fromVersion was not provided',
+    );
+  }
+
   if (fromVersion === toVersion) {
-    return { from: fromVersion, to: toVersion, steps: [], state: cloneState(state) };
+    const cloned = cloneState(state);
+    cloned.schemaVersion = toVersion;
+    return { from: fromVersion, to: toVersion, steps: [], state: cloned };
   }
 
   const byFrom = new Map<string, SchemaMigration>();
@@ -55,6 +81,7 @@ export function applyMigrations(
       );
     }
     currentState = step.migrate(currentState, schema);
+    currentState.schemaVersion = step.to;
     steps.push(`${step.from}→${step.to}`);
     current = step.to;
   }
@@ -106,9 +133,13 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
   for (const [key, err] of Object.entries(state.errors)) {
     errors[key] = { ...err };
   }
-  return {
+  const cloned: ExportedEngineState = {
     version: state.version,
     values,
     errors,
   };
+  if (state.schemaVersion !== undefined) {
+    cloned.schemaVersion = state.schemaVersion;
+  }
+  return cloned;
 }

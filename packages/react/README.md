@@ -34,10 +34,10 @@ function Form() {
 }
 ```
 
-## Minimal UI
+## Minimal UI & Pluggable Renderers
 
 ```tsx
-import { EavForm, EavField } from '@eav/react';
+import { EavForm, EavField, EavCollection } from '@eav/react';
 
 function App() {
   return (
@@ -45,20 +45,16 @@ function App() {
       schema={{ price: { value: 10 }, qty: { value: 1 }, total: { rule: 'price * qty' } }}
       onSubmit={(eav) => console.log(eav.exportState())}
     >
-      {(eav) => (
-        <>
-          <EavField engine={eav} path="price" label="Price" type="number" />
-          <EavField engine={eav} path="qty" label="Qty" type="number" />
-          <p>Total: {String(eav.getValue('total'))}</p>
-          <button type="submit">Save</button>
-        </>
-      )}
+      <EavField path="price" label="Price" type="number" />
+      <EavField path="qty" label="Qty" type="number" />
+      <EavField path="total" label="Total" type="computed" />
+      <button type="submit">Save</button>
     </EavForm>
   );
 }
 ```
 
-Unstyled by design — pair with your design system.
+`<EavForm>` accepts either a flat `EavSchema` or a versioned `AuthoringSchema`, provides context so `<EavField>` and `<EavCollection>` do not require prop-drilling `engine={eav}`, and accepts a `renderers` map to plug in custom design-system components by field type or `ui.component`.
 
 ## Maturity
 

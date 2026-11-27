@@ -12,6 +12,7 @@ import type {
 /** Pure: snapshot blackboard → portable state blob. */
 export function buildExportedState(
   snapshot: Readonly<Record<string, ValueNode>>,
+  schemaVersion?: string,
 ): ExportedEngineState {
   const values: Record<string, EngineValue> = {};
   const errors: Record<string, EvalError> = {};
@@ -22,7 +23,11 @@ export function buildExportedState(
       errors[path] = { ...node.error };
     }
   }
-  return { version: 1, values, errors };
+  const state: ExportedEngineState = { version: 1, values, errors };
+  if (schemaVersion !== undefined) {
+    state.schemaVersion = schemaVersion;
+  }
+  return state;
 }
 
 /** Pure: max collection index required per collection path from state keys. */

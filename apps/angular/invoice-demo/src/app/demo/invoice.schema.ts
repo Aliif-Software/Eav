@@ -1,4 +1,4 @@
-import { NgEavSchema } from '../schema-transform';
+import { NgEavSchema } from '@eav/angular';
 
 /**
  * Complete invoice form schema demonstrating all EAV capabilities: - Dynamic collections (line

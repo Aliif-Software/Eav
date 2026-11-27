@@ -1,4 +1,4 @@
-import type { EavSchema } from '@eav/core';
+import type { AuthoringSchema, EavSchema } from '@eav/core';
 import { describe, expect, it, vi } from 'vitest';
 
 interface HookEffectSlot {
@@ -167,7 +167,24 @@ vi.mock('react', () => {
     return value;
   }
 
+  function createContext<T>(defaultValue: T) {
+    const ctxObj = {
+      _currentValue: defaultValue,
+      Provider: ({ value, children }: { value: T; children: unknown }) => {
+        ctxObj._currentValue = value;
+        return children;
+      },
+    };
+    return ctxObj;
+  }
+
+  function useContext<T>(context: { _currentValue: T }): T {
+    return context._currentValue;
+  }
+
   return {
+    createContext,
+    useContext,
     useRef,
     useState,
     useEffect,
@@ -178,6 +195,7 @@ vi.mock('react', () => {
 });
 
 import {
+  EavCollection,
   EavField,
   EavForm,
   getEngineSnapshot,
@@ -323,6 +341,10 @@ function findVNode(root: unknown, predicate: (node: VNodeLike) => boolean): VNod
   }
   if (!isVNode(root)) return null;
   if (predicate(root)) return root;
+  if (typeof root.type === 'function') {
+    const rendered = (root.type as (props: Record<string, unknown>) => unknown)(root.props);
+    return findVNode(rendered, predicate);
+  }
   return findVNode(root.props.children, predicate);
 }
 
@@ -692,6 +714,91 @@ describe('@eav/react hooks & UI components', () => {
     expect(getEngineSnapshot(harness.result.eav.engine)).toBeGreaterThan(beforeDirectSet);
 
     unsub();
+    harness.unmount();
+  });
+
+  it('supports versioned AuthoringSchema, context-driven EavField, pluggable renderers, and EavCollection', () => {
+    const authoring: AuthoringSchema = {
+      version: '2.0',
+      fields: {
+        currencyAmount: {
+          type: 'currency',
+          value: 250,
+          ui: { label: 'Amount' },
+        },
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '2.0',
+              fields: {
+                qty: { type: 'number', value: 1 },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const CustomCurrency = vi.fn(({ label, field }) => ({
+      type: 'div',
+      props: { 'data-custom-currency': label, children: String(field.value) },
+    }));
+
+    const harness = mountHook(() => {
+      const eav = useEavEngine(authoring);
+      const collectionTree = EavCollection({
+        engine: eav,
+        path: 'items',
+        children: (col) =>
+          ({
+            type: 'section',
+            props: { col },
+          }) as never,
+      });
+      const formTree = EavForm({
+        schema: authoring,
+        renderers: { currency: CustomCurrency as never },
+        children: () => EavField({ path: 'currencyAmount' }),
+      });
+      return { eav, collectionTree, formTree };
+    });
+
+    expect(harness.result.eav.schemaVersion).toBe('2.0');
+    expect(harness.result.eav.exportState().schemaVersion).toBe('2.0');
+
+    // EavForm context + custom renderer resolution without passing engine prop to EavField
+    const customNode = findVNode(harness.result.formTree, (n) =>
+      Boolean(n.props?.['data-custom-currency']),
+    );
+    expect(customNode).not.toBeNull();
+    expect(customNode?.props['data-custom-currency']).toBe('Amount');
+    expect(CustomCurrency).toHaveBeenCalled();
+
+    // EavCollection headless orchestration
+    const sectionNode = findVNode(harness.result.collectionTree, (n) => n.type === 'section');
+    const colApi = sectionNode?.props.col as {
+      indices: number[];
+      itemPath: (i: number, k: string) => string;
+      append: (overrides?: Record<string, number>) => void;
+      remove: (i: number) => void;
+      clear: () => void;
+    };
+    expect(colApi.indices).toEqual([]);
+    expect(colApi.itemPath(0, 'qty')).toBe('items[0].qty');
+
+    colApi.append({ qty: 5 });
+    colApi.append({ qty: 10 });
+    const afterAppend = findVNode(harness.result.collectionTree, (n) => n.type === 'section')?.props
+      .col as typeof colApi;
+    expect(afterAppend.indices).toEqual([0, 1]);
+    expect(harness.result.eav.getValue('items[1].qty')).toBe(10);
+
+    afterAppend.clear();
+    const afterClear = findVNode(harness.result.collectionTree, (n) => n.type === 'section')?.props
+      .col as typeof colApi;
+    expect(afterClear.indices).toEqual([]);
+
     harness.unmount();
   });
 });

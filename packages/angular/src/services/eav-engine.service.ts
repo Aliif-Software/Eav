@@ -2,6 +2,11 @@ import { Injectable, OnDestroy, Provider } from '@angular/core';
 import {
   EavEngineWithValidation,
   EavSchema,
+  AuthoringSchema,
+  CompileOptions,
+  SchemaTransformOptions,
+  CustomValidatorFn,
+  EavPlugin,
   ChangeSet,
   ActionCommand,
   IBlackboard,
@@ -34,15 +39,39 @@ export class EavEngineService implements OnDestroy {
   /** Observable of validation results after each mutation */
   public validations$ = this.validationSubject.asObservable();
 
-  /** Initialize the engine with a schema */
-  public compile(schema: EavSchema): void {
+  private pendingValidators = new Map<string, CustomValidatorFn>();
+  private pendingPlugins: EavPlugin[] = [];
+
+  /** Register a named custom validator (can be called before or after compile). */
+  public registerValidator(name: string, validate: CustomValidatorFn): void {
+    this.pendingValidators.set(name, validate);
+    this.engine?.registerValidator(name, validate);
+  }
+
+  /** Register an engine plugin (can be called before or after compile). */
+  public registerPlugin(plugin: EavPlugin): void {
+    this.pendingPlugins.push(plugin);
+    this.engine?.registerPlugin(plugin);
+  }
+
+  /** Initialize the engine with a flat EavSchema or versioned AuthoringSchema */
+  public compile(
+    schema: EavSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+  ): void {
     if (this.engine) {
       this.unsubValidation?.();
       this.engine.destroy();
     }
 
     this.engine = new EavEngineWithValidation();
-    this.engine.compile(schema);
+    for (const [name, fn] of this.pendingValidators) {
+      this.engine.registerValidator(name, fn);
+    }
+    for (const plugin of this.pendingPlugins) {
+      this.engine.registerPlugin(plugin);
+    }
+    this.engine.compile(schema, options);
 
     this.engine.subscribe((changeSet: ChangeSet) => {
       this.changeSubject.next(changeSet);
@@ -77,6 +106,10 @@ export class EavEngineService implements OnDestroy {
       return {};
     }
     return this.engine.getSchema();
+  }
+
+  public getSchemaVersion(): string | undefined {
+    return this.engine?.getSchemaVersion();
   }
 
   public getValue(path: string): unknown {

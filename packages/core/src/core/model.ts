@@ -111,7 +111,15 @@ export interface EngineContext {
 export interface EavPlugin {
   name?: string;
   init(ctx: EngineContext): void;
+  onCompile?(schema: EavSchema, ctx: EngineContext): void;
+  beforeCommand?(command: ActionCommand, ctx: EngineContext): ActionCommand | void;
+  afterTransaction?(changeSet: ChangeSet, ctx: EngineContext): void;
   onDestroy(): void;
+}
+
+export interface CompileOptions {
+  /** Explicit schema version stamped onto ExportedEngineState. */
+  schemaVersion?: string;
 }
 
 export interface IExecutionEngine {
@@ -121,6 +129,7 @@ export interface IExecutionEngine {
 /** Serialized engine state for persistence / rehydration after compile. */
 export interface ExportedEngineState {
   version: 1;
+  schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
 }
@@ -147,7 +156,8 @@ export interface IFunctionRegistryView {
 export interface IEavEngine {
   registerFunction(name: string, evaluate: FunctionCallback): void;
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
-  compile(schema: EavSchema): void;
+  compile(schema: EavSchema, options?: CompileOptions): void;
+  getSchemaVersion(): string | undefined;
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;

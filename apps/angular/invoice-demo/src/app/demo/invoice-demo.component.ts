@@ -11,13 +11,15 @@ import {
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
+import {
+  EavCollectionComponent,
+  EavEngineService,
+  EavFieldComponent,
+  EavFormComponent,
+  EavVisibilityDirective,
+  provideEavForm,
+} from '@eav/angular/runtime';
 
-import { EavCollectionComponent } from '../components/eav-collection.component';
-import { EavFieldComponent } from '../components/eav-field.component';
-import { EavFormComponent } from '../components/eav-form.component';
-import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
-import { EavEngineService } from '../services/eav-engine.service';
-import { provideEavForm } from '../services/eav-form.service';
 import { invoiceSchema } from './invoice.schema';
 
 interface FinalizedInvoice {
@@ -36,7 +38,6 @@ interface FinalizedInvoice {
   selector: 'eav-invoice-demo',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  // Host provides engine + form so projected eav-field / visibility share one instance
   providers: provideEavForm(),
   imports: [
     ReactiveFormsModule,
@@ -71,15 +72,15 @@ interface FinalizedInvoice {
             <section>
               <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <eav-field fieldName="customerName" [field]="schema.fields['customerName']" />
-                <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']" />
-                <eav-field fieldName="invoiceDate" [field]="schema.fields['invoiceDate']" />
+                <eav-field fieldName="customerName" [field]="schema.fields['customerName']!" />
+                <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']!" />
+                <eav-field fieldName="invoiceDate" [field]="schema.fields['invoiceDate']!" />
               </div>
             </section>
 
             <!-- Line Items -->
             <section>
-              <eav-collection [field]="schema.fields['items']" collectionPath="items">
+              <eav-collection [field]="schema.fields['items']!" collectionPath="items">
                 <h2 slot="title" class="text-sm font-semibold text-foreground">Line Items</h2>
               </eav-collection>
             </section>
@@ -346,7 +347,6 @@ export class InvoiceDemoComponent {
 
   constructor() {
     afterNextRender(() => {
-      // Skip sample data in E2E tests so specs start from a clean slate.
       if (typeof window !== 'undefined' && (window as unknown as { Cypress?: unknown }).Cypress) {
         return;
       }
@@ -355,7 +355,6 @@ export class InvoiceDemoComponent {
       }
     });
 
-    // Reactive validation error cleanup: clear error when form becomes valid again.
     effect((onCleanup) => {
       const form = this.eavForm().form();
       if (!form) return;
@@ -366,9 +365,6 @@ export class InvoiceDemoComponent {
         }
       });
 
-      // Engine structural changes (e.g. deleting an item) remove controls with
-      // emitEvent:false, so valueChanges never fires. Listen to state$ and defer
-      // the validity check until after EavFormService.syncFromEngine finishes.
       const stateSub = this.engineService.state$.subscribe(() => {
         Promise.resolve().then(() => {
           if (this.validationError() && form.valid) {
@@ -428,7 +424,6 @@ export class InvoiceDemoComponent {
 
   private readonly eavForm = viewChild.required<EavFormComponent>('eavFormRef');
 
-  // Snapshot of the invoice at finalization time (since clearing items zeros out computed totals).
   readonly snapshot = signal<{
     customerName: string;
     invoiceDate: string;
@@ -472,7 +467,6 @@ export class InvoiceDemoComponent {
     this.snapshot.set(captured);
     this.isFinalized.set(true);
 
-    // Clear current items so the form is read-only.
     this.clearAllItems();
   }
 
