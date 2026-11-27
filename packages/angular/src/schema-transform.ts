@@ -17,6 +17,8 @@ export interface NgEavField {
   collection?: CollectionMetadata;
   visibility?: VisibilityRule;
   dependencies?: string[];
+  /** Nested object fields (flattened into dotted paths in core schema). */
+  fields?: Record<string, NgEavField>;
 }
 
 export interface ValidationRule {
@@ -36,9 +38,12 @@ export interface UiMetadata {
   };
   component?: string;
   props?: Record<string, unknown>;
+  /** Options for select / radio fields */
+  options?: Array<{ label: string; value: string | number | boolean }>;
 }
 
 export interface CollectionMetadata {
+  /** Inline item schema, or a string key resolved via SchemaTransform registry. */
   itemSchema: NgEavSchema | string;
 }
 
@@ -56,23 +61,96 @@ export interface SchemaTransformResult {
   };
 }
 
+export interface SchemaTransformOptions {
+  /** Named collection item schemas for `collection.itemSchema: "Name"` references. */
+  schemaRegistry?: Record<string, NgEavSchema>;
+}
+
 // Path grammar: segment ("[" index "]")? ("." segment)*
 const PATH_SEPARATOR = '.';
 
 export class SchemaTransform {
+  constructor(private readonly options: SchemaTransformOptions = {}) {}
+
   transform(authoring: NgEavSchema): SchemaTransformResult {
+    if (!authoring.version || authoring.version.trim() === '') {
+      throw new Error('Schema version is required');
+    }
+
     const toCanonical = new Map<string, string>();
     const toAuthoring = new Map<string, string>();
     const coreFields: EavSchema = {};
 
-    // Transform fields recursively
     this.transformFields(authoring.fields, '', coreFields, toCanonical, toAuthoring);
 
     return {
       coreSchema: coreFields,
-      uiSchema: authoring,
+      uiSchema: this.resolveUiSchema(authoring, ''),
       pathMaps: { toCanonical, toAuthoring },
     };
+  }
+
+  private resolveUiSchema(schema: NgEavSchema, parentPath: string): NgEavSchema {
+    return {
+      ...schema,
+      fields: this.resolveUiFields(schema.fields, parentPath),
+    };
+  }
+
+  private resolveUiFields(
+    fields: Record<string, NgEavField>,
+    parentPath: string,
+  ): Record<string, NgEavField> {
+    const resolvedFields: Record<string, NgEavField> = {};
+
+    for (const [key, field] of Object.entries(fields)) {
+      const currentPath = parentPath ? `${parentPath}.${key}` : key;
+      const cloned: NgEavField = { ...field };
+
+      if (field.collection) {
+        const resolvedItem = this.resolveItemSchema(field.collection.itemSchema, currentPath);
+        cloned.collection = {
+          ...field.collection,
+          itemSchema: this.resolveUiSchema(resolvedItem, currentPath),
+        };
+      }
+
+      if (field.fields) {
+        cloned.fields = this.resolveUiFields(field.fields, currentPath);
+      }
+
+      resolvedFields[key] = cloned;
+    }
+
+    return resolvedFields;
+  }
+
+  private resolveItemSchema(itemSchema: NgEavSchema | string, path: string): NgEavSchema {
+    if (typeof itemSchema !== 'string') {
+      return itemSchema;
+    }
+    const resolved = this.options.schemaRegistry?.[itemSchema];
+    if (!resolved) {
+      throw new Error(
+        `Unknown collection schema reference "${itemSchema}" at "${path}". ` +
+          'Register it via SchemaTransformOptions.schemaRegistry.',
+      );
+    }
+    return resolved;
+  }
+
+  private toCoreField(field: NgEavField, path: string): EavField {
+    const coreField: EavField = {};
+    if (field.value !== undefined) coreField.value = field.value;
+    if (field.rule !== undefined) coreField.rule = field.rule;
+    if (field.precision !== undefined) coreField.precision = field.precision;
+    if (field.validations !== undefined) coreField.validations = field.validations;
+    if (field.visibility !== undefined) coreField.visibility = { ...field.visibility };
+    if (field.collection) {
+      const itemSchema = this.resolveItemSchema(field.collection.itemSchema, path);
+      coreField.collection = { itemSchema: this.transformToCoreFields(itemSchema.fields) };
+    }
+    return coreField;
   }
 
   private transformFields(
@@ -85,7 +163,6 @@ export class SchemaTransform {
     for (const [key, field] of Object.entries(fields)) {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
 
-      // Check for invalid characters in key
       if (key.includes('.') || key.includes('[') || key.includes(']')) {
         throw new Error(
           `Invalid field key "${key}" at path "${currentPath}". ` +
@@ -94,53 +171,17 @@ export class SchemaTransform {
       }
 
       if (field.collection) {
-        // Collection field - preserve collection metadata for engine
-        const itemSchema = field.collection.itemSchema;
-        if (typeof itemSchema === 'string') {
-          throw new Error(
-            `String collection schema references are not yet supported at "${currentPath}". ` +
-              'Use an inline schema object instead.',
-          );
-        }
-        const coreField: EavField = {
-          collection: { itemSchema: this.transformToCoreFields(itemSchema.fields) },
-        };
-        if (field.value !== undefined) coreField.value = field.value;
-        if (field.rule !== undefined) coreField.rule = field.rule;
-        if (field.precision !== undefined) coreField.precision = field.precision;
-        if (field.validations !== undefined) coreField.validations = field.validations;
+        const coreField = this.toCoreField(field, currentPath);
         coreFields[currentPath] = coreField;
         toCanonical.set(currentPath, currentPath);
         toAuthoring.set(currentPath, currentPath);
-      } else if ('fields' in field && field.fields) {
-        // Nested object with fields - recursively transform
-        this.transformFields(
-          field.fields as Record<string, NgEavField>,
-          currentPath,
-          coreFields,
-          toCanonical,
-          toAuthoring,
-        );
+      } else if (field.fields) {
+        this.transformFields(field.fields, currentPath, coreFields, toCanonical, toAuthoring);
       } else {
-        // Regular field
-        const canonicalPath = currentPath;
-
-        // Add to core schema (strip UI metadata, keep validations)
-        const coreField: {
-          value?: EngineValue;
-          rule?: string;
-          precision?: PrecisionMode;
-          validations?: ValidationRule[];
-        } = {};
-        if (field.value !== undefined) coreField.value = field.value;
-        if (field.rule !== undefined) coreField.rule = field.rule;
-        if (field.precision !== undefined) coreField.precision = field.precision;
-        if (field.validations !== undefined) coreField.validations = field.validations;
-        coreFields[canonicalPath] = coreField;
-
-        // Add bidirectional mapping
-        toCanonical.set(currentPath, canonicalPath);
-        toAuthoring.set(canonicalPath, currentPath);
+        const coreField = this.toCoreField(field, currentPath);
+        coreFields[currentPath] = coreField;
+        toCanonical.set(currentPath, currentPath);
+        toAuthoring.set(currentPath, currentPath);
       }
     }
   }
@@ -148,34 +189,12 @@ export class SchemaTransform {
   private transformToCoreFields(fields: Record<string, NgEavField>): Record<string, EavField> {
     const coreFields: Record<string, EavField> = {};
     for (const [key, field] of Object.entries(fields)) {
-      const coreField: EavField = {};
-      if (field.value !== undefined) coreField.value = field.value;
-      if (field.rule !== undefined) coreField.rule = field.rule;
-      if (field.precision !== undefined) coreField.precision = field.precision;
-      if (field.validations !== undefined) coreField.validations = field.validations;
-      if (field.collection) {
-        const itemSchema = field.collection.itemSchema;
-        if (typeof itemSchema === 'string') {
-          throw new Error(
-            `String collection schema references are not yet supported at "${key}". ` +
-              'Use an inline schema object instead.',
-          );
-        }
-        coreField.collection = { itemSchema: this.transformToCoreFields(itemSchema.fields) };
-      }
-      coreFields[key] = coreField;
+      coreFields[key] = this.toCoreField(field, key);
     }
     return coreFields;
   }
 
-  // Canonicalize a path (ensure consistent format)
   canonicalize(path: string): string {
-    // Normalize array notation: Items.0 -> Items[0]
-    // But keep wildcard as-is: Items[*]
-
-    // Replace "Items.0.Price" with "Items[0].Price"
-    // But don't change "Items.Name" or "Items[*]"
-
     const parts = path.split(PATH_SEPARATOR);
     const canonicalParts: string[] = [];
 
@@ -183,12 +202,10 @@ export class SchemaTransform {
       const part = parts[i];
       if (part === undefined) continue;
 
-      // Check if next part is numeric (should be index)
       const nextPart = parts[i + 1];
       if (nextPart !== undefined && /^\d+$/.test(nextPart)) {
-        // This part + next numeric part = indexed access
         canonicalParts.push(`${part}[${nextPart}]`);
-        i++; // Skip the numeric part
+        i++;
       } else {
         canonicalParts.push(part);
       }
@@ -197,26 +214,20 @@ export class SchemaTransform {
     return canonicalParts.join(PATH_SEPARATOR);
   }
 
-  // Validate path format
   validatePath(path: string): boolean {
-    // Path should not be empty
     if (!path || path.trim() === '') {
       return false;
     }
 
-    // Path segments should not contain special characters (except in brackets)
     const segments = path.split(PATH_SEPARATOR);
 
     for (const segment of segments) {
-      // Check for bracket syntax
       const bracketMatch = segment.match(/^(\w+)\[(\d+|\*)\]$/);
 
       if (bracketMatch) {
-        // Valid bracket notation: Items[0] or Items[*]
         continue;
       }
 
-      // Plain identifier
       if (!/^\w+$/.test(segment)) {
         return false;
       }
@@ -226,12 +237,10 @@ export class SchemaTransform {
   }
 }
 
-// Helper to create canonical path from parts
 export function createCanonicalPath(parts: Array<string | number>): string {
   return parts
-    .map((part, _index) => {
+    .map((part) => {
       if (typeof part === 'number') {
-        // Previous part should use bracket notation
         return `[${part}]`;
       }
       if (part === '*') {
@@ -240,10 +249,9 @@ export function createCanonicalPath(parts: Array<string | number>): string {
       return part;
     })
     .join('.')
-    .replace(/\.\[/g, '['); // Fix: "Items.[0]" -> "Items[0]"
+    .replace(/\.\[/g, '[');
 }
 
-// Helper to parse canonical path
 export function parseCanonicalPath(path: string): Array<string | number> {
   const parts: Array<string | number> = [];
   const segments = path.split(PATH_SEPARATOR);
@@ -251,7 +259,6 @@ export function parseCanonicalPath(path: string): Array<string | number> {
   for (const segment of segments) {
     const match = segment.match(/^(\w+)\[(\d+|\*)\]$/);
 
-    // Early return: if not a bracket notation, push as-is
     if (!match) {
       parts.push(segment);
       continue;

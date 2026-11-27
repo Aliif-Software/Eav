@@ -17,6 +17,7 @@ import { EavFieldComponent } from '../components/eav-field.component';
 import { EavFormComponent } from '../components/eav-form.component';
 import { EavVisibilityDirective } from '../directives/eav-visibility.directive';
 import { EavEngineService } from '../services/eav-engine.service';
+import { provideEavForm } from '../services/eav-form.service';
 import { invoiceSchema } from './invoice.schema';
 
 interface FinalizedInvoice {
@@ -35,6 +36,8 @@ interface FinalizedInvoice {
   selector: 'eav-invoice-demo',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // Host provides engine + form so projected eav-field / visibility share one instance
+  providers: provideEavForm(),
   imports: [
     ReactiveFormsModule,
     DecimalPipe,

@@ -36,8 +36,7 @@ export class EavVisibilityDirective {
 
   private updateVisibility(path: string): void {
     try {
-      const visibility = this.engineService.evaluateVisibility();
-      const shouldShow = visibility[path] !== false;
+      const shouldShow = this.engineService.isFieldVisible(path);
       this.renderer.setStyle(this.el.nativeElement, 'display', shouldShow ? '' : 'none');
     } catch {
       this.renderer.setStyle(this.el.nativeElement, 'display', '');
