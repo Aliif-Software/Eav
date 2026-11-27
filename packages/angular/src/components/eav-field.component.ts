@@ -42,7 +42,7 @@ interface EavError {
               <span class="text-xs text-muted font-medium">Auto</span>
               <span class="font-mono text-sm text-dim">
                 @if (isNumericComputed()) {
-                  {{ computedValue() | number: '1.2-2' }}
+                  {{ numericComputedValue() | number: '1.2-2' }}
                 } @else {
                   {{ computedValue() ?? '' }}
                 }
@@ -197,6 +197,10 @@ export class EavFieldComponent {
   });
 
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
+  readonly numericComputedValue = computed<number | null>(() => {
+    const val = this.computedValue();
+    return typeof val === 'number' ? val : null;
+  });
 
   hasError(): boolean {
     return this.formService.hasError(this.fieldName());

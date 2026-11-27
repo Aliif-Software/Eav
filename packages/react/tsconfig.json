@@ -9,6 +9,10 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedSideEffectImports": true,
     "isolatedModules": true,
     "moduleDetection": "force",
     "noUncheckedIndexedAccess": true
