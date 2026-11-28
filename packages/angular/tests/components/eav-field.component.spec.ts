@@ -14,7 +14,7 @@ import {
   EavComputedControlComponent,
   EavNumberControlComponent,
   EavTextControlComponent,
-} from '../../src/components/eav-controls.component';
+} from '../../src/components';
 import { EavFieldShellComponent } from '../../src/components/eav-field-shell.component';
 import { EavFieldComponent } from '../../src/components/eav-field.component';
 import { EavFormComponent } from '../../src/components/eav-form.component';
@@ -23,44 +23,25 @@ import { EavFieldType } from '../../src/constants';
 import { NgEavField, NgEavSchema } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
 import { EavFieldRegistryService } from '../../src/services/eav-field-registry.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
+import { EavFormService } from '../../src/services/eav-form.service';
+import { createChildInjector, createFormScope } from '../helpers/form-scope';
 
 function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
-  let isDestroyed = false;
-  const destroyCallbacks: Array<() => void> = [];
-  const destroyRef: DestroyRef = {
-    get destroyed() {
-      return isDestroyed;
-    },
-    onDestroy: (cb: () => void) => {
-      destroyCallbacks.push(cb);
-      return () => {};
-    },
-  };
+  const scope = createFormScope([
+    {
+      provide: EavFieldRegistryService,
+      useClass: EavFieldRegistryService,
+      deps: [],
+    } as StaticProvider,
+  ]);
+  const { injector, engineService, formService, destroyRef } = scope;
 
-  const providers: StaticProvider[] = [
-    ...provideEavForm().map((p) =>
-      typeof p === 'function'
-        ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
-        : (p as StaticProvider),
-    ),
-    { provide: EavFieldRegistryService, useClass: EavFieldRegistryService, deps: [] },
+  const childInjector = createChildInjector(injector, [
+    { provide: EavEngineService, useValue: engineService },
+    { provide: EavFormService, useValue: formService },
+    { provide: EavFieldRegistryService, useValue: injector.get(EavFieldRegistryService) },
     { provide: DestroyRef, useValue: destroyRef },
-  ];
-
-  const injector = Injector.create({ providers });
-  const engineService = injector.get(EavEngineService);
-  const formService = runInInjectionContext(injector, () => new EavFormService());
-
-  const childInjector = Injector.create({
-    parent: injector,
-    providers: [
-      { provide: EavEngineService, useValue: engineService },
-      { provide: EavFormService, useValue: formService },
-      { provide: EavFieldRegistryService, useValue: injector.get(EavFieldRegistryService) },
-      { provide: DestroyRef, useValue: destroyRef },
-    ],
-  });
+  ]);
 
   formService.createForm(schema);
 
@@ -85,12 +66,7 @@ function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
     fieldNameSignal,
     fieldSignal,
     hideLabelSignal,
-    destroy: () => {
-      isDestroyed = true;
-      destroyCallbacks.forEach((cb) => cb());
-      formService.ngOnDestroy();
-      engineService.ngOnDestroy();
-    },
+    destroy: scope.destroy,
   };
 }
 

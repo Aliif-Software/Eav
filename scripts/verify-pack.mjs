@@ -46,7 +46,7 @@ async function main() {
     }
   }
 
-  // Smoke check @eav/core CJS + ESM
+  // Smoke check @aliifsoftware/eav-core CJS + ESM
   const coreCjs = require(path.resolve(rootDir, 'packages/core/dist/index.js'));
   const coreEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/core/dist/index.mjs')).href
@@ -63,12 +63,12 @@ async function main() {
     });
     const node = engine.getBlackboard().get('sum');
     if (!node || node.kind !== 'value' || node.value !== 5) {
-      throw new Error(`[verify-pack] @eav/core ${format} smoke evaluation failed`);
+      throw new Error(`[verify-pack] @aliifsoftware/eav-core ${format} smoke evaluation failed`);
     }
     engine.destroy();
   }
 
-  // Smoke check @eav/react CJS + ESM
+  // Smoke check @aliifsoftware/eav-react CJS + ESM
   const reactCjs = require(path.resolve(rootDir, 'packages/react/dist/index.js'));
   const reactEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/react/dist/index.mjs')).href
@@ -79,12 +79,12 @@ async function main() {
   ]) {
     for (const exportName of ['useEavEngine', 'useEavField', 'EavForm', 'EavField']) {
       if (typeof mod[exportName] !== 'function') {
-        throw new Error(`[verify-pack] @eav/react ${format} missing export "${exportName}"`);
+        throw new Error(`[verify-pack] @aliifsoftware/eav-react ${format} missing export "${exportName}"`);
       }
     }
   }
 
-  // Smoke check @eav/angular default entrypoint CJS + ESM
+  // Smoke check @aliifsoftware/eav-angular default entrypoint CJS + ESM
   const ngCjs = require(path.resolve(rootDir, 'packages/angular/dist/index.js'));
   const ngEsm = await import(
     pathToFileURL(path.resolve(rootDir, 'packages/angular/dist/index.mjs')).href
@@ -94,7 +94,7 @@ async function main() {
     ['ESM', ngEsm],
   ]) {
     if (typeof mod.SchemaTransform !== 'function') {
-      throw new Error(`[verify-pack] @eav/angular ${format} missing SchemaTransform export`);
+      throw new Error(`[verify-pack] @aliifsoftware/eav-angular ${format} missing SchemaTransform export`);
     }
     const tx = new mod.SchemaTransform();
     const res = tx.transform({
@@ -102,7 +102,7 @@ async function main() {
       fields: { x: { type: 'number', value: 1, visibility: { rule: 'x > 0' } } },
     });
     if (!res.coreSchema.x?.visibility) {
-      throw new Error(`[verify-pack] @eav/angular ${format} SchemaTransform dropped visibility`);
+      throw new Error(`[verify-pack] @aliifsoftware/eav-angular ${format} SchemaTransform dropped visibility`);
     }
   }
 

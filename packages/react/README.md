@@ -1,20 +1,20 @@
-# @eav/react
+# @aliifsoftware/eav-react
 
-React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@eav/core`.
+React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@aliifsoftware/eav-core`.
 
 [API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/react/invoice-demo)
 
 ## Installation
 
 ```bash
-pnpm add @eav/react @eav/core
+pnpm add @aliifsoftware/eav-react @aliifsoftware/eav-core
 # peerDependencies: react (^18.0.0 || ^19.0.0)
 ```
 
 ## Hooks (`useEavEngine` & `useEavField`)
 
 ```tsx
-import { useEavEngine, useEavField } from '@eav/react';
+import { useEavEngine, useEavField } from '@aliifsoftware/eav-react';
 
 export function PriceCalculator() {
   const eav = useEavEngine({
@@ -37,7 +37,7 @@ export function PriceCalculator() {
 ## Components & Pluggable Renderers
 
 ```tsx
-import { EavCollection, EavField, EavForm } from '@eav/react';
+import { EavCollection, EavField, EavForm } from '@aliifsoftware/eav-react';
 
 export function App() {
   return (

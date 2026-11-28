@@ -6,8 +6,9 @@ import { NgEavField } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFieldRegistryService } from '../services/eav-field-registry.service';
 import { EavFormService, EavSignalField, EavSignalForm } from '../services/eav-form.service';
-import { EavComputedControlComponent, EavTextControlComponent } from './eav-controls.component';
+import { EavComputedControlComponent } from './eav-computed-control.component';
 import { EavFieldShellComponent } from './eav-field-shell.component';
+import { EavTextControlComponent } from './eav-text-control.component';
 
 /**
  * Renders a single EAV field by wrapping the resolved control renderer from

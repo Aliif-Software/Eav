@@ -2,7 +2,7 @@
 
 Entity-Attribute-Value rule and computation engine for schema-driven forms.
 
-[![CI](https://github.com/abdebek/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/abdebek/Eav/actions/workflows/ci.yml)
+[![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
 
 EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through a deterministic dependency graph and an AST expression parser (no `eval` or `Function` constructor).
 
@@ -10,14 +10,14 @@ EAV evaluates cascading calculations, collection aggregates, conditional visibil
 
 | Package | Description |
 |---------|-------------|
-| [`@eav/core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
-| [`@eav/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
-| [`@eav/react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`), `<EavForm>` context, pluggable field `renderers`, and headless `<EavCollection>` |
+| [`@aliifsoftware/eav-core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
+| [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
+| [`@aliifsoftware/eav-react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`), `<EavForm>` context, pluggable field `renderers`, and headless `<EavCollection>` |
 
-## Quick Start (`@eav/core`)
+## Quick Start (`@aliifsoftware/eav-core`)
 
 ```typescript
-import { EavEngine } from '@eav/core';
+import { EavEngine } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
 engine.compile({
@@ -44,7 +44,7 @@ pnpm run demo:angular
 
 ```typescript
 import { Component } from '@angular/core';
-import { EavFormComponent, EavNodeComponent, provideEavForm } from '@eav/angular/runtime';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@aliifsoftware/eav-angular/runtime';
 
 @Component({
   standalone: true,
@@ -82,7 +82,7 @@ pnpm run demo:react
 ```
 
 ```tsx
-import { EavField, EavForm } from '@eav/react';
+import { EavField, EavForm } from '@aliifsoftware/eav-react';
 
 export function PriceForm() {
   return (
@@ -103,7 +103,7 @@ pnpm run demo:angular # Start Angular invoice demo on :4200
 pnpm run demo:react   # Start React invoice demo on :4201
 pnpm run check        # Run typecheck, lint, format:check, tests, benchmarks, build, and verify:pack
 pnpm run test         # Run unit tests across all packages
-pnpm run benchmark    # Run @eav/core performance benchmarks
+pnpm run benchmark    # Run @aliifsoftware/eav-core performance benchmarks
 pnpm run build        # Build all packages and demo apps
 ```
 

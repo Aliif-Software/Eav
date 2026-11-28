@@ -1,4 +1,4 @@
-import { listCollectionIndices, type EngineValue } from '@eav/core';
+import { listCollectionIndices, type EngineValue } from '@aliifsoftware/eav-core';
 import type { ReactNode } from 'react';
 
 import type { UseEavEngineResult } from '../use-eav-engine';
@@ -26,8 +26,8 @@ export interface EavCollectionProps {
 }
 
 /**
- * Headless collection orchestrator for `@eav/react`. Exposes active item indices and `append` /
- * `remove` / `clear` helpers without imposing table markup.
+ * Headless collection orchestrator for `@aliifsoftware/eav-react`. Exposes active item indices and
+ * `append` / `remove` / `clear` helpers without imposing table markup.
  */
 export function EavCollection({ engine: engineProp, path, children }: EavCollectionProps) {
   const formCtx = useEavFormContext();

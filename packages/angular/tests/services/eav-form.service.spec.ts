@@ -1,35 +1,8 @@
 import '@angular/compiler';
-import { Injector, StaticProvider, runInInjectionContext } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NgEavSchema } from '../../src/schema-transform';
-import { EavEngineService } from '../../src/services/eav-engine.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
-
-function createFormScope(): {
-  injector: Injector;
-  engineService: EavEngineService;
-  formService: EavFormService;
-  destroy: () => void;
-} {
-  const providers = provideEavForm().map((p) =>
-    typeof p === 'function'
-      ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
-      : (p as StaticProvider),
-  );
-  const injector = Injector.create({ providers });
-  const engineService = injector.get(EavEngineService);
-  const formService = runInInjectionContext(injector, () => new EavFormService());
-  return {
-    injector,
-    engineService,
-    formService,
-    destroy: () => {
-      formService.ngOnDestroy();
-      engineService.ngOnDestroy();
-    },
-  };
-}
+import { createFormScope } from '../helpers/form-scope';
 
 describe('EavFormService (Angular Signal Forms)', () => {
   it('should build a Signal Form FieldTree keyed by canonical paths including unpopulated editable fields', () => {

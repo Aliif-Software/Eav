@@ -1,4 +1,4 @@
-import type { AuthoringSchema } from '@eav/core';
+import type { AuthoringSchema } from '@aliifsoftware/eav-core';
 
 /**
  * Portable authoring schema shared across Angular and React invoice demos:

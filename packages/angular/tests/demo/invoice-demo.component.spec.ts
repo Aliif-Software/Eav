@@ -3,12 +3,11 @@ import { Injector, StaticProvider, Type, runInInjectionContext } from '@angular/
 import { describe, expect, it } from 'vitest';
 
 import { NgEavSchema } from '../../src/schema-transform';
-import { EavEngineService } from '../../src/services/eav-engine.service';
 import {
   EavFieldRegistryService,
   provideEavFieldRenderers,
 } from '../../src/services/eav-field-registry.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
+import { createFormScope } from '../helpers/form-scope';
 
 const invoiceSchemaFixture: NgEavSchema = {
   version: '2.0',
@@ -92,25 +91,9 @@ const invoiceSchemaFixture: NgEavSchema = {
 };
 
 function createInvoiceFormScope() {
-  const providers = provideEavForm().map((p) =>
-    typeof p === 'function'
-      ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
-      : (p as StaticProvider),
-  );
-  const injector = Injector.create({ providers });
-  const engineService = injector.get(EavEngineService);
-  const formService = runInInjectionContext(injector, () => new EavFormService());
-  const form = formService.createForm(invoiceSchemaFixture);
-
-  return {
-    engineService,
-    formService,
-    form,
-    destroy: () => {
-      formService.ngOnDestroy();
-      engineService.ngOnDestroy();
-    },
-  };
+  const scope = createFormScope();
+  const form = scope.formService.createForm(invoiceSchemaFixture);
+  return { ...scope, form };
 }
 
 describe('Invoice workflow & EavFieldRegistryService integration', () => {

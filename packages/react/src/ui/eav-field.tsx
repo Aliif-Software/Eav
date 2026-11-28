@@ -1,71 +1,19 @@
-import type { EngineValue } from '@eav/core';
-import { useState, type CSSProperties, type ComponentType, type InputHTMLAttributes } from 'react';
+import { useState } from 'react';
 
-import type { UseEavEngineResult } from '../use-eav-engine';
 import { useEavField } from '../use-eav-field';
-import { useEavFormContext, type EavCustomFieldRendererProps } from './eav-form';
+import { EavCheckboxField } from './eav-checkbox-field';
+import { EavComputedField } from './eav-computed-field';
+import type { EavFieldProps, EavFieldType, EavSelectOption } from './eav-field.types';
+import { useEavFormContext } from './eav-form';
+import { EavInputField } from './eav-input-field';
+import { EavSelectField } from './eav-select-field';
+import { EavTextareaField } from './eav-textarea-field';
 
-export type EavFieldType =
-  | 'text'
-  | 'number'
-  | 'email'
-  | 'checkbox'
-  | 'date'
-  | 'textarea'
-  | 'select'
-  | 'computed';
-
-export interface EavSelectOption {
-  label: string;
-  value: string | number;
-}
-
-export interface EavFieldProps extends Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  'value' | 'onChange' | 'type'
-> {
-  /** Engine instance; optional when rendered inside `<EavForm>`. */
-  engine?: UseEavEngineResult;
-  path: string;
-  label?: string;
-  type?: EavFieldType | (string & {});
-  options?: EavSelectOption[];
-  rows?: number;
-  /**
-   * When true, only display validation errors after the user edits/blurs the field or submits
-   * `<EavForm>`. Defaults to `false` when `engine` is passed directly, or `true` inside `<EavForm>`
-   * unless overridden.
-   */
-  showErrorsOnTouchOnly?: boolean;
-  /** Custom component override for this specific field. */
-  renderer?: ComponentType<EavCustomFieldRendererProps>;
-}
-
-const fieldStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 4,
-  marginBottom: 12,
-};
-
-const inputStyle: CSSProperties = {
-  padding: '8px 10px',
-  borderRadius: 6,
-  border: '1px solid var(--color-line, #d0d5dd)',
-  backgroundColor: 'var(--color-surface, #ffffff)',
-  color: 'var(--color-foreground, #171717)',
-  fontSize: 14,
-};
-
-const errorStyle: CSSProperties = {
-  color: 'var(--color-danger, #b42318)',
-  fontSize: 12,
-  margin: 0,
-};
+export type { EavFieldProps, EavFieldType, EavSelectOption } from './eav-field.types';
 
 /**
- * Controlled field bound to an EAV engine path. Resolves engine and pluggable custom renderers from
- * `<EavForm>` context or explicit props.
+ * Controlled field bound to an EAV engine path. Resolves engine, field type, required state and
+ * pluggable renderers, then delegates to a focused input renderer.
  */
 export function EavField({
   engine: engineProp,
@@ -92,10 +40,11 @@ export function EavField({
   const type = typeProp ?? (uiField?.type as EavFieldType | undefined) ?? 'text';
   const label = labelProp ?? uiField?.ui?.label;
   const options = optionsProp ?? (uiField?.ui?.options as EavSelectOption[] | undefined);
+  const isRequired = uiField?.validations?.some((v) => v.rule.trim() === 'required') ?? false;
 
   const field = useEavField(engine, path);
-  const [rawDraft, setRawDraft] = useState<string | null>(null);
   const [interacted, setInteracted] = useState(false);
+  const [rawDraft, setRawDraft] = useState<string | null>(null);
 
   if (!field.visible) return null;
 
@@ -126,185 +75,73 @@ export function EavField({
   const shouldGateErrors = showErrorsOnTouchOnly && !interacted && !formCtx?.submitted;
   const hasError = !!field.error && !shouldGateErrors;
   const describedBy = hasError ? errorId : undefined;
+  const onInteract = () => setInteracted(true);
 
-  const handleBlur: InputHTMLAttributes<HTMLInputElement>['onBlur'] = (e) => {
-    setInteracted(true);
-    onBlur?.(e);
+  const common = {
+    id: inputId,
+    errorId,
+    describedBy,
+    label,
+    required: rest.required ?? isRequired,
+    hasError,
+    error: field.error,
   };
 
   if (type === 'checkbox') {
     return (
-      <label
-        htmlFor={inputId}
-        style={{ ...fieldStyle, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-      >
-        <input
-          id={inputId}
-          type="checkbox"
-          checked={Boolean(field.value)}
-          onChange={(e) => {
-            setInteracted(true);
-            field.setValue(e.target.checked);
-          }}
-          onBlur={handleBlur}
-          aria-invalid={hasError}
-          aria-describedby={describedBy}
-          {...rest}
-        />
-        <span>{label ?? path}</span>
-        {hasError ? (
-          <span id={errorId} role="alert" style={errorStyle}>
-            {field.error}
-          </span>
-        ) : null}
-      </label>
+      <EavCheckboxField
+        {...common}
+        label={label ?? path}
+        checked={Boolean(field.value)}
+        onValueChange={field.setValue}
+        onInteract={onInteract}
+        onBlur={onBlur}
+        rest={rest}
+      />
     );
   }
 
   if (type === 'computed') {
-    const displayValue =
-      field.value === null || field.value === undefined ? '' : String(field.value);
-    return (
-      <div style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
-        <output
-          id={inputId}
-          data-eav-computed={path}
-          aria-invalid={hasError}
-          aria-describedby={describedBy}
-          style={{ ...inputStyle, backgroundColor: '#f9fafb' }}
-        >
-          {displayValue}
-        </output>
-        {hasError ? (
-          <p id={errorId} role="alert" style={errorStyle}>
-            {field.error}
-          </p>
-        ) : null}
-      </div>
-    );
+    return <EavComputedField {...common} value={field.value} path={path} />;
   }
 
   if (type === 'textarea') {
-    const displayValue =
-      field.value === null || field.value === undefined ? '' : String(field.value);
     return (
-      <label htmlFor={inputId} style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
-        <textarea
-          id={inputId}
-          style={inputStyle}
-          value={displayValue}
-          onChange={(e) => {
-            const raw = e.target.value;
-            const matched = (options ?? []).find((opt) => String(opt.value) === raw);
-            field.setValue(matched ? matched.value : raw);
-          }}
-          aria-invalid={hasError}
-          aria-describedby={describedBy}
-          rows={rows}
-          disabled={rest.disabled}
-          readOnly={rest.readOnly}
-          required={rest.required}
-        />
-        {hasError ? (
-          <p id={errorId} role="alert" style={errorStyle}>
-            {field.error}
-          </p>
-        ) : null}
-      </label>
+      <EavTextareaField
+        {...common}
+        value={field.value}
+        options={options}
+        rows={rows}
+        disabled={rest.disabled}
+        readOnly={rest.readOnly}
+        onValueChange={field.setValue}
+      />
     );
   }
 
   if (type === 'select') {
-    const displayValue =
-      field.value === null || field.value === undefined ? '' : String(field.value);
     return (
-      <label htmlFor={inputId} style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
-        <select
-          id={inputId}
-          style={inputStyle}
-          value={displayValue}
-          onChange={(e) => {
-            const raw = e.target.value;
-            const matched = (options ?? []).find((opt) => String(opt.value) === raw);
-            field.setValue(matched ? matched.value : raw);
-          }}
-          aria-invalid={hasError}
-          aria-describedby={describedBy}
-          disabled={rest.disabled}
-          required={rest.required}
-        >
-          {(options ?? []).map((opt) => (
-            <option key={String(opt.value)} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        {hasError ? (
-          <p id={errorId} role="alert" style={errorStyle}>
-            {field.error}
-          </p>
-        ) : null}
-      </label>
+      <EavSelectField
+        {...common}
+        value={field.value}
+        options={options}
+        disabled={rest.disabled}
+        onValueChange={field.setValue}
+      />
     );
   }
 
-  let displayValue: string;
-  if (type === 'number' && rawDraft !== null) {
-    if (
-      rawDraft === '' &&
-      (field.value === '' || field.value === null || field.value === undefined)
-    ) {
-      displayValue = '';
-    } else if (
-      rawDraft !== '' &&
-      typeof field.value === 'number' &&
-      Number(rawDraft) === field.value
-    ) {
-      displayValue = rawDraft;
-    } else {
-      displayValue = field.value === null || field.value === undefined ? '' : String(field.value);
-    }
-  } else {
-    displayValue = field.value === null || field.value === undefined ? '' : String(field.value);
-  }
-
   return (
-    <label htmlFor={inputId} style={fieldStyle}>
-      {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
-      <input
-        id={inputId}
-        style={inputStyle}
-        type={type}
-        value={displayValue}
-        onBlur={handleBlur}
-        onChange={(e) => {
-          setInteracted(true);
-          const raw = e.target.value;
-          if (type === 'number') {
-            if (raw === '') {
-              setRawDraft('');
-              field.setValue('' as EngineValue);
-              return;
-            }
-            const parsed = Number(raw);
-            setRawDraft(raw);
-            field.setValue(Number.isNaN(parsed) ? (raw as EngineValue) : parsed);
-          } else {
-            field.setValue(raw);
-          }
-        }}
-        aria-invalid={hasError}
-        aria-describedby={describedBy}
-        {...rest}
-      />
-      {hasError ? (
-        <p id={errorId} role="alert" style={errorStyle}>
-          {field.error}
-        </p>
-      ) : null}
-    </label>
+    <EavInputField
+      {...common}
+      type={type}
+      value={field.value}
+      onValueChange={field.setValue}
+      rawDraft={rawDraft}
+      onRawDraftChange={setRawDraft}
+      onInteract={onInteract}
+      onBlur={onBlur}
+      rest={rest}
+    />
   );
 }

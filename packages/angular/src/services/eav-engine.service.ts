@@ -1,4 +1,3 @@
-import { Injectable, OnDestroy, Provider, Signal, computed, signal } from '@angular/core';
 import {
   ActionCommand,
   AuthoringSchema,
@@ -15,7 +14,8 @@ import {
   IBlackboard,
   SchemaTransformOptions,
   ValidationResult,
-} from '@eav/core';
+} from '@aliifsoftware/eav-core';
+import { Injectable, OnDestroy, Provider, Signal, computed, signal } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 
 /** A literal engine path, a path signal, or a lazy path getter. */

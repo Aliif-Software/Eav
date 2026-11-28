@@ -17,6 +17,6 @@ module.exports = {
     },
   ],
   platform: 'neutral',
-  external: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime', '@eav/core'],
+  external: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime', '@aliifsoftware/eav-core'],
   target: 'es2022',
 };

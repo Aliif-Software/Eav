@@ -10,11 +10,8 @@ import {
   isAuthoringSchema,
 } from '../schema';
 import { InMemoryBlackboard } from './blackboard';
-import {
-  executeAppendCollectionItem,
-  executeRemoveCollectionItem,
-  getNextCollectionIndex,
-} from './collection-runtime';
+import { executeAppendCollectionItem, executeRemoveCollectionItem } from './collection-runtime';
+import { exportEngineState, importEngineState } from './engine-state-io';
 import {
   IEavEngine,
   IExecutionEngine,
@@ -49,14 +46,7 @@ import {
   validatePatchMetadataCommand,
   validateSchemaDefinition,
 } from './schema-validator';
-import {
-  buildExportedState,
-  buildFieldExplanation,
-  existingCollectionIndices,
-  findDependents,
-  neededCollectionMaxIndex,
-  presentCollectionIndices,
-} from './state-io';
+import { buildFieldExplanation, findDependents } from './state-io';
 import { TransactionCoordinator } from './transaction';
 import {
   type CompiledField,
@@ -604,76 +594,20 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   exportState(): ExportedEngineState {
-    if (!this.compiled) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    return buildExportedState(this.blackboard.snapshot(), this.schemaVersion);
+    return exportEngineState(this);
   }
 
   importState(state: ExportedEngineState): ChangeSet {
-    if (!this.compiled) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    if (state.version !== 1) {
-      throw new Error(
-        `Unsupported state version: ${String((state as { version: unknown }).version)}`,
-      );
-    }
-
-    return this.batch((dispatch) => {
-      this.ensureCollectionStructureForState(state);
-
-      for (const [path, value] of Object.entries(state.values)) {
-        const field = this.schema[path];
-        if (field && !field.rule) {
-          dispatch({ type: CommandType.SetValue, path, payload: value, origin: 'SYSTEM' });
-        }
-      }
-
-      for (const [path, field] of Object.entries(this.schema)) {
-        if (field.rule || field.collection || /\[\d+\]\./.test(path)) continue;
-        if (!(path in state.values) && this.blackboard.get(path) !== undefined) {
-          if (field.value !== undefined) {
-            dispatch({ type: CommandType.SetValue, path, payload: field.value, origin: 'SYSTEM' });
-          } else {
-            dispatch({ type: CommandType.Delete, path, origin: 'SYSTEM' });
-          }
-        }
-      }
-
-      this.pruneCollectionsToState(state, dispatch);
-    });
-  }
-
-  protected ensureCollectionStructureForState(state: ExportedEngineState): void {
-    for (const [collectionPath, maxIndex] of neededCollectionMaxIndex(state)) {
-      if (!this.schema[collectionPath]?.collection) continue;
-      let appended = false;
-      while (getNextCollectionIndex(this.schema, collectionPath) <= maxIndex) {
-        this.handleAppendItem({ type: 'APPEND_ITEM', path: collectionPath, payload: {} });
-        appended = true;
-      }
-      if (appended) {
-        this.recomputeCollectionDependents(collectionPath);
-      }
-    }
-  }
-
-  protected pruneCollectionsToState(
-    state: ExportedEngineState,
-    dispatch: (cmd: ActionCommand) => void,
-  ): void {
-    const present = presentCollectionIndices(state);
-    for (const [path, field] of Object.entries(this.schema)) {
-      if (!field.collection) continue;
-      const keep = present.get(path) ?? new Set<number>();
-      const unique = existingCollectionIndices(this.schema, path).sort((a, b) => b - a);
-      for (const index of unique) {
-        if (!keep.has(index)) {
-          dispatch({ type: CommandType.RemoveItem, path, index, origin: 'SYSTEM' });
-        }
-      }
-    }
+    return importEngineState(
+      this,
+      {
+        materializeItem: (collectionPath, index) =>
+          this.handleAppendItem({ type: 'APPEND_ITEM', path: collectionPath, payload: {} }, index),
+        recomputeCollectionDependents: (collectionPath) =>
+          this.recomputeCollectionDependents(collectionPath),
+      },
+      state,
+    );
   }
 
   appendItem(collectionPath: string, overrides: Record<string, EngineValue> = {}): ChangeSet {
@@ -690,7 +624,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return this.execute([{ type: 'REMOVE_ITEM', path: collectionPath, index }]);
   }
 
-  protected handleAppendItem(command: AppendItemCommand): void {
+  protected handleAppendItem(command: AppendItemCommand, explicitIndex?: number): void {
     executeAppendCollectionItem(
       command,
       this.schema,
@@ -700,6 +634,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.transactionCoordinator,
       (p, f) => this.compileField(p, f),
       (p) => this.recomputeField(p),
+      explicitIndex,
     );
   }
 
