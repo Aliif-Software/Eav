@@ -26,7 +26,7 @@ interface CollectionItem {
               type="button"
               data-cy="add-item-btn"
               (click)="addItem()"
-              class="h-8 px-3 text-xs font-semibold text-white bg-brand hover:bg-brand-hover rounded-md transition-colors"
+              class="h-8 px-3 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
             >
               + Add
             </button>

@@ -18,19 +18,9 @@ import {
 } from '@eav/core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-const engineVersions = new WeakMap<EavEngineWithValidation, number>();
-const lastEngineChangeSets = new WeakMap<EavEngineWithValidation, ChangeSet>();
+import { bumpEngineVersion, getEngineSnapshot, subscribeEngine } from './engine-version';
 
-function bumpEngineVersion(engine: EavEngineWithValidation, cs?: ChangeSet): void {
-  if (cs) {
-    if (lastEngineChangeSets.get(engine) === cs) {
-      return;
-    }
-    lastEngineChangeSets.set(engine, cs);
-  }
-  const prev = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
-  engineVersions.set(engine, prev + 1);
-}
+export { getEngineSnapshot, subscribeEngine } from './engine-version';
 
 export interface UseEavEngineResult {
   compiled: boolean;
@@ -317,21 +307,6 @@ export function useEavEngine(
     removeItem,
     engine,
   };
-}
-
-/** Optional external-store helper for fine-grained subscriptions. */
-export function subscribeEngine(
-  engine: EavEngineWithValidation,
-  onStoreChange: () => void,
-): () => void {
-  return engine.subscribe((cs) => {
-    bumpEngineVersion(engine, cs);
-    onStoreChange();
-  });
-}
-
-export function getEngineSnapshot(engine: EavEngineWithValidation): number {
-  return engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
 }
 
 export function useEngineVersion(engine: EavEngineWithValidation): number {

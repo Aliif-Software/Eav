@@ -58,7 +58,7 @@ describe('Invoice Demo — Visual', () => {
       cy.contains('button', 'Finalize Invoice')
         .should('be.visible')
         .should('have.class', 'bg-brand')
-        .should('have.class', 'text-white')
+        .should('have.class', 'text-on-brand')
         .should('have.class', 'font-semibold');
     });
   });

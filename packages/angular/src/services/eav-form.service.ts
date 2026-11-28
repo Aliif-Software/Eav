@@ -23,7 +23,6 @@ import {
   readonly,
   validate,
 } from '@angular/forms/signals';
-import { EavField } from '@eav/core';
 
 import { EavFieldType } from '../constants';
 import {
@@ -34,6 +33,7 @@ import {
 } from '../schema-transform';
 import { EavEngineService } from './eav-engine.service';
 import { createFallbackInjector } from './eav-form-injector';
+import { EavFormModelBuilder, toNumberOrNull } from './eav-form-model';
 import { EavFormValidation } from './eav-form-validation';
 import type {
   EavFormModel,
@@ -72,12 +72,17 @@ export function provideEavForm(): Provider[] {
 export class EavFormService implements OnDestroy {
   private readonly engineService = inject(EavEngineService);
   private readonly injector = inject(Injector);
+  private readonly model = new EavFormModelBuilder({
+    getSchema: () => this.engineService.getSchema(),
+    getValue: (path) => this.engineService.getValue(path),
+    resolveField: (path) => this.resolveField(path),
+  });
   private readonly validation = new EavFormValidation({
     isCompiled: () => this.engineService.isCompiled(),
     resolveField: (path) => this.resolveField(path),
     getCoreField: (path) => this.engineService.getSchema()[path],
     validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
-    toNumberOrNull: (value) => this.toNumberOrNull(value),
+    toNumberOrNull,
   });
 
   private rawSetModel!: (value: EavFormModel) => void;
@@ -260,7 +265,7 @@ export class EavFormService implements OnDestroy {
   private refreshModelFromEngine(): void {
     this.isSyncing = true;
     try {
-      this.rawSetModel(this.buildModelFromEngine());
+      this.rawSetModel(this.model.buildModel());
       this.schemaVersionSignal.update((v) => v + 1);
     } finally {
       this.isSyncing = false;
@@ -335,62 +340,6 @@ export class EavFormService implements OnDestroy {
     return base;
   }
 
-  private buildModelFromEngine(): EavFormModel {
-    const engineSchema = this.engineService.getSchema();
-    const model: EavFormModel = {};
-
-    for (const [canonicalPath, coreField] of Object.entries(engineSchema)) {
-      if (coreField.rule || coreField.collection) continue;
-      model[canonicalPath] = this.getEffectiveEngineValue(canonicalPath, coreField);
-    }
-
-    return model;
-  }
-
-  private getEffectiveEngineValue(path: string, coreField?: EavField): EavFormValue {
-    const raw = this.engineService.getValue(path);
-    if (raw !== undefined) {
-      return this.normalizeModelValue(path, raw);
-    }
-    const field = coreField ?? this.engineService.getSchema()[path];
-    if (field?.value !== undefined) {
-      return this.normalizeModelValue(path, field.value);
-    }
-    return this.getDefaultModelValue(path);
-  }
-
-  private getDefaultModelValue(path: string): EavFormValue {
-    const uiField = this.resolveField(path);
-    if (uiField?.type === EavFieldType.Number) return null;
-    if (uiField?.type === EavFieldType.Checkbox) return false;
-    return '';
-  }
-
-  private normalizeModelValue(path: string, value: unknown): EavFormValue {
-    const uiField = this.resolveField(path);
-    if (uiField?.type === EavFieldType.Number) {
-      return this.toNumberOrNull(value);
-    }
-    if (uiField?.type === EavFieldType.Checkbox) {
-      return Boolean(value);
-    }
-    if (value === null || value === undefined) {
-      return '';
-    }
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
-      return value;
-    }
-    return String(value);
-  }
-
-  private toNumberOrNull(value: unknown): number | null {
-    if (value === null || value === '' || value === undefined) return null;
-    if (typeof value === 'number') return Number.isNaN(value) ? null : value;
-    if (typeof value !== 'string' || value.trim() === '') return null;
-    const parsed = Number(value);
-    return Number.isNaN(parsed) ? null : parsed;
-  }
-
   private requiresDisabledForReadonly(path: string): boolean {
     const type = this.resolveField(path)?.type;
     return Boolean(type && READONLY_DISABLED_TYPES.has(type));
@@ -402,8 +351,8 @@ export class EavFormService implements OnDestroy {
     try {
       this.engineService.batch((dispatch) => {
         for (const [path, value] of Object.entries(values)) {
-          const currentEffective = this.getEffectiveEngineValue(path);
-          const nextEffective = this.normalizeModelValue(path, value);
+          const currentEffective = this.model.getEffectiveValue(path);
+          const nextEffective = this.model.normalizeValue(path, value);
           if (Object.is(currentEffective, nextEffective)) continue;
 
           dispatch({
@@ -413,7 +362,7 @@ export class EavFormService implements OnDestroy {
           });
         }
       });
-      this.rawSetModel(this.buildModelFromEngine());
+      this.rawSetModel(this.model.buildModel());
     } finally {
       this.isSyncing = false;
     }
@@ -423,7 +372,7 @@ export class EavFormService implements OnDestroy {
     if (!this.uiSchema) return;
     this.isSyncing = true;
     try {
-      this.rawSetModel(this.buildModelFromEngine());
+      this.rawSetModel(this.model.buildModel());
     } finally {
       this.isSyncing = false;
     }

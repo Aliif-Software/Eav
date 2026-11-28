@@ -1,62 +1,31 @@
 import '@angular/compiler';
-import {
-  DestroyRef,
-  Injector,
-  StaticProvider,
-  WritableSignal,
-  runInInjectionContext,
-  signal,
-} from '@angular/core';
+import { DestroyRef, WritableSignal, runInInjectionContext, signal } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
 import { EavCollectionComponent } from '../../src/components/eav-collection.component';
 import { NgEavField, NgEavSchema, SchemaTransformOptions } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
-import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
+import { EavFormService } from '../../src/services/eav-form.service';
+import { createChildInjector, createFormScope } from '../helpers/form-scope';
 
 function createCollectionTestHarness(
   schema: NgEavSchema,
   collectionPath: string,
   transformOptions?: SchemaTransformOptions,
 ) {
-  let isDestroyed = false;
-  const destroyCallbacks: Array<() => void> = [];
-  const destroyRef: DestroyRef = {
-    get destroyed() {
-      return isDestroyed;
-    },
-    onDestroy: (cb: () => void) => {
-      destroyCallbacks.push(cb);
-      return () => {};
-    },
-  };
-
-  const providers: StaticProvider[] = [
-    ...provideEavForm().map((p) =>
-      typeof p === 'function'
-        ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
-        : (p as StaticProvider),
-    ),
-    { provide: DestroyRef, useValue: destroyRef },
-  ];
-
-  const injector = Injector.create({ providers });
-  const engineService = injector.get(EavEngineService);
-  const formService = runInInjectionContext(injector, () => new EavFormService());
+  const scope = createFormScope();
+  const { injector, engineService, formService, destroyRef } = scope;
 
   if (transformOptions) {
     formService.setTransformOptions(transformOptions);
   }
   formService.createForm(schema);
 
-  const childInjector = Injector.create({
-    parent: injector,
-    providers: [
-      { provide: EavEngineService, useValue: engineService },
-      { provide: EavFormService, useValue: formService },
-      { provide: DestroyRef, useValue: destroyRef },
-    ],
-  });
+  const childInjector = createChildInjector(injector, [
+    { provide: EavEngineService, useValue: engineService },
+    { provide: EavFormService, useValue: formService },
+    { provide: DestroyRef, useValue: destroyRef },
+  ]);
 
   const component = runInInjectionContext(childInjector, () => new EavCollectionComponent());
   const fieldSignal: WritableSignal<NgEavField | undefined> = signal(schema.fields[collectionPath]);
@@ -72,12 +41,7 @@ function createCollectionTestHarness(
     engineService,
     formService,
     fieldSignal,
-    destroy: () => {
-      isDestroyed = true;
-      destroyCallbacks.forEach((cb) => cb());
-      formService.ngOnDestroy();
-      engineService.ngOnDestroy();
-    },
+    destroy: scope.destroy,
   };
 }
 
