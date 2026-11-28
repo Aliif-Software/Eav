@@ -21,37 +21,61 @@ export const absDefinition: FunctionDefinition = {
 
 export const minDefinition: FunctionDefinition = {
   name: 'MIN',
-  arity: 2,
+  arity: 'variadic',
   evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const [a, b] = args;
-    if (typeof a !== 'number' || typeof b !== 'number') {
+    if (args.length === 0) {
       return {
         ok: false,
         error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: 'MIN expects two numbers',
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'MIN expects at least 1 argument',
         },
       };
     }
-    return { ok: true, value: Math.min(a, b) };
+    let min = Infinity;
+    for (const arg of args) {
+      if (typeof arg !== 'number') {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `MIN expected number, got ${typeof arg}`,
+          },
+        };
+      }
+      if (arg < min) min = arg;
+    }
+    return { ok: true, value: min };
   },
 };
 
 export const maxDefinition: FunctionDefinition = {
   name: 'MAX',
-  arity: 2,
+  arity: 'variadic',
   evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const [a, b] = args;
-    if (typeof a !== 'number' || typeof b !== 'number') {
+    if (args.length === 0) {
       return {
         ok: false,
         error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: 'MAX expects two numbers',
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'MAX expects at least 1 argument',
         },
       };
     }
-    return { ok: true, value: Math.max(a, b) };
+    let max = -Infinity;
+    for (const arg of args) {
+      if (typeof arg !== 'number') {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalTypeMismatch,
+            message: `MAX expected number, got ${typeof arg}`,
+          },
+        };
+      }
+      if (arg > max) max = arg;
+    }
+    return { ok: true, value: max };
   },
 };
 

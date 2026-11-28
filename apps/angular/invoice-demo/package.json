@@ -12,25 +12,26 @@
     "check": "pnpm run lint && pnpm run format:check && pnpm run build"
   },
   "dependencies": {
-    "@angular/common": "^21.2.8",
-    "@angular/compiler": "^21.2.8",
-    "@angular/core": "^21.2.8",
-    "@angular/forms": "^21.2.8",
-    "@angular/platform-browser": "^21.2.8",
+    "@angular/common": "^22.3.0",
+    "@angular/compiler": "^22.3.0",
+    "@angular/core": "^22.3.0",
+    "@angular/forms": "^22.3.0",
+    "@angular/platform-browser": "^22.3.0",
     "@eav/angular": "workspace:*",
     "@eav/core": "workspace:*",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@angular/build": "^21.2.8",
-    "@angular/cli": "^21.2.8",
-    "@tailwindcss/postcss": "^4.0.0",
-    "cypress": "^15.14.1",
-    "daisyui": "^5.0.0",
-    "oxfmt": "^0.44.0",
-    "oxlint": "^1.59.0",
-    "postcss": "^8.4.0",
-    "tailwindcss": "^4.0.0",
-    "typescript": "^6.0.2"
+    "@angular/build": "^22.3.0",
+    "@angular/cli": "^22.3.0",
+    "@angular/compiler-cli": "^22.3.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "cypress": "^16.4.0",
+    "daisyui": "^5.8.3",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3"
   }
 }

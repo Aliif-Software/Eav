@@ -1,44 +1,191 @@
-import { expect, describe, it, vi } from 'vitest';
+import '@angular/compiler';
+import { Injector, StaticProvider, Type, runInInjectionContext } from '@angular/core';
+import { describe, expect, it } from 'vitest';
 
-/**
- * InvoiceDemoComponent relies on Angular decorated classes and a full Angular build context. These
- * tests cover the service-level logic (computed signal derivation) that the component delegates to
- * EavEngineService. Full rendering tests live in Cypress Component Tests.
- */
-describe('InvoiceDemoComponent — service layer', () => {
-  it('should expose getValue for computed paths', () => {
-    const getValue = (path: string) => {
-      const vals: Record<string, number> = {
-        subtotal: 200,
-        discountRate: 0,
-        discountAmount: 0,
-        taxableAmount: 200,
-        taxAmount: 16,
-        total: 216,
-      };
-      return vals[path];
-    };
-    expect(getValue('subtotal')).toBe(200);
-    expect(getValue('total')).toBe(216);
+import { NgEavSchema } from '../../src/schema-transform';
+import { EavEngineService } from '../../src/services/eav-engine.service';
+import {
+  EavFieldRegistryService,
+  provideEavFieldRenderers,
+} from '../../src/services/eav-field-registry.service';
+import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
+
+const invoiceSchemaFixture: NgEavSchema = {
+  version: '2.0',
+  fields: {
+    customerName: {
+      type: 'text',
+      value: 'Acme Corporation',
+      validations: [{ rule: 'required', message: 'Customer name is required' }],
+    },
+    customerEmail: {
+      type: 'email',
+      value: 'billing@acme.com',
+      validations: [
+        { rule: 'required', message: 'Email is required' },
+        { rule: 'email', message: 'Invalid email address' },
+      ],
+    },
+    items: {
+      type: 'collection',
+      collection: {
+        itemSchema: {
+          version: '2.0',
+          fields: {
+            description: {
+              type: 'text',
+              value: '',
+              validations: [{ rule: 'required', message: 'Description is required' }],
+            },
+            quantity: {
+              type: 'number',
+              value: 1,
+              validations: [{ rule: 'value > 0', message: 'Quantity must be greater than 0' }],
+            },
+            unitPrice: {
+              type: 'number',
+              value: 0,
+              validations: [{ rule: 'value >= 0', message: 'Price cannot be negative' }],
+            },
+            lineTotal: {
+              type: 'computed',
+              rule: 'quantity * unitPrice',
+            },
+          },
+        },
+      },
+    },
+    itemCount: {
+      type: 'computed',
+      rule: 'COUNT(items[*].description)',
+    },
+    subtotal: {
+      type: 'computed',
+      rule: 'SUM(items[*].lineTotal)',
+    },
+    discountRate: {
+      type: 'number',
+      value: 0,
+      visibility: { rule: 'subtotal > 1000' },
+    },
+    discountAmount: {
+      type: 'computed',
+      rule: 'IF(subtotal > 1000, subtotal * discountRate, 0)',
+    },
+    taxableAmount: {
+      type: 'computed',
+      rule: 'subtotal - discountAmount',
+    },
+    taxRate: {
+      type: 'number',
+      value: 0.08,
+    },
+    taxAmount: {
+      type: 'computed',
+      rule: 'taxableAmount * taxRate',
+    },
+    total: {
+      type: 'computed',
+      rule: 'taxableAmount + taxAmount',
+    },
+  },
+};
+
+function createInvoiceFormScope() {
+  const providers = provideEavForm().map((p) =>
+    typeof p === 'function'
+      ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
+      : (p as StaticProvider),
+  );
+  const injector = Injector.create({ providers });
+  const engineService = injector.get(EavEngineService);
+  const formService = runInInjectionContext(injector, () => new EavFormService());
+  const form = formService.createForm(invoiceSchemaFixture);
+
+  return {
+    engineService,
+    formService,
+    form,
+    destroy: () => {
+      formService.ngOnDestroy();
+      engineService.ngOnDestroy();
+    },
+  };
+}
+
+describe('Invoice workflow & EavFieldRegistryService integration', () => {
+  it('should compile invoice schema with version stamped on exported state', () => {
+    const scope = createInvoiceFormScope();
+
+    expect(scope.engineService.getSchemaVersion()).toBe('2.0');
+    expect(scope.engineService.exportState()?.schemaVersion).toBe('2.0');
+    expect(scope.engineService.getValue('customerName')).toBe('Acme Corporation');
+    expect(scope.engineService.getValue('taxRate')).toBe(0.08);
+    expect(scope.engineService.getValue('total')).toBe(0);
+
+    scope.destroy();
   });
 
-  it('should expose collection paths via getSchema', () => {
-    const getSchema = () => ({
-      items: { collection: { itemSchema: {} } },
+  it('should keep discountRate hidden when subtotal <= 1000 and show it when subtotal > 1000', () => {
+    const scope = createInvoiceFormScope();
+
+    expect(scope.engineService.isFieldVisible('discountRate')).toBe(false);
+
+    scope.engineService.appendItem('items', {
+      description: 'Consulting',
+      quantity: 10,
+      unitPrice: 100,
     });
-    const schema = getSchema();
-    const collectionPaths = Object.entries(schema)
-      .filter(([, f]) => f.collection)
-      .map(([p]) => p);
-    expect(collectionPaths).toContain('items');
+    expect(scope.engineService.getValue('subtotal')).toBe(1000);
+    expect(scope.engineService.isFieldVisible('discountRate')).toBe(false);
+
+    scope.formService.getControl('items[0].quantity')?.setValue(11);
+    expect(scope.engineService.getValue('subtotal')).toBe(1100);
+    expect(scope.engineService.isFieldVisible('discountRate')).toBe(true);
+
+    scope.destroy();
   });
 
-  it('should return undefined for unknown paths', () => {
-    const getValue = vi.fn((path: string) => {
-      const vals: Record<string, number> = { subtotal: 200 };
-      return vals[path];
+  it('should calculate line totals, discountAmount, taxableAmount, taxAmount, and total across items', () => {
+    const scope = createInvoiceFormScope();
+
+    scope.engineService.appendItem('items', {
+      description: 'Architecture Review',
+      quantity: 10,
+      unitPrice: 150,
     });
-    expect(getValue('nonexistent')).toBeUndefined();
-    expect(getValue).toHaveBeenCalledWith('nonexistent');
+    scope.engineService.appendItem('items', {
+      description: 'Implementation',
+      quantity: 5,
+      unitPrice: 100,
+    });
+
+    expect(scope.engineService.getValue('itemCount')).toBe(2);
+    expect(scope.engineService.getValue('subtotal')).toBe(2000);
+
+    scope.formService.getControl('discountRate')?.setValue(0.1);
+    expect(scope.engineService.getValue('discountAmount')).toBe(200);
+    expect(scope.engineService.getValue('taxableAmount')).toBe(1800);
+    expect(scope.engineService.getValue('taxAmount')).toBe(144);
+    expect(scope.engineService.getValue('total')).toBe(1944);
+
+    scope.destroy();
+  });
+
+  it('should register and resolve custom field renderers via provideEavFieldRenderers', () => {
+    class MockCurrencyRenderer {}
+    const providers = provideEavFieldRenderers({
+      currency: MockCurrencyRenderer as Type<unknown>,
+    }).map((p) =>
+      typeof p === 'function'
+        ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
+        : (p as StaticProvider),
+    );
+    const injector = Injector.create({ providers });
+    const registry = runInInjectionContext(injector, () => new EavFieldRegistryService());
+
+    expect(registry.has('currency')).toBe(true);
+    expect(registry.get('currency')).toBe(MockCurrencyRenderer);
+    expect(registry.get('nonexistent')).toBeUndefined();
   });
 });

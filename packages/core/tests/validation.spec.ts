@@ -37,6 +37,61 @@ describe('EavEngineWithValidation', () => {
       expect(result.errors).toHaveLength(0);
     });
 
+    it('should support value alias in validation rules', () => {
+      const schema: EavSchema = {
+        quantity: {
+          value: 0,
+          validations: [{ rule: 'value > 0', message: 'Quantity must be greater than 0' }],
+        },
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('quantity').valid).toBe(false);
+
+      engine.dispatch({ type: 'SET_VALUE', path: 'quantity', payload: 1, origin: 'USER' });
+      expect(engine.validateField('quantity').valid).toBe(true);
+    });
+
+    it('should support email validation rule', () => {
+      const schema: EavSchema = {
+        email: {
+          value: 'not-an-email',
+          validations: [{ rule: 'email', message: 'Invalid email' }],
+        },
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('email').valid).toBe(false);
+
+      engine.dispatch({
+        type: 'SET_VALUE',
+        path: 'email',
+        payload: 'a@b.co',
+        origin: 'USER',
+      });
+      expect(engine.validateField('email').valid).toBe(true);
+    });
+
+    it('should support pluggable custom validators via registerValidator', () => {
+      engine.registerValidator('iban', (value) => {
+        return typeof value === 'string' && /^DE\d{4}$/.test(value);
+      });
+
+      engine.compile({
+        account: {
+          value: 'INVALID',
+          validations: [{ rule: 'iban', message: 'Invalid IBAN' }],
+        },
+      });
+
+      expect(engine.hasValidator('iban')).toBe(true);
+      expect(engine.validateField('account').valid).toBe(false);
+      expect(engine.validateField('account').errors[0]?.message).toBe('Invalid IBAN');
+
+      engine.dispatch({ type: 'SET_VALUE', path: 'account', payload: 'DE1234', origin: 'USER' });
+      expect(engine.validateField('account').valid).toBe(true);
+    });
+
     it('should fail validation when rule evaluates to false', () => {
       const schema: EavSchema = {
         Price: {
@@ -260,6 +315,62 @@ describe('EavEngineWithValidation', () => {
       const afterRollback = engine.validateField('Price');
       expect(afterRollback.valid).toBe(true);
       expect(afterRollback.errors).toHaveLength(0);
+    });
+
+    it('should fail closed when rule evaluates against empty string, null, or invalid syntax', () => {
+      const schema: EavSchema = {
+        Amount: {
+          value: '',
+          validations: [{ rule: 'value > 0', message: 'Amount must be positive' }],
+        },
+        NullAmount: {
+          value: null,
+          validations: [{ rule: 'NullAmount > 0', message: 'NullAmount must be positive' }],
+        },
+        BrokenRule: {
+          value: 10,
+          validations: [{ rule: 'value >>> 0', message: 'Broken validation syntax' }],
+        },
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('Amount').valid).toBe(false);
+      expect(engine.validateField('NullAmount').valid).toBe(false);
+      expect(engine.validateField('BrokenRule').valid).toBe(false);
+    });
+
+    it('should resolve collection item sibling short names and clean up rules on removeItem', () => {
+      const schema: EavSchema = {
+        items: {
+          collection: {
+            itemSchema: {
+              unitPrice: { value: 100 },
+              discount: {
+                value: 10,
+                validations: [
+                  {
+                    rule: 'discount <= unitPrice',
+                    message: 'Discount cannot exceed unit price',
+                  },
+                ],
+              },
+            },
+          },
+        },
+      };
+
+      engine.compile(schema);
+      engine.appendItem('items', { unitPrice: 100, discount: 20 });
+      engine.appendItem('items', { unitPrice: 50, discount: 80 });
+
+      expect(engine.validateField('items[0].discount').valid).toBe(true);
+      expect(engine.validateField('items[1].discount').valid).toBe(false);
+      expect(engine.validateFieldValue('items[0].discount', 120).valid).toBe(false);
+
+      engine.removeItem('items', 1);
+      const allResults = engine.validateAll();
+      expect(allResults.map((r) => r.path)).toEqual(['items[0].discount']);
+      expect(allResults.every((r) => r.valid)).toBe(true);
     });
   });
 });

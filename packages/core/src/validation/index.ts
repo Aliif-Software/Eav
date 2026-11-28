@@ -1,5 +1,5 @@
 export { EavEngineWithValidation } from './engine-with-validation';
-export type { ValidationResult } from './engine-with-validation';
+export type { CustomValidatorFn, ValidationResult } from './engine-with-validation';
 export {
   AsyncValidationService,
   createRemoteValidator,
@@ -10,3 +10,5 @@ export type {
   AsyncValidationRequest,
   AsyncValidationResponse,
 } from './async-validation';
+export { lintSchema } from './schema-linter';
+export type { SchemaLintIssue, SchemaLintResult, SchemaLintSeverity } from './schema-linter';

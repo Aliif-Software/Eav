@@ -1,0 +1,186 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+
+import { EavEngine } from '../src/core/engine';
+import { EngineHistory } from '../src/core/history';
+import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
+
+describe('EngineHistory', () => {
+  let engine: EavEngine;
+  let history: EngineHistory;
+
+  beforeEach(() => {
+    engine = new EavEngine();
+    engine.compile({
+      a: { value: 1 },
+      b: { value: 2 },
+      sum: { rule: 'a + b' },
+    });
+    history = new EngineHistory(engine);
+    history.attach();
+  });
+
+  afterEach(() => {
+    history.detach();
+    engine.destroy();
+  });
+
+  it('undoes and redoes value edits', () => {
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 10, origin: 'USER' });
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
+
+    expect(history.canUndo()).toBe(true);
+    history.undo();
+    expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 1 });
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 3 });
+
+    expect(history.canRedo()).toBe(true);
+    history.redo();
+    expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 10 });
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
+  });
+
+  it('throws when attaching to an uncompiled engine', () => {
+    const uncompiled = new EavEngine();
+    const h = new EngineHistory(uncompiled);
+    expect(() => h.attach()).toThrow('Engine not compiled. Call compile() first.');
+    uncompiled.destroy();
+  });
+
+  it('undoes newly-set optional scalar field and deleted default scalar field', () => {
+    const e = new EavEngine();
+    e.compile({
+      a: { value: 5 },
+      optionalNote: {},
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: 'SET_VALUE', path: 'optionalNote', payload: 'added', origin: 'USER' });
+    expect(e.getBlackboard().get('optionalNote')).toEqual({ kind: 'value', value: 'added' });
+
+    h.undo();
+    expect(e.getBlackboard().get('optionalNote')).toBeUndefined();
+
+    e.dispatch({ type: 'DELETE', path: 'a', origin: 'USER' });
+    expect(e.getBlackboard().get('a')).toBeUndefined();
+
+    h.undo();
+    expect(e.getBlackboard().get('a')).toEqual({ kind: 'value', value: 5 });
+
+    h.detach();
+    e.destroy();
+  });
+});
+
+describe('applyMigrations', () => {
+  it('renames paths across versions', () => {
+    const result = applyMigrations(
+      { version: 1, values: { oldPrice: 42 }, errors: {} },
+      { price: { value: 0 } },
+      '1.0',
+      '2.0',
+      [
+        {
+          from: '1.0',
+          to: '2.0',
+          migrate: (s) => renamePath(s, 'oldPrice', 'price'),
+        },
+      ],
+    );
+    expect(result.steps).toEqual(['1.0→2.0']);
+    expect(result.state.values['price']).toBe(42);
+    expect(result.state.values['oldPrice']).toBeUndefined();
+  });
+
+  it('injects defaults', () => {
+    const result = applyMigrations(
+      { version: 1, values: {}, errors: {} },
+      { taxRate: { value: 0.08 } },
+      '1.0',
+      '1.1',
+      [
+        {
+          from: '1.0',
+          to: '1.1',
+          migrate: (s) => ensureDefault(s, 'taxRate', 0.08),
+        },
+      ],
+    );
+    expect(result.state.values['taxRate']).toBe(0.08);
+  });
+
+  it('throws when a step is missing', () => {
+    expect(() =>
+      applyMigrations({ version: 1, values: {}, errors: {} }, {}, '1.0', '3.0', [
+        { from: '1.0', to: '2.0', migrate: (s) => s },
+      ]),
+    ).toThrow(/No migration path/);
+  });
+
+  it('deep-clones array values during migration', () => {
+    const sourceArray = ['a', 'b'];
+    const initial = { version: 1 as const, values: { list: sourceArray }, errors: {} };
+    const result = applyMigrations(initial, {}, '1.0', '2.0', [
+      {
+        from: '1.0',
+        to: '2.0',
+        migrate: (s) => ensureDefault(s, 'otherList', ['x']),
+      },
+    ]);
+    (result.state.values['list'] as string[]).push('c');
+    expect(sourceArray).toEqual(['a', 'b']);
+  });
+
+  it('automatically infers source version from state.schemaVersion and stamps target schemaVersion', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      version: '1.0',
+      fields: {
+        oldPrice: { type: 'number', value: 99 },
+      },
+    });
+    const exported = engine.exportState();
+    expect(exported.schemaVersion).toBe('1.0');
+
+    const migrated = applyMigrations(exported, { price: { value: 0 } }, '2.0', [
+      {
+        from: '1.0',
+        to: '2.0',
+        migrate: (s) => renamePath(s, 'oldPrice', 'price'),
+      },
+    ]);
+    expect(migrated.from).toBe('1.0');
+    expect(migrated.to).toBe('2.0');
+    expect(migrated.state.schemaVersion).toBe('2.0');
+    expect(migrated.state.values['price']).toBe(99);
+    engine.destroy();
+  });
+
+  it('invokes EavPlugin onCompile, beforeCommand, and afterTransaction hooks', () => {
+    const engine = new EavEngine();
+    const events: string[] = [];
+
+    engine.registerPlugin({
+      name: 'audit-plugin',
+      init: () => events.push('init'),
+      onCompile: () => events.push('onCompile'),
+      beforeCommand: (cmd) => {
+        events.push(`before:${cmd.type}:${cmd.path}`);
+        if (cmd.type === 'SET_VALUE' && typeof cmd.payload === 'number') {
+          return { ...cmd, payload: cmd.payload * 10 };
+        }
+      },
+      afterTransaction: (cs) => {
+        events.push(`after:${Object.keys(cs.changes).join(',')}`);
+      },
+      onDestroy: () => events.push('onDestroy'),
+    });
+
+    engine.compile({ a: { value: 1 } });
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 3, origin: 'USER' });
+    expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
+    engine.destroy();
+
+    expect(events).toEqual(['init', 'onCompile', 'before:SET_VALUE:a', 'after:a', 'onDestroy']);
+  });
+});

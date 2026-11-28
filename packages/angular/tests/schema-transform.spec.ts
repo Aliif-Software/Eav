@@ -84,6 +84,97 @@ describe('SchemaTransform', () => {
   });
 
   describe('nested fields', () => {
+    it('should preserve visibility rules on core schema', () => {
+      const authoring: NgEavSchema = {
+        version: '1.0',
+        fields: {
+          subtotal: { type: 'number', value: 500 },
+          discountRate: {
+            type: 'number',
+            value: 0,
+            visibility: { rule: 'subtotal > 1000' },
+          },
+        },
+      };
+
+      const result = transform.transform(authoring);
+      expect(result.coreSchema.discountRate).toEqual({
+        value: 0,
+        visibility: { rule: 'subtotal > 1000' },
+      });
+    });
+
+    it('should resolve named collection schema references in both coreSchema and uiSchema without mutating input', () => {
+      const lineItem: NgEavSchema = {
+        version: '1.0',
+        fields: {
+          qty: { type: 'number', value: 1, ui: { label: 'Quantity' } },
+          price: { type: 'number', value: 0, ui: { label: 'Unit Price' } },
+        },
+      };
+      const withRegistry = new SchemaTransform({
+        schemaRegistry: { LineItem: lineItem },
+      });
+
+      const authoring: NgEavSchema = {
+        version: '1.0',
+        fields: {
+          items: {
+            type: 'collection',
+            collection: { itemSchema: 'LineItem' },
+          },
+          nestedGroup: {
+            type: 'object',
+            fields: {
+              subItems: {
+                type: 'collection',
+                collection: { itemSchema: 'LineItem' },
+              },
+            },
+          },
+        },
+      };
+
+      const result = withRegistry.transform(authoring);
+      expect(result.coreSchema.items?.collection?.itemSchema).toEqual({
+        qty: { value: 1 },
+        price: { value: 0 },
+      });
+      expect(result.coreSchema['nestedGroup.subItems']?.collection?.itemSchema).toEqual({
+        qty: { value: 1 },
+        price: { value: 0 },
+      });
+
+      // uiSchema must have resolved NgEavSchema objects, not raw strings
+      expect(typeof result.uiSchema.fields.items?.collection?.itemSchema).toBe('object');
+      expect(result.uiSchema.fields.items?.collection?.itemSchema).toEqual(lineItem);
+      expect(
+        typeof result.uiSchema.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema,
+      ).toBe('object');
+
+      // Caller's authoring object must not be mutated
+      expect(authoring.fields.items?.collection?.itemSchema).toBe('LineItem');
+      expect(authoring.fields.nestedGroup?.fields?.subItems?.collection?.itemSchema).toBe(
+        'LineItem',
+      );
+    });
+
+    it('should throw when a named collection schema reference is not in registry', () => {
+      const authoring: NgEavSchema = {
+        version: '1.0',
+        fields: {
+          items: {
+            type: 'collection',
+            collection: { itemSchema: 'MissingSchema' },
+          },
+        },
+      };
+
+      expect(() => transform.transform(authoring)).toThrow(
+        'Unknown collection schema reference "MissingSchema"',
+      );
+    });
+
     it('should transform nested object structure', () => {
       const authoring: NgEavSchema = {
         version: '1.0',
@@ -94,7 +185,7 @@ describe('SchemaTransform', () => {
               City: { type: 'text', value: 'NYC' },
               Zip: { type: 'text', value: '10001' },
             },
-          } as any,
+          },
         },
       };
 
@@ -113,7 +204,7 @@ describe('SchemaTransform', () => {
             fields: {
               Name: { type: 'text', value: 'John' },
             },
-          } as any,
+          },
         },
       };
 

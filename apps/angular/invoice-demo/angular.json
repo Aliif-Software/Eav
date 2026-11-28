@@ -18,7 +18,7 @@
             "browser": "src/main.ts",
             "polyfills": [],
             "tsConfig": "tsconfig.app.json",
-            "assets": [],
+            "assets": ["src/favicon.svg"],
             "styles": ["src/styles.css"],
             "scripts": []
           },
@@ -55,5 +55,8 @@
         }
       }
     }
+  },
+  "cli": {
+    "analytics": false
   }
 }

@@ -1,163 +1,132 @@
-# EAV Monorepo
+# EAV
 
-This repository is intentionally structured as a **monorepo** so the framework-agnostic runtime and framework adapters evolve together without mixing responsibilities.
+**Experimental 0.1.0** — Entity–Attribute–Value rule engine for complex forms.
 
-## Direction and architecture
+Framework-agnostic core with Angular and React adapters. Built for cascading calculations, collections, visibility, and validation without `eval`.
 
-- **`@eav/core`**: framework-agnostic engine only (model, parser/evaluator, dependency graph, transactions, validation).
-- **`@eav/angular`**: Angular-oriented schema transform and adapter layer.
-- Future framework packages (React/Vue/etc.) will be added as separate workspace packages, not inside core.
+[![CI](https://github.com/abdebek/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/abdebek/Eav/actions/workflows/ci.yml)
 
-This separation is a deliberate decision to keep core stable, portable, and adapter-neutral while enabling framework-specific UX and integration patterns to iterate independently.
+> **Not a 1.0.** Core is the product; adapters are evolving. Read [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) before production use.
 
-## Workspace packages
+## Why this exists
 
-### Libraries
-- `packages/core` -> `@eav/core`
-- `packages/angular` -> `@eav/angular`
+Dynamic forms usually grow into spaghetti: ad-hoc formulas, partial recompute, framework lock-in. EAV keeps:
 
-### Demo Apps
-- `apps/angular/invoice-demo` -> Angular invoice form demo
+- **Deterministic recompute** via a dependency graph + transactions
+- **Portable rules** as a small expression language (AST, not `eval`)
+- **Adapters** that do not pollute the core
 
-## Monorepo commands
+## Packages
 
-- `pnpm run check` - full quality gate across workspace
-- `pnpm run test` - run package tests
-- `pnpm run build` - build all packages
+| Package | Role | Maturity |
+|---------|------|----------|
+| [`@eav/core`](./packages/core) | Engine, parser, graph, validation, history, migrations | Alpha / strongest |
+| [`@eav/angular`](./packages/angular) | Schema transform + form components | Alpha |
+| [`@eav/react`](./packages/react) | Hooks + minimal UI | Prototype |
 
-## Running the Angular Invoice Demo
+**Repo:** [github.com/abdebek/Eav](https://github.com/abdebek/Eav) · **Version:** `0.1.0`
 
-A complete invoice form demo is available in `apps/angular/invoice-demo`. It showcases:
-
-- Dynamic collections (add/remove line items)
-- Computed fields (line totals, subtotals, tax, total)
-- Conditional visibility (discount field only shows when subtotal > $1000)
-- Real-time validation
-
-### Prerequisites
+## Quick start (core)
 
 ```bash
-# Install dependencies (from repo root)
 pnpm install
+pnpm --filter @eav/core test
 ```
-
-### Serve the demo
-
-```bash
-cd apps/angular/invoice-demo
-pnpm run start
-# or
-npx ng serve --open
-```
-
-The app will be served at `http://localhost:4200`.
-
-### Build the demo
-
-```bash
-cd apps/angular/invoice-demo
-pnpm run build
-```
-
-Output goes to `apps/angular/invoice-demo/dist/invoice-demo/`.
-
-## Demo Features
-
-The invoice demo uses the full EAV stack:
-
-```typescript
-// apps/angular/invoice-demo/src/app/app.component.ts
-import { InvoiceDemoComponent } from '@eav/angular/runtime';
-```
-
-**Schema features demonstrated:**
-- `collection` - Dynamic line items with `appendItem()` / `removeItem()`
-- `rule` - Computed fields like `quantity * unitPrice`
-- `visibility` - Conditional display based on engine state
-- `validations` - Required fields, email format, min/max values
-- Built-in functions: `SUM()`, `COUNT()`, `IF()`, `AVG()`
-- Custom functions via `engine.registerFunction()`
-
-### Custom functions
-
-Custom functions must be registered before `compile()`, because the function registry is frozen during compilation.
 
 ```typescript
 import { EavEngine } from '@eav/core';
 
 const engine = new EavEngine();
-
-engine.registerFunction('DOUBLE_SUM', (args) => {
-  return args.reduce<number>((sum, value) => sum + Number(value), 0) * 2;
-});
-
 engine.compile({
-  a: { value: 10 },
-  b: { value: 20 },
-  result: { rule: 'DOUBLE_SUM(a, b)' },
+  price: { value: 100 },
+  qty: { value: 2 },
+  total: { rule: 'price * qty' },
 });
+
+engine.subscribe((cs) => console.log(cs.changes));
+engine.dispatch({ type: 'SET_VALUE', path: 'qty', payload: 5, origin: 'USER' });
+// total → 500
 ```
 
-Pass an explicit arity when the function should receive a fixed number of arguments:
+Custom functions must be registered **before** `compile()`.
+
+## Angular demo
+
+```bash
+pnpm run demo:angular
+# http://localhost:4200
+```
+
+Shows collections, computed totals, conditional discount visibility, validation, finalize history.
+
+**DI:** projected fields need the host to provide services:
 
 ```typescript
-engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+providers: provideEavForm()
 ```
 
-**Angular features demonstrated:**
-- `eav-form` - Host component with reactive forms
-- `eav-field` - Dynamic input rendering (text, number, email, computed)
-- `eav-collection` - Add/remove items with `@for` control flow
-- `eavVisibility` - Directive for conditional show/hide
+See [`packages/angular/README.md`](./packages/angular/README.md).
 
-## Development
+## React demo & minimal usage
 
-### Adding packages to the demo
-
-The demo app is part of the pnpm workspace, so `@eav/core` and `@eav/angular` are already linked:
-
-```json
-// apps/angular/invoice-demo/package.json
-{
-  "dependencies": {
-    "@eav/angular": "workspace:*",
-    "@eav/core": "workspace:*"
-  }
-}
+```bash
+pnpm run demo:react
+# http://localhost:4201
 ```
 
-Changes to the library packages are immediately reflected in the demo (no rebuild needed thanks to Vite).
+```tsx
+import { EavForm, EavField } from '@eav/react';
 
-### Hot reload
+<EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
+  <EavField path="price" type="number" label="Price" />
+  <EavField path="total" type="computed" label="Total" />
+</EavForm>
+```
 
-The Angular dev server (`ng serve`) watches for file changes and reloads automatically. This includes:
-- Changes in `apps/angular/invoice-demo/src/`
-- Changes in `packages/angular/src/` (via workspace link)
-- Changes in `packages/core/src/` (via workspace link)
+## Monorepo commands
+
+```bash
+pnpm run demo:angular # start Angular 22 invoice demo on :4200
+pnpm run demo:react   # start React 19 invoice demo on :4201
+pnpm run check        # typecheck + lint + format + test + benchmark + build + verify:pack
+pnpm run test
+pnpm run benchmark    # latency budgets — fail on regression
+pnpm run build
+```
 
 ## Architecture
 
 ```
-┌─────────────────────────────────────────────────┐
-│  apps/                                          │
-│  ├─ angular/                                    │
-│  │  └─ invoice-demo/    # Angular CLI app       │
-│  │                      # Invoice form demo     │
-│  │                                              │
-│  ├─ react/              # (future demos)        │
-│  └─ vue/                # (future demos)        │
-├─────────────────────────────────────────────────┤
-│  packages/                                      │
-│  ├─ angular/                                    │
-│  │  ├─ Schema transform                         │
-│  │  ├─ Components (eav-form, eav-field, etc.)   │
-│  │  ├─ Directives (eavVisibility)               │
-│  │  └─ Services (EavEngineService, etc.)        │
-│  │                                              │
-│  └─ core/                                       │
-│     ├─ Parser & Evaluator                       │
-│     ├─ Engine (transactions, recomputation)     │
-│     ├─ Built-in functions (SUM, COUNT, etc.)    │
-│     └─ Dynamic arrays (appendItem, removeItem)  │
-└─────────────────────────────────────────────────┘
+apps/angular/invoice-demo     Angular 22 invoice demo
+apps/react/invoice-demo       React 19 invoice demo (with EngineHistory undo/redo)
+packages/angular              Angular reactive form adapter & field registry
+packages/react                React hooks, form context, renderer registry & UI
+packages/core                 Framework-agnostic rule engine & schema transform
 ```
+
+## Docs
+
+| Doc | Contents |
+|-----|----------|
+| [API.md](./API.md) | Public API reference |
+| [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) | What 0.1 does *not* promise |
+| [docs/RELEASING.md](./docs/RELEASING.md) | Tag + npm publish |
+| [CHANGELOG.md](./CHANGELOG.md) | Version history |
+| [STYLE_GUIDE.md](./STYLE_GUIDE.md) | Contribution style |
+
+## Status of this release
+
+**Ship as experimental 0.1.0** for early adopters and feedback.
+
+Do **not** treat as a certified ledger, multiplayer CRDT form, or stable forever API.
+
+The bar we *do* meet:
+
+- Strong automated tests and CI (unit + benchmarks + build; e2e on PR)
+- No `eval` / `Function` constructor for rules
+- Clear monorepo boundaries
+- Documented limitations
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

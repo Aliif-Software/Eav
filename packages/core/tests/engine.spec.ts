@@ -474,7 +474,7 @@ describe('EavEngine', () => {
           type: 'PATCH_METADATA',
           payload: { rule: 'X + 1' },
         } as PatchMetadataCommand);
-      }).toThrow('Cycle detected in dependency graph');
+      }).toThrow('COMPILE_CYCLE_DETECTED');
 
       // Rejection must leave prior state intact
       expect(engine.getBlackboard().get('B')).toEqual({ kind: 'value', value: 1 });
@@ -497,6 +497,57 @@ describe('EavEngine', () => {
       } as PatchMetadataCommand);
       expect(correction.changes['B']).toBe(12);
       expect(correction.changes['X']).toBe(12);
+    });
+
+    it('should reject PATCH_METADATA with empty or invalid visibility rule', () => {
+      expect(() => {
+        engine.dispatch({
+          path: 'Price',
+          type: 'PATCH_METADATA',
+          payload: { visibility: { rule: '   ' } },
+        } as PatchMetadataCommand);
+      }).toThrow('Invalid PATCH_METADATA');
+
+      expect(() => {
+        engine.dispatch({
+          path: 'Price',
+          type: 'PATCH_METADATA',
+          payload: { visibility: { rule: 'Price >>>' } },
+        } as PatchMetadataCommand);
+      }).toThrow('Invalid PATCH_METADATA');
+    });
+  });
+
+  describe('isFieldVisible and collection visibility', () => {
+    it('should throw when calling isFieldVisible before compile', () => {
+      expect(() => engine.isFieldVisible('Price')).toThrow('Engine not compiled');
+    });
+
+    it('should evaluate single-field and collection-item visibility with sibling short names', () => {
+      engine.compile({
+        items: {
+          collection: {
+            itemSchema: {
+              unitPrice: { value: 10 },
+              discount: {
+                value: 0,
+                visibility: { rule: 'unitPrice >= 100' },
+              },
+            },
+          },
+        },
+      });
+
+      engine.appendItem('items', { unitPrice: 50, discount: 0 });
+      engine.appendItem('items', { unitPrice: 150, discount: 10 });
+
+      expect(engine.isFieldVisible('items[0].unitPrice')).toBe(true);
+      expect(engine.isFieldVisible('items[0].discount')).toBe(false);
+      expect(engine.isFieldVisible('items[1].discount')).toBe(true);
+
+      const allVis = engine.evaluateVisibility();
+      expect(allVis['items[0].discount']).toBe(false);
+      expect(allVis['items[1].discount']).toBe(true);
     });
   });
 

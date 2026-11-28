@@ -1,12 +1,31 @@
 import { CommandType } from '../constants';
-import { EavEngine } from '../core/engine';
-import { EavSchema, EavField, ActionCommand, ChangeSet, EngineValue } from '../core/model';
+import { EavEngine, type EngineStateBackup } from '../core/engine';
+import {
+  EavSchema,
+  EavField,
+  ActionCommand,
+  ChangeSet,
+  CompileOptions,
+  EngineValue,
+  IBlackboard,
+  RemoveItemCommand,
+  ValueNode,
+} from '../core/model';
+import type { IFunctionRegistry } from '../core/registry';
+import type { ParseResult } from '../parser/ast';
+import type { AuthoringSchema, SchemaTransformOptions } from '../schema';
+
+export type CustomValidatorFn = (
+  value: EngineValue | undefined,
+  context: { path: string; engine: EavEngineWithValidation },
+) => boolean;
 
 interface ValidationRule {
   path: string;
   rule: string;
   message: string;
   severity: 'error' | 'warning';
+  ast?: ParseResult;
 }
 
 export interface ValidationResult {
@@ -16,31 +35,52 @@ export interface ValidationResult {
   warnings: Array<{ message: string; rule: string }>;
 }
 
+interface ValidationStateBackup extends EngineStateBackup {
+  validationRules: Map<string, ValidationRule[]>;
+}
+
 export class EavEngineWithValidation extends EavEngine {
   private validationRules: Map<string, ValidationRule[]> = new Map();
   private validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
+  private customValidators: Map<string, CustomValidatorFn> = new Map();
 
-  compile(schema: EavSchema): void {
-    super.compile(schema);
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
+    super(blackboard, registry);
+    this.registerValidator(
+      'required',
+      (value) => value !== undefined && value !== null && value !== '',
+    );
+    this.registerValidator('email', (value) => {
+      if (value === undefined || value === null || value === '') return true;
+      if (typeof value !== 'string') return false;
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+    });
+  }
+
+  /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
+  registerValidator(name: string, validate: CustomValidatorFn): void {
+    const key = name.trim();
+    if (!key) {
+      throw new Error('Validator name cannot be empty');
+    }
+    this.customValidators.set(key, validate);
+  }
+
+  hasValidator(name: string): boolean {
+    return this.customValidators.has(name.trim());
+  }
+
+  compile(
+    schema: EavSchema | AuthoringSchema,
+    options?: CompileOptions & SchemaTransformOptions,
+  ): void {
+    super.compile(schema, options);
     this.initializeValidationRules();
   }
 
-  dispatch(command: ActionCommand): ChangeSet {
-    const result = super.dispatch(command);
+  protected override emit(changeSet: ChangeSet): void {
     this.runValidations();
-    return result;
-  }
-
-  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet {
-    const result = super.batch(fn);
-    this.runValidations();
-    return result;
-  }
-
-  execute(commands: ActionCommand[]): ChangeSet {
-    const result = super.execute(commands);
-    this.runValidations();
-    return result;
+    super.emit(changeSet);
   }
 
   validateField(path: string): ValidationResult {
@@ -91,6 +131,16 @@ export class EavEngineWithValidation extends EavEngine {
     this.updateValidationRulesForPath(path, field);
   }
 
+  protected handleRemoveItem(command: RemoveItemCommand): void {
+    const itemSchema = this.schema[command.path]?.collection?.itemSchema;
+    super.handleRemoveItem(command);
+    if (itemSchema) {
+      for (const fieldName of Object.keys(itemSchema)) {
+        this.validationRules.delete(`${command.path}[${command.index}].${fieldName}`);
+      }
+    }
+  }
+
   protected applyCommandWithRecomputation(command: ActionCommand): void {
     super.applyCommandWithRecomputation(command);
 
@@ -103,7 +153,7 @@ export class EavEngineWithValidation extends EavEngine {
     }
   }
 
-  protected createStateBackup(): any {
+  protected createStateBackup(): ValidationStateBackup {
     const base = super.createStateBackup();
     return {
       ...base,
@@ -111,9 +161,9 @@ export class EavEngineWithValidation extends EavEngine {
     };
   }
 
-  protected restoreStateBackup(backup: any): void {
+  protected restoreStateBackup(backup: EngineStateBackup | ValidationStateBackup): void {
     super.restoreStateBackup(backup);
-    if (backup.validationRules) {
+    if ('validationRules' in backup && backup.validationRules) {
       this.validationRules = backup.validationRules;
     }
   }
@@ -144,12 +194,16 @@ export class EavEngineWithValidation extends EavEngine {
       return;
     }
 
-    const rules: ValidationRule[] = field.validations.map((v) => ({
-      path,
-      rule: v.rule,
-      message: v.message,
-      severity: v.severity ?? 'error',
-    }));
+    const rules: ValidationRule[] = field.validations.map((v) => {
+      const isNamedValidator = this.customValidators.has(v.rule.trim());
+      return {
+        path,
+        rule: v.rule,
+        message: v.message,
+        severity: v.severity ?? 'error',
+        ...(isNamedValidator ? {} : { ast: this.parser.parse(v.rule) }),
+      };
+    });
     this.validationRules.set(path, rules);
   }
 
@@ -182,34 +236,40 @@ export class EavEngineWithValidation extends EavEngine {
   }
 
   private evaluateValidationRule(rule: ValidationRule, value: EngineValue | undefined): boolean {
-    if (rule.rule === 'required') {
-      return value !== undefined && value !== null && value !== '';
+    const customValidator = this.customValidators.get(rule.rule.trim());
+    if (customValidator) {
+      return customValidator(value, { path: rule.path, engine: this });
     }
 
-    // Parse and evaluate the rule as an EAV expression
-    const parseResult = this.parser.parse(rule.rule);
+    const parseResult = rule.ast ?? this.parser.parse(rule.rule);
     if (!parseResult.ok) {
-      console.error(`Invalid validation rule: ${rule.rule}`);
-      return true; // Fail open on parse error
+      return false;
     }
 
-    // Build context with current field value set
-    const context = {
-      ...this.blackboard.snapshot(),
-      ...this.pendingContext,
+    const context: Record<string, ValueNode> = {
+      ...this.buildEvaluationContext(rule.path),
     };
 
-    // If validating a specific field value (not yet committed), override in context
     if (value !== undefined) {
-      context[rule.path] = { kind: 'value' as const, value };
+      const valueNode: ValueNode = { kind: 'value', value };
+      context[rule.path] = valueNode;
+      context['value'] = valueNode;
+      const itemMatch = rule.path.match(/^(.*\[\d+\])\.(.+)$/);
+      if (itemMatch?.[2] && !(itemMatch[2] in this.schema)) {
+        context[itemMatch[2]] = valueNode;
+      }
+    } else {
+      const existing = context[rule.path];
+      if (existing?.kind === 'value') {
+        context['value'] = existing;
+      }
     }
 
     const result = this.evaluator.evaluate(parseResult.node, context);
     if (!result.ok) {
-      return true; // Fail open on evaluation error
+      return false;
     }
 
-    // Rule passes if result is truthy
     return Boolean(result.value);
   }
 

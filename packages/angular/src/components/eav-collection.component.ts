@@ -1,6 +1,7 @@
 import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule, FormGroup } from '@angular/forms';
+import type { EngineValue } from '@eav/core';
 
 import { ARRAY_INDEX_REGEX } from '../constants';
 import { NgEavField, NgEavSchema } from '../schema-transform';
@@ -205,19 +206,48 @@ export class EavCollectionComponent {
   });
 
   readonly itemFieldKeys = computed<string[]>(() => {
-    const schema = this.field().collection?.itemSchema;
-    if (schema && typeof schema === 'object') {
-      return Object.keys((schema as NgEavSchema).fields ?? {});
+    const schema = this.resolveItemSchema();
+    if (schema) {
+      return Object.keys(schema.fields ?? {});
     }
     return [];
   });
 
+  private resolveItemSchema(): NgEavSchema | undefined {
+    const direct = this.field().collection?.itemSchema;
+    if (direct && typeof direct === 'object') {
+      return direct;
+    }
+
+    const uiSchema = this.formService.getUiSchema();
+    if (!uiSchema) return undefined;
+
+    const normalizedPath = this.collectionPath().replace(/\[\d+\]/g, '');
+    const parts = normalizedPath.split('.');
+    let current: NgEavField | undefined;
+    let currentFields: Record<string, NgEavField> | undefined = uiSchema.fields;
+
+    for (const part of parts) {
+      if (!currentFields) return undefined;
+      current = currentFields[part];
+      if (!current) return undefined;
+      if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
+        currentFields = current.collection.itemSchema.fields;
+      } else {
+        currentFields = current.fields;
+      }
+    }
+
+    const resolved = current?.collection?.itemSchema;
+    return resolved && typeof resolved === 'object' ? resolved : undefined;
+  }
+
   addItem(): void {
-    const schema = this.field().collection?.itemSchema;
-    const defaults: Record<string, unknown> = {};
-    if (schema && typeof schema === 'object') {
-      Object.entries((schema as NgEavSchema).fields).forEach(([key, f]) => {
-        defaults[key] = f.value ?? '';
+    const schema = this.resolveItemSchema();
+    const defaults: Record<string, EngineValue> = {};
+    if (schema) {
+      Object.entries(schema.fields).forEach(([key, f]) => {
+        defaults[key] = (f.value ?? '') as EngineValue;
       });
     }
     this.engineService.appendItem(this.collectionPath(), defaults);
@@ -225,6 +255,7 @@ export class EavCollectionComponent {
 
   removeItem(index: number): void {
     this.engineService.removeItem(this.collectionPath(), index);
+    this.clampCurrentPage();
   }
 
   clearAll(): void {
@@ -233,6 +264,14 @@ export class EavCollectionComponent {
       .sort((a, b) => b - a);
     for (const index of indices) {
       this.engineService.removeItem(this.collectionPath(), index);
+    }
+    this.clampCurrentPage();
+  }
+
+  private clampCurrentPage(): void {
+    const maxPage = Math.max(0, this.totalPages() - 1);
+    if (this.currentPage() > maxPage) {
+      this.currentPage.set(maxPage);
     }
   }
 
@@ -245,9 +284,9 @@ export class EavCollectionComponent {
   }
 
   getItemField(key: string): NgEavField | undefined {
-    const schema = this.field().collection?.itemSchema;
-    if (schema && typeof schema === 'object') {
-      return (schema as NgEavSchema).fields[key];
+    const schema = this.resolveItemSchema();
+    if (schema) {
+      return schema.fields[key];
     }
     return undefined;
   }

@@ -1,5 +1,6 @@
 import { Component } from '@angular/core';
-import { InvoiceDemoComponent } from '@eav/angular/runtime';
+
+import { InvoiceDemoComponent } from './demo/invoice-demo.component';
 
 @Component({
   selector: 'app-root',
@@ -83,7 +84,7 @@ import { InvoiceDemoComponent } from '@eav/angular/runtime';
           <span class="text-xs text-muted"
             >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
-          <span class="text-xs font-mono text-muted">v0.0.1</span>
+          <span class="text-xs font-mono text-muted">v0.1.0</span>
         </div>
       </footer>
     </div>
@@ -101,6 +102,8 @@ export class AppComponent {
     const next = html.classList.toggle('dark');
     try {
       localStorage.setItem('theme', next ? 'dark' : 'light');
-    } catch (e) {}
+    } catch {
+      /* ignore storage failures */
+    }
   }
 }
