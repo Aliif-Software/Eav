@@ -24,24 +24,36 @@ describe('Invoice Demo — Visual', () => {
         .and('match', /^Switch to (dark|light) mode$/);
     });
 
-    it('navigates to the docs route and back', () => {
+    it('navigates docs pages and keeps contents on the same route', () => {
       cy.viewport(1440, 900);
       cy.get('[data-cy="view-docs"]').click();
       cy.location('pathname').should('eq', '/docs');
-      cy.contains('h1', 'Documentation').should('be.visible');
-      cy.contains('Engine basics').should('be.visible');
-      cy.contains('Contents').should('be.visible');
-      cy.get('aside a[href="#engine-basics"]').click();
-      cy.location('pathname').should('eq', '/docs');
-      cy.location('hash').should('eq', '#engine-basics');
+      cy.contains('h1', 'Overview').should('be.visible');
+      cy.contains('On this page').should('be.visible');
 
-      cy.get('[data-cy="docs-tab-react"]').click();
+      cy.get('[data-cy="docs-nav-core"]').click();
+      cy.location('pathname').should('eq', '/docs/core');
+      cy.contains('h1', 'Core engine').should('be.visible');
+
+      cy.get('aside a[href="#validation"]').click();
+      cy.location('pathname').should('eq', '/docs/core');
+      cy.location('hash').should('eq', '#validation');
+
+      cy.get('[data-cy="docs-nav-angular"]').click();
+      cy.location('pathname').should('eq', '/docs/angular');
+      cy.contains('provideEavForm').should('be.visible');
+      cy.contains('showErrorsOnTouchOnly').should('not.exist');
+
+      cy.get('[data-cy="docs-nav-react"]').click();
+      cy.location('pathname').should('eq', '/docs/react');
       cy.contains('showErrorsOnTouchOnly').should('be.visible');
       cy.contains('provideEavForm').should('not.exist');
 
-      cy.get('[data-cy="docs-tab-angular"]').click();
-      cy.contains('provideEavForm').should('be.visible');
-      cy.contains('showErrorsOnTouchOnly').should('not.exist');
+      cy.get('[data-cy="docs-nav-resources"]').click();
+      cy.get('a[href*="API.md"]')
+        .should('have.attr', 'target', '_blank')
+        .and('have.attr', 'href')
+        .and('include', 'github.com');
 
       cy.get('[data-cy="view-demo"]').click();
       cy.location('pathname').should('eq', '/');

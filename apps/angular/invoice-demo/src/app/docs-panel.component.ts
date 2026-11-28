@@ -1,67 +1,210 @@
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
-import { docsSections, sectionId } from '../../../../shared/docs-content';
+import { docsGroups, docsPages, sectionId } from '../../../../shared/docs-content';
 
 @Component({
   selector: 'app-docs-panel',
   standalone: true,
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="w-full space-y-8 pb-12">
-      <div>
-        <h1 class="text-2xl font-semibold text-foreground tracking-tight">Documentation</h1>
-        <p class="text-sm text-muted mt-1">Reference for the EAV packages used in this demo.</p>
-      </div>
+    <div class="w-full pb-12">
+      <details class="mb-6 rounded-lg border border-line bg-surface lg:hidden">
+        <summary class="cursor-pointer px-4 py-3 text-sm font-medium text-foreground">
+          Documentation menu
+        </summary>
+        <nav class="grid grid-cols-2 gap-4 border-t border-line p-4">
+          @for (group of groups; track group.name) {
+            <div>
+              <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                {{ group.name }}
+              </p>
+              <ul class="space-y-1">
+                @for (item of group.pages; track item.slug) {
+                  <li>
+                    <a
+                      [routerLink]="['/docs', item.slug]"
+                      class="docs-nav-link"
+                      [class.active]="item.slug === page().slug"
+                      >{{ item.title }}</a
+                    >
+                  </li>
+                }
+              </ul>
+            </div>
+          }
+        </nav>
+      </details>
 
-      <nav class="flex items-center gap-2 border-b border-line">
-        @for (tab of tabs; track tab) {
-          <button
-            type="button"
-            [attr.data-cy]="'docs-tab-' + tab"
-            class="nav-link"
-            [class.active]="framework() === tab"
-            (click)="framework.set(tab)"
-          >
-            {{ tab === 'angular' ? 'Angular' : 'React' }}
-          </button>
-        }
-      </nav>
-
-      <div class="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_200px]">
-        <div class="space-y-8">
-          @for (section of sections(); track section.title) {
-            <section
-              [attr.id]="sectionId(section.title)"
-              class="scroll-mt-20 space-y-3 border-b border-line pb-6"
-            >
-              <h2 class="text-base font-semibold text-foreground">{{ section.title }}</h2>
-              @for (paragraph of section.paragraphs; track paragraph) {
-                <p class="max-w-3xl text-sm text-dim leading-relaxed">{{ paragraph }}</p>
-              }
-              @if (section.bullets) {
-                <ul class="list-disc space-y-1 pl-5 text-sm text-dim">
-                  @for (item of section.bullets; track item) {
-                    <li>{{ item }}</li>
+      <div
+        class="grid grid-cols-1 gap-10 lg:grid-cols-[180px_minmax(0,1fr)] xl:grid-cols-[180px_minmax(0,1fr)_200px]"
+      >
+        <aside class="hidden lg:block">
+          <div class="sticky top-20">
+            @for (group of groups; track group.name) {
+              <div class="mb-6">
+                <p class="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-muted">
+                  {{ group.name }}
+                </p>
+                <ul class="space-y-1">
+                  @for (item of group.pages; track item.slug) {
+                    <li>
+                      <a
+                        [attr.data-cy]="'docs-nav-' + item.slug"
+                        [routerLink]="['/docs', item.slug]"
+                        class="docs-nav-link"
+                        [class.active]="item.slug === page().slug"
+                        >{{ item.title }}</a
+                      >
+                    </li>
                   }
                 </ul>
-              }
-              @if (section.code) {
-                <pre
-                  class="overflow-x-auto rounded-md bg-surface border border-line p-4 text-xs leading-relaxed text-foreground"
-                ><code>{{ section.code }}</code></pre>
-              }
-            </section>
-          }
-        </div>
+              </div>
+            }
+          </div>
+        </aside>
 
-        <aside class="hidden lg:block">
+        <article class="min-w-0 max-w-3xl">
+          <header class="mb-8 border-b border-line pb-6">
+            <p class="text-xs font-semibold uppercase tracking-wide text-muted">
+              {{ page().group }}
+            </p>
+            <h1 class="mt-1 text-2xl font-semibold tracking-tight text-foreground">
+              {{ page().title }}
+            </h1>
+            <p class="mt-2 text-sm text-muted">{{ page().summary }}</p>
+          </header>
+
+          <div class="space-y-10">
+            @for (section of page().sections; track section.title) {
+              <section [attr.id]="sectionId(section.title)" class="scroll-mt-20 space-y-3">
+                <h2 class="text-lg font-semibold tracking-tight text-foreground">
+                  {{ section.title }}
+                </h2>
+
+                @for (paragraph of section.paragraphs; track $index) {
+                  <p class="text-sm leading-relaxed text-dim">{{ paragraph }}</p>
+                }
+
+                @if (section.bullets) {
+                  <ul class="list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-dim">
+                    @for (item of section.bullets; track $index) {
+                      <li>{{ item }}</li>
+                    }
+                  </ul>
+                }
+
+                @if (section.table) {
+                  <div class="overflow-x-auto rounded-lg border border-line">
+                    <table class="w-full text-sm">
+                      <thead
+                        class="bg-surface-hover text-left text-xs uppercase tracking-wide text-muted"
+                      >
+                        <tr>
+                          @for (column of section.table.columns; track $index) {
+                            <th class="px-3 py-2 font-semibold">{{ column }}</th>
+                          }
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-line">
+                        @for (row of section.table.rows; track $index) {
+                          <tr>
+                            @for (cell of row; track $index) {
+                              <td
+                                class="px-3 py-2 align-top text-dim"
+                                [class.font-mono]="$index === 0"
+                                [class.whitespace-nowrap]="$index === 0"
+                              >
+                                {{ cell }}
+                              </td>
+                            }
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                }
+
+                @if (section.code) {
+                  <pre
+                    class="overflow-x-auto rounded-lg border border-line bg-surface p-4 text-xs leading-relaxed text-foreground"
+                  ><code>{{ section.code }}</code></pre>
+                }
+
+                @if (section.links) {
+                  <ul class="grid gap-2 sm:grid-cols-2">
+                    @for (link of section.links; track link.href) {
+                      <li>
+                        @if (isExternal(link.href)) {
+                          <a
+                            [href]="link.href"
+                            target="_blank"
+                            rel="noreferrer"
+                            class="docs-link-card"
+                          >
+                            <span class="flex items-center gap-1 font-medium text-foreground">
+                              {{ link.label }} <span aria-hidden="true">↗</span>
+                            </span>
+                            @if (link.description) {
+                              <span class="mt-1 block text-xs text-muted">{{
+                                link.description
+                              }}</span>
+                            }
+                          </a>
+                        } @else {
+                          <a [routerLink]="link.href" class="docs-link-card">
+                            <span class="flex items-center gap-1 font-medium text-foreground">
+                              {{ link.label }} <span aria-hidden="true">→</span>
+                            </span>
+                            @if (link.description) {
+                              <span class="mt-1 block text-xs text-muted">{{
+                                link.description
+                              }}</span>
+                            }
+                          </a>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+              </section>
+            }
+          </div>
+
+          <nav class="mt-12 flex items-stretch justify-between gap-4 border-t border-line pt-6">
+            @if (previousPage(); as previous) {
+              <a [routerLink]="['/docs', previous.slug]" class="docs-link-card w-1/2">
+                <span class="text-xs text-muted">Previous</span>
+                <span class="mt-1 block text-sm font-medium text-foreground">
+                  ← {{ previous.title }}
+                </span>
+              </a>
+            } @else {
+              <span class="w-1/2"></span>
+            }
+            @if (nextPage(); as next) {
+              <a [routerLink]="['/docs', next.slug]" class="docs-link-card w-1/2 text-right">
+                <span class="text-xs text-muted">Next</span>
+                <span class="mt-1 block text-sm font-medium text-foreground">
+                  {{ next.title }} →
+                </span>
+              </a>
+            }
+          </nav>
+        </article>
+
+        <aside class="hidden xl:block">
           <div class="sticky top-20 border-l border-line pl-4">
-            <p class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">Contents</p>
+            <p class="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+              On this page
+            </p>
             <ul class="space-y-2">
-              @for (section of sections(); track section.title) {
+              @for (section of page().sections; track section.title) {
                 <li>
                   <a
-                    class="text-xs text-dim hover:text-brand"
+                    class="docs-toc-link"
                     [attr.href]="'#' + sectionId(section.title)"
                     (click)="scrollTo($event, section.title)"
                   >
@@ -77,12 +220,32 @@ import { docsSections, sectionId } from '../../../../shared/docs-content';
   `,
 })
 export class DocsPanelComponent {
-  readonly tabs = ['angular', 'react'] as const;
-  readonly framework = signal<'angular' | 'react'>('angular');
-  readonly sections = computed(() =>
-    docsSections.filter((section) => !section.framework || section.framework === this.framework()),
+  private readonly route = inject(ActivatedRoute);
+  private readonly params = toSignal(this.route.paramMap, {
+    initialValue: this.route.snapshot.paramMap,
+  });
+
+  readonly pageSlug = computed(() => this.params().get('page') ?? 'overview');
+  readonly page = computed(
+    () => docsPages.find((item) => item.slug === this.pageSlug()) ?? docsPages[0]!,
   );
+  readonly previousPage = computed(() => {
+    const index = docsPages.indexOf(this.page());
+    return index > 0 ? docsPages[index - 1]! : null;
+  });
+  readonly nextPage = computed(() => {
+    const index = docsPages.indexOf(this.page());
+    return index >= 0 && index < docsPages.length - 1 ? docsPages[index + 1]! : null;
+  });
+  readonly groups = docsGroups.map((name) => ({
+    name,
+    pages: docsPages.filter((item) => item.group === name),
+  }));
   readonly sectionId = sectionId;
+
+  isExternal(href: string): boolean {
+    return href.startsWith('http');
+  }
 
   scrollTo(event: Event, title: string): void {
     event.preventDefault();

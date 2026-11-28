@@ -116,6 +116,7 @@ export function App() {
             }
           />
           <Route path="/docs" element={<DocsPanel />} />
+          <Route path="/docs/:page" element={<DocsPanel />} />
         </Routes>
       </main>
 

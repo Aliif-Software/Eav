@@ -87,6 +87,7 @@ import { invoiceSchema } from './invoice.schema';
           }
 
           <eav-invoice-history-table
+            class="block"
             [invoices]="finalizedInvoices()"
             [paginated]="paginatedHistory()"
             [isFinalized]="isFinalized()"
@@ -101,15 +102,16 @@ import { invoiceSchema } from './invoice.schema';
         </div>
 
         <aside class="xl:col-span-1">
-          <div class="xl:sticky xl:top-20 space-y-6">
+          <div class="xl:sticky xl:top-20 space-y-8">
             <eav-invoice-summary-panel
+              class="block"
               [summary]="summary()"
               [showDiscount]="showDiscount()"
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
               (finalize)="finalize()"
             />
-            <eav-engine-state-panel [rows]="engineRows()" />
+            <eav-engine-state-panel class="block" [rows]="engineRows()" />
           </div>
         </aside>
       </div>

@@ -167,7 +167,7 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
         </div>
 
         <aside className="xl:col-span-1">
-          <div className="xl:sticky xl:top-20 space-y-6">
+          <div className="xl:sticky xl:top-20 space-y-8">
             <InvoiceSummaryPanel
               summary={summary}
               showDiscount={showDiscount}
