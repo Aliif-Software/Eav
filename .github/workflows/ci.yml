@@ -18,7 +18,7 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @eav/core run build
+      - run: pnpm --filter @aliifsoftware/eav-core run build
       - run: pnpm run typecheck
       - run: pnpm run lint
       - run: pnpm run format:check
@@ -42,8 +42,10 @@ jobs:
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @eav/core run build
-      - run: pnpm --filter @eav/angular run build
+      - run: pnpm --filter @aliifsoftware/eav-core run build
+      - run: pnpm --filter @aliifsoftware/eav-angular run build
+      - name: Provide lockfile for Cypress action
+        run: cp pnpm-lock.yaml apps/angular/invoice-demo/pnpm-lock.yaml
       - name: Cypress e2e (invoice demo)
         uses: cypress-io/github-action@v6
         with:

@@ -1,7 +1,8 @@
 name: Release
 
-# Publishes @eav/* packages when a version tag is pushed (e.g. v0.1.0).
-# Requires repository secret NPM_TOKEN with publish rights.
+# Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-beta.0).
+# Prerelease versions publish under the "next" dist-tag; stable versions under "latest".
+# Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 
 on:
   push:
@@ -21,20 +22,36 @@ jobs:
           version: 11.0.9
       - uses: actions/setup-node@v4
         with:
-          node-version: 'lts/*'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @eav/core run build
+      - run: pnpm --filter @aliifsoftware/eav-core run build
       - run: pnpm run check
+      - name: Resolve npm dist-tag
+        id: npm_tag
+        run: |
+          version=$(node -p "require('./packages/core/package.json').version")
+          tag_name="${GITHUB_REF_NAME#v}"
+          if [ "$tag_name" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
+            exit 1
+          fi
+          if [[ "$version" == *-* ]]; then
+            echo "tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Ensure npm CLI supports trusted publishing
+        run: npm install -g npm@latest
       - name: Publish packages
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_DIST_TAG: ${{ steps.npm_tag.outputs.tag }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN not set — skipping npm publish (tag release still recorded)."
-            exit 0
-          fi
-          pnpm --filter @eav/core publish --access public --no-git-checks
-          pnpm --filter @eav/angular publish --access public --no-git-checks
-          pnpm --filter @eav/react publish --access public --no-git-checks
+          mkdir -p "$RUNNER_TEMP/eav-pack"
+          for package in core angular react; do
+            pnpm --filter "@aliifsoftware/eav-$package" pack --pack-destination "$RUNNER_TEMP/eav-pack" >/dev/null
+          done
+          for tarball in "$RUNNER_TEMP"/eav-pack/*.tgz; do
+            npm publish "$tarball" --access public --tag "$NPM_DIST_TAG"
+          done

@@ -1,4 +1,4 @@
-# @eav/core
+# @aliifsoftware/eav-core
 
 Framework-agnostic EAV rule and expression engine for schema-driven forms.
 
@@ -7,7 +7,7 @@ Framework-agnostic EAV rule and expression engine for schema-driven forms.
 ## Installation
 
 ```bash
-pnpm add @eav/core
+pnpm add @aliifsoftware/eav-core
 ```
 
 ## Features
@@ -25,7 +25,7 @@ pnpm add @eav/core
 ## Quick Start
 
 ```typescript
-import { EavEngine, EngineHistory } from '@eav/core';
+import { EavEngine, EngineHistory } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
 engine.registerFunction('DOUBLE', 1, ([v]) => Number(v) * 2);
@@ -46,7 +46,7 @@ history.undo(); // restores n to 21 and out to 42
 Use `EavEngineWithValidation` when your schema includes `validations`:
 
 ```typescript
-import { EavEngineWithValidation } from '@eav/core';
+import { EavEngineWithValidation } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngineWithValidation();
 engine.registerValidator('even', (val) => typeof val === 'number' && val % 2 === 0);

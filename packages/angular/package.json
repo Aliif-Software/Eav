@@ -1,7 +1,7 @@
 {
-	"name": "@eav/angular",
+	"name": "@aliifsoftware/eav-angular",
 	"version": "0.1.0",
-	"description": "Angular Signal Forms adapter and field registry for @eav/core",
+	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -61,7 +61,7 @@
 		"node": ">=20.0.0"
 	},
 	"dependencies": {
-		"@eav/core": "workspace:*"
+		"@aliifsoftware/eav-core": "workspace:*"
 	},
 	"peerDependencies": {
 		"@angular/common": "^22.0.0",

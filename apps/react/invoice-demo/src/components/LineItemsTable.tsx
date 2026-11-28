@@ -1,4 +1,4 @@
-import { EavField, type EavCollectionRenderProps } from '@eav/react';
+import { EavField, type EavCollectionRenderProps } from '@aliifsoftware/eav-react';
 
 import { fmtMoney } from '../invoice.models';
 

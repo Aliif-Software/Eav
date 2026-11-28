@@ -1,6 +1,11 @@
 import '@angular/compiler';
+import {
+  ChangeSet,
+  EavSchema,
+  ExportedEngineState,
+  ValidationResult,
+} from '@aliifsoftware/eav-core';
 import { signal } from '@angular/core';
-import { ChangeSet, EavSchema, ExportedEngineState, ValidationResult } from '@eav/core';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { EavEngineService, provideEavEngine } from '../../src/services/eav-engine.service';

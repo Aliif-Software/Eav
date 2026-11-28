@@ -1,4 +1,4 @@
-import { EavForm } from '@eav/react';
+import { EavForm } from '@aliifsoftware/eav-react';
 import { useState } from 'react';
 
 import { invoiceSchema } from './invoice.schema';

@@ -4,7 +4,7 @@ import type {
   CompileOptions,
   EavSchema,
   SchemaTransformOptions,
-} from '@eav/core';
+} from '@aliifsoftware/eav-core';
 import {
   createContext,
   useContext,

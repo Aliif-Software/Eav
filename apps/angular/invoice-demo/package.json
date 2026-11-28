@@ -1,5 +1,5 @@
 {
-  "name": "@eav/angular-invoice-demo",
+  "name": "@aliifsoftware/angular-invoice-demo",
   "private": true,
   "scripts": {
     "start": "ng serve",
@@ -17,8 +17,8 @@
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
-    "@eav/angular": "workspace:*",
-    "@eav/core": "workspace:*",
+    "@aliifsoftware/eav-angular": "workspace:*",
+    "@aliifsoftware/eav-core": "workspace:*",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {

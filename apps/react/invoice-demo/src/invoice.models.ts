@@ -1,4 +1,4 @@
-import type { EngineValue } from '@eav/core';
+import type { EngineValue } from '@aliifsoftware/eav-core';
 
 export interface FinalizedInvoice {
   id: number;

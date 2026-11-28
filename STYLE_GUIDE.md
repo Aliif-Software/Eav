@@ -52,5 +52,5 @@ Formatting rules are configured in `.oxfmtrc.json` and documented in
 - Run focused tests for the package you changed before broader checks.
 - Add or update tests when behavior changes, error messages change, or a refactor
   touches shared contracts.
-- Use `pnpm --filter @eav/core run typecheck`, `lint`, and `format:check` for
+- Use `pnpm --filter @aliifsoftware/eav-core run typecheck`, `lint`, and `format:check` for
   core package changes.

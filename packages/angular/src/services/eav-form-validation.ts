@@ -1,5 +1,5 @@
+import type { EavField, EngineValue, ValidationResult } from '@aliifsoftware/eav-core';
 import { ValidationError, emailError, requiredError } from '@angular/forms/signals';
-import type { EavField, EngineValue, ValidationResult } from '@eav/core';
 
 import { EavFieldType, EavValidationRule } from '../constants';
 import type { NgEavField } from '../schema-transform';

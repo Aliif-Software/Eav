@@ -1,5 +1,5 @@
 {
-  "name": "@eav/react-invoice-demo",
+  "name": "@aliifsoftware/react-invoice-demo",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,8 +15,8 @@
     "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run build"
   },
   "dependencies": {
-    "@eav/core": "workspace:*",
-    "@eav/react": "workspace:*",
+    "@aliifsoftware/eav-core": "workspace:*",
+    "@aliifsoftware/eav-react": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

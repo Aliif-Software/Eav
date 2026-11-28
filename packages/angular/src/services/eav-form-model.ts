@@ -1,4 +1,4 @@
-import type { EavField, EavSchema } from '@eav/core';
+import type { EavField, EavSchema } from '@aliifsoftware/eav-core';
 
 import { EavFieldType } from '../constants';
 import type { NgEavField } from '../schema-transform';

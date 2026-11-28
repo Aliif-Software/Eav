@@ -1,13 +1,13 @@
-# @eav/angular
+# @aliifsoftware/eav-angular
 
-Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@eav/core`.
+Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@aliifsoftware/eav-core`.
 
 [API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/angular/invoice-demo)
 
 ## Installation
 
 ```bash
-pnpm add @eav/angular @eav/core
+pnpm add @aliifsoftware/eav-angular @aliifsoftware/eav-core
 # peerDependencies: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs (^22.0.0)
 ```
 
@@ -15,8 +15,8 @@ pnpm add @eav/angular @eav/core
 
 | Import | Description |
 |--------|-------------|
-| `@eav/angular` | `SchemaTransform` and `NgEavSchema` types |
-| `@eav/angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
+| `@aliifsoftware/eav-angular` | `SchemaTransform` and `NgEavSchema` types |
+| `@aliifsoftware/eav-angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
 
 ## Automatic & Custom Layout Rendering
 
@@ -27,7 +27,7 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
 ```typescript
 import { Component } from '@angular/core';
-import { EavFormComponent, EavNodeComponent, provideEavForm } from '@eav/angular/runtime';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@aliifsoftware/eav-angular/runtime';
 
 @Component({
   standalone: true,

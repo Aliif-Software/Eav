@@ -1,6 +1,6 @@
 # API Reference
 
-## `@eav/core`
+## `@aliifsoftware/eav-core`
 
 ### `EavEngine`
 
@@ -85,7 +85,7 @@ Performs static analysis on an `EavSchema` (checking for empty rules, syntax err
 ### `EngineHistory` & Migrations
 
 ```typescript
-import { EngineHistory, applyMigrations, ensureDefault, renamePath } from '@eav/core';
+import { EngineHistory, applyMigrations, ensureDefault, renamePath } from '@aliifsoftware/eav-core';
 
 const history = new EngineHistory(engine);
 history.attach();
@@ -197,14 +197,14 @@ interface EavPlugin {
 
 ---
 
-## `@eav/angular`
+## `@aliifsoftware/eav-angular`
 
 Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`).
 
 ### Entrypoints
 
-- `@eav/angular` — Schema transform types and `SchemaTransform` re-exports
-- `@eav/angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@aliifsoftware/eav-angular` — Schema transform types and `SchemaTransform` re-exports
+- `@aliifsoftware/eav-angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -279,12 +279,12 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
 ---
 
-## `@eav/react`
+## `@aliifsoftware/eav-react`
 
 ### Hooks & Components
 
 ```tsx
-import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@eav/react';
+import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@aliifsoftware/eav-react';
 
 // Declarative context usage:
 <EavForm schema={authoringSchema} renderers={{ currency: CustomCurrencyInput }}>

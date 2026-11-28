@@ -1,5 +1,5 @@
+import type { EngineValue } from '@aliifsoftware/eav-core';
 import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
-import type { EngineValue } from '@eav/core';
 
 import { EavFieldType } from '../constants';
 import { NgEavField, NgEavSchema } from '../schema-transform';

@@ -20,13 +20,13 @@ This document outlines the technical scope and runtime constraints of the `0.1.x
 
 - Arithmetic evaluation runs on JavaScript IEEE-754 double-precision numbers, post-processed by the field or engine `PrecisionPolicy` (`STANDARD`, `DECIMAL`, or `SCIENTIFIC` rounding). For exact integer currency math, store monetary values in minor units (cents) or apply explicit `ROUND(expr, 2)` rules.
 
-## Angular Adapter (`@eav/angular`)
+## Angular Adapter (`@aliifsoftware/eav-angular`)
 
-- **Angular 22 Signal Forms:** `@eav/angular` is built on `@angular/forms/signals` (`^22.0.0`).
+- **Angular 22 Signal Forms:** `@aliifsoftware/eav-angular` is built on `@angular/forms/signals` (`^22.0.0`).
 - **Host Dependency Injection:** Projected `<eav-node>`, `<eav-field>`, and `<eav-collection>` elements resolve `EavEngineService` and `EavFormService` from their declaring parent component's injector. Always add `providers: provideEavForm()` to the host component that declares `<eav-form>`.
 - **Provider Scoping:** `EavEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<eav-form>` instances can coexist on the same page. Providing `provideEavForm()` at multiple nested levels inside the same form will create separate engine instances.
 
-## React Adapter (`@eav/react`)
+## React Adapter (`@aliifsoftware/eav-react`)
 
 - **Unstyled Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup without a bundled CSS framework. Supply custom components via the `<EavForm renderers={...}>` prop or build custom inputs directly with `useEavEngine` and `useEavField`.
 

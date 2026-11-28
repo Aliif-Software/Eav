@@ -1,4 +1,4 @@
-import type { ChangeSet, EavEngineWithValidation } from '@eav/core';
+import type { ChangeSet, EavEngineWithValidation } from '@aliifsoftware/eav-core';
 
 const engineVersions = new WeakMap<EavEngineWithValidation, number>();
 const lastEngineChangeSets = new WeakMap<EavEngineWithValidation, ChangeSet>();

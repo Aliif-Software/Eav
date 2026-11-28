@@ -47,6 +47,12 @@ importers:
 
   apps/angular/invoice-demo:
     dependencies:
+      '@aliifsoftware/eav-angular':
+        specifier: workspace:*
+        version: link:../../../packages/angular
+      '@aliifsoftware/eav-core':
+        specifier: workspace:*
+        version: link:../../../packages/core
       '@angular/common':
         specifier: ^22.3.0
         version: 22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(rxjs@7.8.2)
@@ -62,12 +68,6 @@ importers:
       '@angular/platform-browser':
         specifier: ^22.3.0
         version: 22.3.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))
-      '@eav/angular':
-        specifier: workspace:*
-        version: link:../../../packages/angular
-      '@eav/core':
-        specifier: workspace:*
-        version: link:../../../packages/core
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
@@ -108,10 +108,10 @@ importers:
 
   apps/react/invoice-demo:
     dependencies:
-      '@eav/core':
+      '@aliifsoftware/eav-core':
         specifier: workspace:*
         version: link:../../../packages/core
-      '@eav/react':
+      '@aliifsoftware/eav-react':
         specifier: workspace:*
         version: link:../../../packages/react
       react:
@@ -157,7 +157,7 @@ importers:
 
   packages/angular:
     dependencies:
-      '@eav/core':
+      '@aliifsoftware/eav-core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -233,7 +233,7 @@ importers:
 
   packages/react:
     dependencies:
-      '@eav/core':
+      '@aliifsoftware/eav-core':
         specifier: workspace:*
         version: link:../core
     devDependencies:

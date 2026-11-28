@@ -1,4 +1,4 @@
-import type { AuthoringSchema, EavSchema } from '@eav/core';
+import type { AuthoringSchema, EavSchema } from '@aliifsoftware/eav-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -163,7 +163,7 @@ import {
   useEngineVersion,
 } from '../src';
 
-describe('@eav/react hooks & UI components', () => {
+describe('@aliifsoftware/eav-react hooks & UI components', () => {
   it('compiles initialSchema synchronously on the very first render before effects run', () => {
     const schema: EavSchema = {
       price: {

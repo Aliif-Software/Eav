@@ -1,4 +1,4 @@
-import type { EngineValue, ValidationResult } from '@eav/core';
+import type { EngineValue, ValidationResult } from '@aliifsoftware/eav-core';
 import { useCallback, useMemo } from 'react';
 
 import type { UseEavEngineResult } from './use-eav-engine';

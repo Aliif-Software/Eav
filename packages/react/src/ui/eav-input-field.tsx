@@ -1,4 +1,4 @@
-import type { EngineValue } from '@eav/core';
+import type { EngineValue } from '@aliifsoftware/eav-core';
 import type { FocusEventHandler, InputHTMLAttributes } from 'react';
 
 import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';

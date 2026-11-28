@@ -3,7 +3,7 @@ export {
   createCanonicalPath,
   parseCanonicalPath,
   isAuthoringSchema,
-} from '@eav/core';
+} from '@aliifsoftware/eav-core';
 export type {
   AuthoringSchema,
   AuthoringField,
@@ -15,4 +15,4 @@ export type {
   VisibilityRule,
   SchemaTransformResult,
   SchemaTransformOptions,
-} from '@eav/core';
+} from '@aliifsoftware/eav-core';

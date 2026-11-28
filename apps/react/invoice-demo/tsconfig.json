@@ -10,8 +10,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "paths": {
-      "@eav/core": ["../../../packages/core/src/index.ts"],
-      "@eav/react": ["../../../packages/react/src/index.ts"]
+      "@aliifsoftware/eav-core": ["../../../packages/core/src/index.ts"],
+      "@aliifsoftware/eav-react": ["../../../packages/react/src/index.ts"]
     }
   },
   "include": ["src"]

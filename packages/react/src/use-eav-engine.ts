@@ -15,7 +15,7 @@ import {
   SchemaTransformOptions,
   ValidationResult,
   isAuthoringSchema,
-} from '@eav/core';
+} from '@aliifsoftware/eav-core';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { bumpEngineVersion, getEngineSnapshot, subscribeEngine } from './engine-version';

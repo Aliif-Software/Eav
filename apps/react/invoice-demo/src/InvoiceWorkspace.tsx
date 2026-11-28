@@ -1,5 +1,5 @@
-import { EngineHistory } from '@eav/core';
-import { EavCollection, EavField, type UseEavEngineResult } from '@eav/react';
+import { EngineHistory } from '@aliifsoftware/eav-core';
+import { EavCollection, EavField, type UseEavEngineResult } from '@aliifsoftware/eav-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { EngineStatePanel } from './components/EngineStatePanel';
