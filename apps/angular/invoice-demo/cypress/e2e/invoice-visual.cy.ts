@@ -24,6 +24,17 @@ describe('Invoice Demo — Visual', () => {
         .and('match', /^Switch to (dark|light) mode$/);
     });
 
+    it('navigates to the docs route and back', () => {
+      cy.get('[data-cy="view-docs"]').click();
+      cy.location('pathname').should('eq', '/docs');
+      cy.contains('h1', 'Documentation').should('be.visible');
+      cy.contains('Core engine').should('be.visible');
+
+      cy.get('[data-cy="view-demo"]').click();
+      cy.location('pathname').should('eq', '/');
+      cy.contains('h1', 'Invoice').should('be.visible');
+    });
+
     it('shows footer with year, license and version', () => {
       cy.get('footer').within(() => {
         cy.contains('Built with EAV Angular').should('be.visible');

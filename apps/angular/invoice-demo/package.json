@@ -12,13 +12,14 @@
     "check": "pnpm run lint && pnpm run format:check && pnpm run build"
   },
   "dependencies": {
+    "@aliifsoftware/eav-angular": "workspace:*",
+    "@aliifsoftware/eav-core": "workspace:*",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
-    "@aliifsoftware/eav-angular": "workspace:*",
-    "@aliifsoftware/eav-core": "workspace:*",
+    "@angular/router": "^22.3.0",
     "rxjs": "^7.8.2"
   },
   "devDependencies": {

@@ -65,3 +65,24 @@ textarea:focus,
 select:focus {
   outline: none;
 }
+
+.nav-link {
+  display: inline-flex;
+  align-items: center;
+  height: 1.75rem;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted);
+  transition: color 150ms;
+}
+
+.nav-link:hover {
+  color: var(--color-foreground);
+}
+
+.nav-link.active {
+  border-bottom-color: var(--color-brand);
+  color: var(--color-foreground);
+}

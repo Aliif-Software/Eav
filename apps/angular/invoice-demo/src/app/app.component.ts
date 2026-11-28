@@ -1,16 +1,17 @@
 import { Component } from '@angular/core';
-
-import { InvoiceDemoComponent } from './demo/invoice-demo.component';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [InvoiceDemoComponent],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <div class="min-h-screen flex flex-col bg-page">
       <!-- Header -->
       <header class="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
-        <div class="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 h-14 flex items-center justify-between">
+        <div
+          class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between"
+        >
           <div class="flex items-center gap-3">
             <div class="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center">
               <svg
@@ -30,6 +31,20 @@ import { InvoiceDemoComponent } from './demo/invoice-demo.component';
               </svg>
             </div>
             <span class="text-sm font-semibold text-foreground">EAV Invoice Demo</span>
+            <nav class="ml-3 flex items-center gap-1">
+              <a
+                data-cy="view-demo"
+                routerLink="/"
+                routerLinkActive="active"
+                [routerLinkActiveOptions]="{ exact: true }"
+                class="nav-link"
+              >
+                Demo
+              </a>
+              <a data-cy="view-docs" routerLink="/docs" routerLinkActive="active" class="nav-link">
+                Docs
+              </a>
+            </nav>
           </div>
           <button
             data-cy="theme-toggle"
@@ -75,13 +90,15 @@ import { InvoiceDemoComponent } from './demo/invoice-demo.component';
       </header>
 
       <!-- Main Content -->
-      <main class="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 py-8">
-        <eav-invoice-demo />
+      <main class="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
+        <router-outlet />
       </main>
 
       <!-- Footer -->
       <footer class="border-t border-line bg-surface">
-        <div class="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 h-12 flex items-center justify-between">
+        <div
+          class="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between"
+        >
           <span class="text-xs text-muted"
             >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
           >

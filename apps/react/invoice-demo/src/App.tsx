@@ -1,6 +1,8 @@
 import { EavForm } from '@aliifsoftware/eav-react';
 import { useState } from 'react';
+import { NavLink, Route, Routes } from 'react-router-dom';
 
+import { DocsPanel } from './DocsPanel';
 import { invoiceSchema } from './invoice.schema';
 import { InvoiceWorkspace } from './InvoiceWorkspace';
 
@@ -23,7 +25,7 @@ export function App() {
     <div className="min-h-screen flex flex-col bg-page">
       {/* Header */}
       <header className="sticky top-0 z-50 bg-surface/80 backdrop-blur border-b border-line">
-        <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 h-14 flex items-center justify-between">
+        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-14 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-brand text-on-brand flex items-center justify-center">
               <svg
@@ -43,6 +45,23 @@ export function App() {
               </svg>
             </div>
             <span className="text-sm font-semibold text-foreground">EAV React Invoice Demo</span>
+            <nav className="ml-3 flex items-center gap-1">
+              <NavLink
+                to="/"
+                end
+                data-cy="view-demo"
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                Demo
+              </NavLink>
+              <NavLink
+                to="/docs"
+                data-cy="view-docs"
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                Docs
+              </NavLink>
+            </nav>
           </div>
           <button
             type="button"
@@ -88,13 +107,21 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-10 xl:px-16 py-8">
-        <EavForm schema={invoiceSchema}>{(eav) => <InvoiceWorkspace eav={eav} />}</EavForm>
+      <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <EavForm schema={invoiceSchema}>{(eav) => <InvoiceWorkspace eav={eav} />}</EavForm>
+            }
+          />
+          <Route path="/docs" element={<DocsPanel />} />
+        </Routes>
       </main>
 
       {/* Footer */}
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto px-4 sm:px-6 lg:px-10 xl:px-16 h-12 flex items-center justify-between">
+        <div className="mx-auto px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 h-12 flex items-center justify-between">
           <span className="text-xs text-muted">
             Built with EAV React &middot; {new Date().getFullYear()} &middot; MIT License
           </span>
