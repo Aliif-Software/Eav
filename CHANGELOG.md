@@ -27,9 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lintSchema` static schema analysis.
 
 #### `@eav/angular`
-- Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`) with standalone components (`EavFormComponent`, `EavFieldComponent`, `EavCollectionComponent`) and `EavVisibilityDirective`.
+- Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`) with standalone components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`) and declarative `EavVisibilityDirective`.
+- Recursive `<eav-node>` renderer and automatic full-schema rendering on `<eav-form [schema]="schema" />` based on node nesting `level`, `type` (`object`, `collection`, leaf controls, `computed`), and visibility rules.
+- `EavControlBase` and strongly typed default control components pre-seeded in `EavFieldRegistryService`, extensible or overridable via `provideEavFieldRenderers()`.
+- Reactive signal selectors and collection helpers on `EavEngineService` (`selectValue`, `selectNumber`, `selectString`, `collectionIndices`, `clearCollection`, `onStateChange`) and optional `[field]` schema auto-resolution on `<eav-field>` and `<eav-collection>`.
 - `provideEavForm()` form-scoped dependency injection factory for multi-form isolation.
-- `EavFieldRegistryService` and `provideEavFieldRenderers()` to register custom Angular components for specific field types without modifying `<eav-field>`.
 - Engine-backed Signal Form `validate()`, `hidden()`, `readonly()`, and `disabled()` rules that re-evaluate cross-field dependencies reactively on every engine state emission.
 
 #### `@eav/react`

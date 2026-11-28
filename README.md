@@ -40,20 +40,24 @@ pnpm run demo:angular
 # http://localhost:4200
 ```
 
-Projected `<eav-field>` components resolve dependency injection from their declaring host component. Provide `provideEavForm()` on that host:
+`<eav-form [schema]="schema" />` automatically renders the entire schema hierarchy (nested object sections by depth level, collection tables, computed displays, conditional visibility, and validation errors). For custom page layouts, project `<eav-node path="..." />` or `<eav-field fieldName="..." />` inside `<eav-form>` and provide `provideEavForm()` on the host component:
 
 ```typescript
 import { Component } from '@angular/core';
-import { EavFieldComponent, EavFormComponent, provideEavForm } from '@eav/angular/runtime';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@eav/angular/runtime';
 
 @Component({
   standalone: true,
-  imports: [EavFormComponent, EavFieldComponent],
+  imports: [EavFormComponent, EavNodeComponent],
   providers: provideEavForm(),
   template: `
+    <!-- Auto-render the full schema tree: -->
+    <eav-form [schema]="schema" />
+
+    <!-- Or arrange specific schema nodes in a custom layout: -->
     <eav-form [schema]="schema">
-      <eav-field fieldName="price" [field]="schema.fields['price']" />
-      <eav-field fieldName="total" [field]="schema.fields['total']" />
+      <eav-node path="price" />
+      <eav-node path="total" />
     </eav-form>
   `,
 })
@@ -61,14 +65,14 @@ export class InvoiceComponent {
   schema = {
     version: '1.0',
     fields: {
-      price: { value: 100, ui: { label: 'Price', component: 'number' as const } },
-      total: { rule: 'price * 2', ui: { label: 'Total', component: 'computed' as const } },
+      price: { type: 'number' as const, value: 100, ui: { label: 'Price' } },
+      total: { type: 'computed' as const, rule: 'price * 2', ui: { label: 'Total' } },
     },
   };
 }
 ```
 
-See [`packages/angular/README.md`](./packages/angular/README.md) for custom renderer registration via `provideEavFieldRenderers()`.
+See [`packages/angular/README.md`](./packages/angular/README.md) for `EavEngineService` signal selectors (`selectNumber`, `selectString`, `selectValue`) and custom renderer registration via `provideEavFieldRenderers()`.
 
 ## React Usage & Demo
 

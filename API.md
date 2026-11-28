@@ -204,7 +204,55 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldT
 ### Entrypoints
 
 - `@eav/angular` — Schema transform types and `SchemaTransform` re-exports
-- `@eav/angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`), components, directives, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@eav/angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+
+### `EavEngineService` Selectors & Helpers
+
+```typescript
+type EavPathSource = string | Signal<string> | (() => string);
+
+class EavEngineService {
+  readonly state: WritableSignal<Record<string, unknown>>;
+  readonly validations: WritableSignal<ValidationResult[]>;
+  readonly version: WritableSignal<number>;
+
+  selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
+  selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
+  selectString(path: EavPathSource, fallback?: string): Signal<string>;
+  collectionIndices(collectionPath: string): number[];
+  clearCollection(collectionPath: string): void;
+  onStateChange(listener: () => void): () => void;
+  // plus compile, dispatch, setValue, batch, appendItem, removeItem, explain, exportState, importState
+}
+```
+
+### `EavFormService` (Signal Forms Bridge)
+
+```typescript
+type EavFormValue = string | number | boolean | null;
+type EavFormModel = Record<string, EavFormValue>;
+type EavSignalForm = FieldTree<EavFormModel>;
+type EavSignalField = FieldTree<EavFormValue, string>;
+
+class EavFormService {
+  readonly value: Signal<EavFormModel>;
+  readonly status: Signal<'VALID' | 'INVALID' | 'PENDING' | 'DISABLED'>;
+  readonly valid: Signal<boolean>;
+  readonly invalid: Signal<boolean>;
+
+  createForm(schema: NgEavSchema): EavSignalForm;
+  getForm(): EavSignalForm | null;
+  getField(canonicalPath: string): EavSignalField | null;
+  getStringField(canonicalPath: string): Field<string, string> | null;
+  getNumberField(canonicalPath: string): Field<number | null, string> | null;
+  getBooleanField(canonicalPath: string): Field<boolean, string> | null;
+  hasField(canonicalPath: string): boolean;
+  resolveField(canonicalPath: string): NgEavField | undefined;
+  markAllTouched(): void;
+  setReadonly(isReadonly: boolean): void;
+  setDisabled(isDisabled: boolean): void;
+}
+```
 
 ### Dependency Injection & Custom Field Renderers
 
@@ -216,16 +264,18 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
     ...provideEavForm(),
     ...provideEavFieldRenderers({ currency: CurrencyFieldComponent }),
   ],
-  template: `<eav-form [schema]="schema">...</eav-form>`,
+  template: `<eav-form [schema]="schema" />`,
 })
 ```
 
 ### Components & Directives
 
-- `eav-form` — Form container; emits `formReady`, `valueChange`, `statusChange`, and `submitted`
-- `eav-field` — Renders built-in field types (`text`, `number`, `email`, `date`, `textarea`, `select`, `checkbox`, `computed`) or delegates to custom components registered in `EavFieldRegistryService`
-- `eav-collection` — Dynamic collection table with pagination and add/remove actions
-- `[eavVisibility]` — Structural/attribute visibility binding driven by engine visibility rules
+- `eav-form` — Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node` — Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
+- `eav-field` — Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
+- `eav-field-shell` — Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
+- `eav-collection` — Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `[eavVisibility]` — Declarative host-binding visibility directive driven by engine visibility rules
 
 ---
 
