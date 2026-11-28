@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-react",
-	"version": "0.1.0-beta.0",
+	"version": "0.1.0-beta.1",
 	"description": "React hooks, form context, and headless field primitives for @aliifsoftware/eav-core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",

@@ -4,6 +4,7 @@ name: Release
 # Prerelease versions are staged under the "next" dist-tag; stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
+# Publishing waits for the CI workflow on the tagged commit to finish successfully.
 
 on:
   push:
@@ -11,7 +12,40 @@ on:
       - 'v*'
 
 jobs:
+  verify-ci:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Wait for CI on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          for attempt in $(seq 1 60); do
+            result=$(gh run list \
+              --repo "$GITHUB_REPOSITORY" \
+              --commit "$COMMIT_SHA" \
+              --workflow "CI" \
+              --json status,conclusion \
+              --jq 'if any(.[]; .status == "completed" and .conclusion == "success") then "success" elif any(.[]; .status == "completed") then "failed" else "pending" end' \
+              2>/dev/null || echo "pending")
+            echo "CI status (attempt $attempt): $result"
+            if [ "$result" = "success" ]; then
+              exit 0
+            fi
+            if [ "$result" = "failed" ]; then
+              echo "::error::CI failed for $COMMIT_SHA — refusing to publish"
+              exit 1
+            fi
+            sleep 30
+          done
+          echo "::error::CI did not complete within 30 minutes for $COMMIT_SHA"
+          exit 1
+
   publish:
+    needs: verify-ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
