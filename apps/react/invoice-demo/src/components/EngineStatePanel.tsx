@@ -14,7 +14,7 @@ export function EngineStatePanel({
         <span>▼</span>
       </summary>
       <div className="mt-3 bg-surface border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto">
-        <table className="w-full text-[11px] font-mono">
+        <table className="w-full text-xs font-mono">
           <thead className="bg-page border-b border-line">
             <tr>
               <th className="pl-3 pr-6 py-1.5 text-left text-muted font-medium">Key</th>

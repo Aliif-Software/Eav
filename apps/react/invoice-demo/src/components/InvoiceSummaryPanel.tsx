@@ -27,7 +27,7 @@ export function InvoiceSummaryPanel({
           <div className="flex justify-between text-sm">
             <span className="text-dim">Discount ({Math.round(summary.discountRate * 100)}%)</span>
             <span className="font-mono font-medium text-ok">
-              -${fmtMoney(summary.discountAmount)}
+              {summary.discountAmount > 0 ? '-' : ''}${fmtMoney(summary.discountAmount)}
             </span>
           </div>
         ) : null}

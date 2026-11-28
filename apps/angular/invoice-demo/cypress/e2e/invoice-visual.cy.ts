@@ -25,10 +25,23 @@ describe('Invoice Demo — Visual', () => {
     });
 
     it('navigates to the docs route and back', () => {
+      cy.viewport(1440, 900);
       cy.get('[data-cy="view-docs"]').click();
       cy.location('pathname').should('eq', '/docs');
       cy.contains('h1', 'Documentation').should('be.visible');
-      cy.contains('Core engine').should('be.visible');
+      cy.contains('Engine basics').should('be.visible');
+      cy.contains('Contents').should('be.visible');
+      cy.get('aside a[href="#engine-basics"]').click();
+      cy.location('pathname').should('eq', '/docs');
+      cy.location('hash').should('eq', '#engine-basics');
+
+      cy.get('[data-cy="docs-tab-react"]').click();
+      cy.contains('showErrorsOnTouchOnly').should('be.visible');
+      cy.contains('provideEavForm').should('not.exist');
+
+      cy.get('[data-cy="docs-tab-angular"]').click();
+      cy.contains('provideEavForm').should('be.visible');
+      cy.contains('showErrorsOnTouchOnly').should('not.exist');
 
       cy.get('[data-cy="view-demo"]').click();
       cy.location('pathname').should('eq', '/');

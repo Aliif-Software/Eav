@@ -20,7 +20,7 @@ export interface EngineStateRow {
       <div
         class="mt-3 bg-surface border border-line rounded-lg overflow-hidden max-h-56 overflow-y-auto"
       >
-        <table class="w-full text-[11px] font-mono">
+        <table class="w-full text-xs font-mono">
           <thead class="bg-page border-b border-line">
             <tr>
               <th class="pl-3 pr-6 py-1.5 text-left text-muted font-medium">Key</th>

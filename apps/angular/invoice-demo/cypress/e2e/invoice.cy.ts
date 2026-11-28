@@ -58,6 +58,7 @@ describe('Invoice Demo', () => {
 
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('1100').blur();
       cy.contains('Discount (').should('be.visible');
+      cy.contains('-0.00').should('not.exist');
 
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('800').blur();
       cy.contains('Discount (').should('not.exist');
