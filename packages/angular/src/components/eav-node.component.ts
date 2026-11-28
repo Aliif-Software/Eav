@@ -56,14 +56,14 @@ export interface EavChildNodeEntry {
           </section>
         } @else if (isCollection()) {
           <section [attr.data-level]="level()">
-            <eav-collection [field]="f" [collectionPath]="path()">
+            <eav-collection [collectionPath]="path()">
               <h2 slot="title" class="text-sm font-semibold text-foreground">
                 {{ f.ui?.label || path() }}
               </h2>
             </eav-collection>
           </section>
         } @else {
-          <eav-field [fieldName]="path()" [field]="f" [hideLabel]="hideLabel()" [level]="level()" />
+          <eav-field [fieldName]="path()" [hideLabel]="hideLabel()" [level]="level()" />
         }
       }
     }

@@ -59,7 +59,7 @@ function createCollectionTestHarness(
   });
 
   const component = runInInjectionContext(childInjector, () => new EavCollectionComponent());
-  const fieldSignal: WritableSignal<NgEavField> = signal(schema.fields[collectionPath]!);
+  const fieldSignal: WritableSignal<NgEavField | undefined> = signal(schema.fields[collectionPath]);
   const pathSignal: WritableSignal<string> = signal(collectionPath);
 
   Object.assign(component, {
@@ -71,6 +71,7 @@ function createCollectionTestHarness(
     component,
     engineService,
     formService,
+    fieldSignal,
     destroy: () => {
       isDestroyed = true;
       destroyCallbacks.forEach((cb) => cb());
@@ -106,6 +107,15 @@ describe('EavCollectionComponent', () => {
     expect(harness.component.getItemField('name')?.ui?.label).toBe('Item Name');
     expect(harness.component.getItemFieldPath(0, 'name')).toBe('items[0].name');
     expect(harness.component.getItemFieldPath(3, 'qty')).toBe('items[3].qty');
+
+    harness.destroy();
+  });
+
+  it('should resolve an omitted [field] input from the form schema', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+
+    harness.fieldSignal.set(undefined);
+    expect(harness.component.itemFieldKeys()).toEqual(['name', 'qty']);
 
     harness.destroy();
   });

@@ -19,6 +19,7 @@ out/
 *.js.map
 *.d.ts
 *.d.ts.map
+!apps/react/invoice-demo/src/vite-env.d.ts
 !**/*.config.js
 !**/*.config.ts
 !scripts/**/*.js

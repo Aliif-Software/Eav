@@ -28,7 +28,6 @@ import {
   validate,
 } from '@angular/forms/signals';
 import { EavField, EngineValue } from '@eav/core';
-import { Subscription } from 'rxjs';
 
 import { EavFieldType, EavValidationRule } from '../constants';
 import {
@@ -89,7 +88,7 @@ export class EavFormService implements OnDestroy {
   private compiledSchema?: NgEavSchema;
   private isSyncing = false;
   private transformOptions: SchemaTransformOptions = {};
-  private engineSub: Subscription | null = null;
+  private unsubState: (() => void) | null = null;
   private readonly destroyCallbacks: Array<() => void> = [];
 
   /** Computed signal of the current Signal Form model values. */
@@ -269,7 +268,7 @@ export class EavFormService implements OnDestroy {
     const fieldTree = this.createSignalForm();
     this.formSignal.set(fieldTree);
 
-    this.engineSub = this.engineService.state$.subscribe(() => {
+    this.unsubState = this.engineService.onStateChange(() => {
       if (this.isSyncing || !this.uiSchema) return;
       this.syncFromEngine();
     });
@@ -603,7 +602,7 @@ export class EavFormService implements OnDestroy {
     for (const cb of this.destroyCallbacks.splice(0)) {
       cb();
     }
-    this.engineSub?.unsubscribe();
-    this.engineSub = null;
+    this.unsubState?.();
+    this.unsubState = null;
   }
 }

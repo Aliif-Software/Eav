@@ -34,6 +34,7 @@
 		"forms",
 		"rules-engine"
 	],
+	"author": "EAV-Engine Contributors",
 	"license": "MIT",
 	"dependencies": {
 		"@eav/core": "workspace:*"

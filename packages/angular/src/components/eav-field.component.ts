@@ -1,6 +1,5 @@
 import { NgComponentOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Type, computed, inject, input } from '@angular/core';
-import type { EngineValue } from '@eav/core';
 
 import { EavFieldType, EavValidationRule } from '../constants';
 import { NgEavField } from '../schema-transform';
@@ -14,7 +13,8 @@ import { EavFieldShellComponent } from './eav-field-shell.component';
  * Renders a single EAV field by wrapping the resolved control renderer from
  * `EavFieldRegistryService` inside `<eav-field-shell>`.
  *
- * Automatically respects engine visibility rules (`isVisible()`) and surfaces validation errors.
+ * The authoring field is optional: when omitted it is resolved from the schema by `fieldName`.
+ * Visibility and validation rules are read from the engine and Signal Form.
  */
 @Component({
   selector: 'eav-field',
@@ -22,27 +22,29 @@ import { EavFieldShellComponent } from './eav-field-shell.component';
   imports: [NgComponentOutlet, EavFieldShellComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (field() && isVisible() && (field().type === FieldType.Computed || fieldTree())) {
-      <eav-field-shell
-        [fieldName]="fieldName()"
-        [field]="field()"
-        [inputId]="inputId()"
-        [errorId]="errorId()"
-        [hintId]="hintId()"
-        [hideLabel]="hideLabel()"
-        [isRequired]="isRequired()"
-        [hasError]="hasError()"
-        [errorMessage]="getErrorMessage()"
-        [level]="level()"
-      >
-        <ng-container *ngComponentOutlet="activeRenderer(); inputs: customRendererInputs()" />
-      </eav-field-shell>
+    @if (resolvedField(); as field) {
+      @if (isVisible() && (field.type === FieldType.Computed || fieldTree())) {
+        <eav-field-shell
+          [fieldName]="fieldName()"
+          [field]="field"
+          [inputId]="inputId()"
+          [errorId]="errorId()"
+          [hintId]="hintId()"
+          [hideLabel]="hideLabel()"
+          [isRequired]="isRequired()"
+          [hasError]="hasError()"
+          [errorMessage]="getErrorMessage()"
+          [level]="level()"
+        >
+          <ng-container *ngComponentOutlet="activeRenderer(); inputs: customRendererInputs()" />
+        </eav-field-shell>
+      }
     }
   `,
 })
 export class EavFieldComponent {
   readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
+  readonly field = input<NgEavField | undefined>(undefined);
   readonly form = input<EavSignalForm | undefined>(undefined);
   readonly hideLabel = input(false);
   readonly level = input(0);
@@ -53,6 +55,11 @@ export class EavFieldComponent {
   private readonly engineService = inject(EavEngineService);
   private readonly fieldRegistry = inject(EavFieldRegistryService, { optional: true });
 
+  /** Explicit input wins; otherwise resolve the field from the compiled authoring schema. */
+  readonly resolvedField = computed(
+    () => this.field() ?? this.formService.resolveField(this.fieldName()),
+  );
+
   readonly controlName = computed(() => this.formService.getControlName(this.fieldName()));
   readonly activeForm = computed(() => this.form() ?? this.formService.getForm());
   readonly fieldTree = computed<EavSignalField | null>(() => {
@@ -62,8 +69,8 @@ export class EavFieldComponent {
 
   readonly isVisible = computed<boolean>(() => {
     this.engineService.version();
-    const ft = this.fieldTree();
-    if (ft && ft().hidden()) {
+    const formField = this.fieldTree();
+    if (formField && formField().hidden()) {
       return false;
     }
     return this.formService.isFieldVisibleSafe(this.fieldName());
@@ -71,18 +78,12 @@ export class EavFieldComponent {
 
   readonly isReadonly = computed(() => this.formService.isReadonly());
 
-  readonly customRenderer = computed<Type<unknown> | undefined>(() =>
-    this.fieldRegistry?.get(this.field().ui?.component ?? this.field().type),
-  );
-
   readonly activeRenderer = computed<Type<unknown>>(() => {
-    const resolved =
-      this.fieldRegistry?.get(this.field().ui?.component) ??
-      this.fieldRegistry?.get(this.field().type);
+    const field = this.resolvedField();
+    const type = field?.ui?.component ?? field?.type;
+    const resolved = this.fieldRegistry?.get(type);
     if (resolved) return resolved;
-    return this.field().type === EavFieldType.Computed
-      ? EavComputedControlComponent
-      : EavTextControlComponent;
+    return type === EavFieldType.Computed ? EavComputedControlComponent : EavTextControlComponent;
   });
 
   readonly inputId = computed(() => `eav-field-${this.controlName()}`);
@@ -91,13 +92,13 @@ export class EavFieldComponent {
 
   readonly describedBy = computed(() => {
     if (this.hasError()) return this.errorId();
-    if (this.field().ui?.hint && !this.hideLabel()) return this.hintId();
+    if (this.resolvedField()?.ui?.hint && !this.hideLabel()) return this.hintId();
     return null;
   });
 
   readonly customRendererInputs = computed(() => ({
     fieldName: this.fieldName(),
-    field: this.field(),
+    field: this.resolvedField()!,
     form: this.activeForm(),
     fieldTree: this.fieldTree(),
     controlName: this.controlName(),
@@ -109,23 +110,18 @@ export class EavFieldComponent {
   }));
 
   readonly inputType = computed(() => {
-    const t = this.field().type;
-    if (t === EavFieldType.Number) return 'number';
-    if (t === EavFieldType.Email) return 'email';
-    if (t === EavFieldType.Date) return 'date';
+    const type = this.resolvedField()?.type;
+    if (type === EavFieldType.Number) return 'number';
+    if (type === EavFieldType.Email) return 'email';
+    if (type === EavFieldType.Date) return 'date';
     return 'text';
   });
 
-  readonly computedValue = computed<EngineValue | undefined>(() => {
-    const snapshot = this.engineService.state();
-    const node = snapshot[this.fieldName()] as { kind: string; value: EngineValue } | undefined;
-    return node?.kind === 'value' ? node.value : undefined;
-  });
-
+  readonly computedValue = this.engineService.selectValue(() => this.fieldName());
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
   readonly numericComputedValue = computed<number | null>(() => {
-    const val = this.computedValue();
-    return typeof val === 'number' ? val : null;
+    const value = this.computedValue();
+    return typeof value === 'number' ? value : null;
   });
 
   hasError(): boolean {
@@ -143,6 +139,8 @@ export class EavFieldComponent {
   }
 
   isRequired(): boolean {
-    return this.field().validations?.some((v) => v.rule === EavValidationRule.Required) ?? false;
+    return (
+      this.resolvedField()?.validations?.some((v) => v.rule === EavValidationRule.Required) ?? false
+    );
   }
 }

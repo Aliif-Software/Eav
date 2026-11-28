@@ -24,11 +24,15 @@ interface FinalizedInvoice {
   invoiceDate: string;
   itemCount: number;
   subtotal: number;
+  discountRate: number;
   discountAmount: number;
+  taxableAmount: number;
   taxAmount: number;
   total: number;
   finalizedAt: Date;
 }
+
+type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
 
 @Component({
   selector: 'eav-invoice-demo',
@@ -306,7 +310,9 @@ interface FinalizedInvoice {
                         <td class="pl-3 pr-6 py-1.5 text-muted whitespace-nowrap">
                           {{ item.key }}
                         </td>
-                        <td class="px-3 py-1.5 text-dim">{{ getNodeValue(item.value) }}</td>
+                        <td class="px-3 py-1.5 text-dim">
+                          {{ engineService.getValue(item.key) ?? '-' }}
+                        </td>
                       </tr>
                     }
                   </tbody>
@@ -323,7 +329,7 @@ export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
   readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
 
-  private readonly engineService = inject(EavEngineService);
+  protected readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
   readonly engineState = this.engineService.state;
 
@@ -345,28 +351,25 @@ export class InvoiceDemoComponent {
       if (typeof window !== 'undefined' && (window as unknown as { Cypress?: unknown }).Cypress) {
         return;
       }
-      for (const item of this.sampleItems) {
-        this.engineService.appendItem('items', item);
-      }
+      this.addSampleItems();
     });
   }
 
-  private numericFromState(key: string): number {
-    const node = this.engineState()[key] as { kind: string; value: unknown } | undefined;
-    return node?.kind === 'value' ? (node.value as number) : 0;
+  private addSampleItems(): void {
+    for (const item of this.sampleItems) {
+      this.engineService.appendItem('items', item);
+    }
   }
 
-  private stringFromState(key: string): string {
-    const node = this.engineState()[key] as { kind: string; value: unknown } | undefined;
-    return node?.kind === 'value' ? String(node.value) : '';
-  }
-
-  readonly subtotal = computed(() => this.numericFromState('subtotal'));
-  readonly discountRate = computed(() => this.numericFromState('discountRate'));
-  readonly discountAmount = computed(() => this.numericFromState('discountAmount'));
-  readonly taxableAmount = computed(() => this.numericFromState('taxableAmount'));
-  readonly taxAmount = computed(() => this.numericFromState('taxAmount'));
-  readonly total = computed(() => this.numericFromState('total'));
+  readonly customerName = this.engineService.selectString('customerName');
+  readonly invoiceDate = this.engineService.selectString('invoiceDate');
+  readonly itemCount = this.engineService.selectNumber('itemCount');
+  readonly subtotal = this.engineService.selectNumber('subtotal');
+  readonly discountRate = this.engineService.selectNumber('discountRate');
+  readonly discountAmount = this.engineService.selectNumber('discountAmount');
+  readonly taxableAmount = this.engineService.selectNumber('taxableAmount');
+  readonly taxAmount = this.engineService.selectNumber('taxAmount');
+  readonly total = this.engineService.selectNumber('total');
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
@@ -397,17 +400,21 @@ export class InvoiceDemoComponent {
   );
   private nextInvoiceId = 1;
 
-  readonly snapshot = signal<{
-    customerName: string;
-    invoiceDate: string;
-    itemCount: number;
-    subtotal: number;
-    discountRate: number;
-    discountAmount: number;
-    taxableAmount: number;
-    taxAmount: number;
-    total: number;
-  } | null>(null);
+  readonly snapshot = signal<InvoiceSummary | null>(null);
+
+  private captureSummary(): InvoiceSummary {
+    return {
+      customerName: this.customerName(),
+      invoiceDate: this.invoiceDate(),
+      itemCount: this.itemCount(),
+      subtotal: this.subtotal(),
+      discountRate: this.discountRate(),
+      discountAmount: this.discountAmount(),
+      taxableAmount: this.taxableAmount(),
+      taxAmount: this.taxAmount(),
+      total: this.total(),
+    };
+  }
 
   finalize(): void {
     this.finalizeAttempted.set(true);
@@ -416,18 +423,7 @@ export class InvoiceDemoComponent {
       return;
     }
 
-    const captured = {
-      customerName: this.stringFromState('customerName'),
-      invoiceDate: this.stringFromState('invoiceDate'),
-      itemCount: this.numericFromState('itemCount'),
-      subtotal: this.subtotal(),
-      discountRate: this.discountRate(),
-      discountAmount: this.discountAmount(),
-      taxableAmount: this.taxableAmount(),
-      taxAmount: this.taxAmount(),
-      total: this.total(),
-    };
-
+    const captured = this.captureSummary();
     const invoice: FinalizedInvoice = {
       id: this.nextInvoiceId++,
       ...captured,
@@ -439,7 +435,7 @@ export class InvoiceDemoComponent {
     this.isFinalized.set(true);
     this.finalizeAttempted.set(false);
 
-    this.clearAllItems();
+    this.engineService.clearCollection('items');
   }
 
   reset(): void {
@@ -447,10 +443,7 @@ export class InvoiceDemoComponent {
     this.snapshot.set(null);
     this.finalizeAttempted.set(false);
     this.historyCurrentPage.set(0);
-
-    for (const item of this.sampleItems) {
-      this.engineService.appendItem('items', item);
-    }
+    this.addSampleItems();
   }
 
   prevHistoryPage(): void {
@@ -459,27 +452,5 @@ export class InvoiceDemoComponent {
 
   nextHistoryPage(): void {
     this.historyCurrentPage.update((p) => Math.min(this.historyTotalPages() - 1, p + 1));
-  }
-
-  private clearAllItems(): void {
-    const indices = Object.keys(this.engineState())
-      .filter((key) => key.startsWith('items['))
-      .map((key) => {
-        const match = key.match(/items\[(\d+)\]/);
-        return match ? parseInt(match[1]!, 10) : -1;
-      })
-      .filter((idx) => idx >= 0);
-
-    const uniqueIndices = Array.from(new Set(indices)).sort((a, b) => b - a);
-    for (const index of uniqueIndices) {
-      this.engineService.removeItem('items', index);
-    }
-  }
-
-  getNodeValue(node: unknown): string {
-    const n = node as { kind?: string; value?: unknown };
-    if (n?.kind === 'value') return String(n.value);
-    if (n?.kind === 'error') return 'ERROR';
-    return '-';
   }
 }

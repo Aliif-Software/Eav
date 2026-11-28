@@ -66,7 +66,9 @@ function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
 
   const component = runInInjectionContext(childInjector, () => new EavFieldComponent());
   const fieldNameSignal: WritableSignal<string> = signal(initialFieldName);
-  const fieldSignal: WritableSignal<NgEavField> = signal(schema.fields[initialFieldName]!);
+  const fieldSignal: WritableSignal<NgEavField | undefined> = signal(
+    schema.fields[initialFieldName],
+  );
   const hideLabelSignal: WritableSignal<boolean> = signal(false);
 
   Object.assign(component, {
@@ -136,6 +138,17 @@ describe('EavFieldComponent', () => {
     expect(harness.component.hintId()).toBe('eav-field-customerName-hint');
     expect(harness.component.isRequired()).toBe(true);
     expect(harness.component.activeForm()).toBe(harness.formService.getForm());
+
+    harness.destroy();
+  });
+
+  it('should resolve an omitted [field] input from the authoring schema', () => {
+    const harness = createFieldTestHarness(sampleSchema, 'customerName');
+
+    harness.fieldSignal.set(undefined);
+    expect(harness.component.resolvedField()).toStrictEqual(sampleSchema.fields['customerName']);
+    expect(harness.component.isRequired()).toBe(true);
+    expect(harness.component.inputType()).toBe('text');
 
     harness.destroy();
   });

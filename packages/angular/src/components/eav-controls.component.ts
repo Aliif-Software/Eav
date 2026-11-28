@@ -1,7 +1,14 @@
 import { DecimalPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Type, computed, inject, input } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Directive,
+  Type,
+  computed,
+  inject,
+  input,
+} from '@angular/core';
 import { FormField } from '@angular/forms/signals';
-import type { EngineValue } from '@eav/core';
 
 import { EavFieldType } from '../constants';
 import { NgEavField } from '../schema-transform';
@@ -10,6 +17,35 @@ import { EavFormService, EavSignalField, EavSignalForm } from '../services/eav-f
 
 const INPUT_CLASS =
   'w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all';
+
+/** Shared inputs, services, and helpers for all built-in control renderers. */
+@Directive()
+export abstract class EavControlBase {
+  readonly fieldName = input.required<string>();
+  readonly field = input.required<NgEavField>();
+  readonly form = input<EavSignalForm | null>(null);
+  readonly fieldTree = input<EavSignalField | null>(null);
+  readonly controlName = input('');
+  readonly inputId = input('');
+  readonly describedBy = input<string | null>(null);
+  readonly hasError = input(false);
+  readonly isRequired = input(false);
+  readonly readonly = input(false);
+
+  readonly inputClass = INPUT_CLASS;
+
+  protected readonly formService = inject(EavFormService);
+  protected readonly engineService = inject(EavEngineService);
+
+  /** Subscribe a computed accessor to engine state changes. */
+  protected observeEngine(): void {
+    this.engineService.version();
+  }
+
+  toStringValue(value: unknown): string {
+    return value === null || value === undefined ? '' : String(value);
+  }
+}
 
 /** Strongly typed control component for text, email, and date fields (`FieldTree<string, string>`). */
 @Component({
@@ -37,31 +73,16 @@ const INPUT_CLASS =
     }
   `,
 })
-export class EavTextControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  readonly inputClass = INPUT_CLASS;
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavTextControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
 
   readonly inputType = computed(() => {
-    const t = this.field().type;
-    if (t === EavFieldType.Email) return 'email';
-    if (t === EavFieldType.Date) return 'date';
+    const type = this.field().type;
+    if (type === EavFieldType.Email) return 'email';
+    if (type === EavFieldType.Date) return 'date';
     return 'text';
   });
 }
@@ -92,24 +113,9 @@ export class EavTextControlComponent {
     }
   `,
 })
-export class EavNumberControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  readonly inputClass = INPUT_CLASS;
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavNumberControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getNumberField(this.fieldName());
   });
 }
@@ -137,23 +143,9 @@ export class EavNumberControlComponent {
     }
   `,
 })
-export class EavTextareaControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavTextareaControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
 }
@@ -182,30 +174,11 @@ export class EavTextareaControlComponent {
     }
   `,
 })
-export class EavSelectControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  readonly inputClass = INPUT_CLASS;
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavSelectControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
-
-  toStringValue(val: unknown): string {
-    return val === null || val === undefined ? '' : String(val);
-  }
 }
 
 /** Strongly typed control component for boolean checkbox fields (`FieldTree<boolean, string>`). */
@@ -236,23 +209,9 @@ export class EavSelectControlComponent {
     }
   `,
 })
-export class EavCheckboxControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavCheckboxControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getBooleanField(this.fieldName());
   });
 }
@@ -287,29 +246,11 @@ export class EavCheckboxControlComponent {
     }
   `,
 })
-export class EavRadioControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  private readonly formService = inject(EavFormService);
-  private readonly engineService = inject(EavEngineService);
-
+export class EavRadioControlComponent extends EavControlBase {
   readonly controlField = computed(() => {
-    this.engineService.version();
+    this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
-
-  toStringValue(val: unknown): string {
-    return val === null || val === undefined ? '' : String(val);
-  }
 }
 
 /** Strongly typed display component for rule-computed fields. */
@@ -336,30 +277,13 @@ export class EavRadioControlComponent {
     </div>
   `,
 })
-export class EavComputedControlComponent {
-  readonly fieldName = input.required<string>();
-  readonly field = input.required<NgEavField>();
-  readonly form = input<EavSignalForm | null>(null);
-  readonly fieldTree = input<EavSignalField | null>(null);
-  readonly controlName = input('');
-  readonly inputId = input('');
-  readonly describedBy = input<string | null>(null);
-  readonly hasError = input(false);
-  readonly isRequired = input(false);
-  readonly readonly = input(false);
-
-  private readonly engineService = inject(EavEngineService);
-
-  readonly computedValue = computed<EngineValue | undefined>(() => {
-    const snapshot = this.engineService.state();
-    const node = snapshot[this.fieldName()] as { kind: string; value: EngineValue } | undefined;
-    return node?.kind === 'value' ? node.value : undefined;
-  });
+export class EavComputedControlComponent extends EavControlBase {
+  readonly computedValue = this.engineService.selectValue(() => this.fieldName());
 
   readonly isNumericComputed = computed(() => typeof this.computedValue() === 'number');
   readonly numericComputedValue = computed<number | null>(() => {
-    const val = this.computedValue();
-    return typeof val === 'number' ? val : null;
+    const value = this.computedValue();
+    return typeof value === 'number' ? value : null;
   });
 }
 

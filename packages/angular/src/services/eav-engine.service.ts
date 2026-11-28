@@ -1,8 +1,9 @@
-import { Injectable, OnDestroy, Provider, signal } from '@angular/core';
+import { Injectable, OnDestroy, Provider, Signal, computed, signal } from '@angular/core';
 import {
   ActionCommand,
   AuthoringSchema,
   ChangeSet,
+  CommandType,
   CompileOptions,
   CustomValidatorFn,
   EavEngineWithValidation,
@@ -17,6 +18,9 @@ import {
 } from '@eav/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 
+/** A literal engine path, a path signal, or a lazy path getter. */
+export type EavPathSource = string | Signal<string> | (() => string);
+
 /**
  * Injectable service wrapping the EAV engine for Angular with Signal and Observable state streams.
  * Scope per form host via `providers: provideEavForm()` or `provideEavEngine()`.
@@ -25,9 +29,9 @@ import { BehaviorSubject, Subject } from 'rxjs';
 export class EavEngineService implements OnDestroy {
   private engine: EavEngineWithValidation | null = null;
   private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
-  private readonly destroy$ = new Subject<void>();
   private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
   private readonly changeSubject = new Subject<ChangeSet>();
+  private readonly stateListeners = new Set<() => void>();
   private unsubValidation: (() => void) | null = null;
 
   /** Signal of the current engine blackboard snapshot */
@@ -114,9 +118,62 @@ export class EavEngineService implements OnDestroy {
   }
 
   public getValue(path: string): unknown {
-    const node = this.getState()[path] as { kind?: string; value?: unknown } | undefined;
+    const node = this.state()[path] as { kind?: string; value?: unknown } | undefined;
     if (node?.kind !== 'value') return undefined;
     return node.value;
+  }
+
+  /** Reactive selector for a raw engine value. */
+  public selectValue(path: EavPathSource): Signal<EngineValue | undefined> {
+    return computed(() => this.getValue(this.readPath(path)) as EngineValue | undefined);
+  }
+
+  /** Reactive selector for a numeric engine value with a fallback. */
+  public selectNumber(path: EavPathSource, fallback = 0): Signal<number> {
+    return computed(() => {
+      const value = this.getValue(this.readPath(path));
+      return typeof value === 'number' ? value : fallback;
+    });
+  }
+
+  /** Reactive selector for a string engine value with a fallback. */
+  public selectString(path: EavPathSource, fallback = ''): Signal<string> {
+    return computed(() => {
+      const value = this.getValue(this.readPath(path));
+      return value === undefined || value === null ? fallback : String(value);
+    });
+  }
+
+  /**
+   * Indices present in a collection, highest first (matching engine removal order). Reads the
+   * reactive state snapshot, so callers can wrap it in `computed()`.
+   */
+  public collectionIndices(collectionPath: string): number[] {
+    const prefix = `${collectionPath}[`;
+    const indices = new Set<number>();
+    for (const path of Object.keys(this.state())) {
+      if (!path.startsWith(prefix)) continue;
+      const match = path.slice(prefix.length).match(/^(\d+)\]/);
+      if (match?.[1]) indices.add(Number(match[1]));
+    }
+    return Array.from(indices).sort((a, b) => b - a);
+  }
+
+  /** Remove every item of a collection in one engine transaction. */
+  public clearCollection(collectionPath: string): void {
+    const indices = this.collectionIndices(collectionPath);
+    if (indices.length === 0) return;
+    this.batch((dispatch) => {
+      for (const index of indices) {
+        dispatch({ type: CommandType.RemoveItem, path: collectionPath, index });
+      }
+    });
+  }
+
+  /** Register a lightweight state-change callback and return its unsubscribe function. */
+  public onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
   }
 
   public dispatch(command: ActionCommand): void {
@@ -194,6 +251,10 @@ export class EavEngineService implements OnDestroy {
     return this.engine;
   }
 
+  private readPath(path: EavPathSource): string {
+    return typeof path === 'string' ? path : path();
+  }
+
   private requireEngine(): EavEngineWithValidation {
     if (!this.engine) {
       throw new Error('Engine not compiled. Call compile() first.');
@@ -214,12 +275,14 @@ export class EavEngineService implements OnDestroy {
     this.state.set(nextSnapshot);
     this.version.update((v) => v + 1);
     this.stateSubject.next(nextSnapshot);
+    for (const listener of this.stateListeners) {
+      listener();
+    }
   }
 
   ngOnDestroy(): void {
+    this.stateListeners.clear();
     this.disposeCurrentEngine();
-    this.destroy$.next();
-    this.destroy$.complete();
   }
 }
 

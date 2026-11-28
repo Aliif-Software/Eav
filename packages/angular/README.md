@@ -32,7 +32,7 @@ import { EavFieldComponent, EavFormComponent, provideEavForm } from '@eav/angula
   providers: provideEavForm(),
   template: `
     <eav-form [schema]="schema">
-      <eav-field fieldName="price" [field]="schema.fields['price']" />
+      <eav-field fieldName="price" />
     </eav-form>
   `,
 })
@@ -46,7 +46,22 @@ export class PricePageComponent {
 }
 ```
 
-`EavEngineService` is form-scoped rather than a root singleton so multiple `<eav-form>` components can render independently on the same page.
+`EavEngineService` is form-scoped rather than a root singleton so multiple `<eav-form>` components can render independently on the same page. The `field` input on `<eav-field>` and `<eav-collection>` is optional — when omitted, the field is resolved from the schema by `fieldName` / `collectionPath`.
+
+## Engine Selectors
+
+`EavEngineService` exposes reactive signal selectors and collection helpers so components don't inspect blackboard nodes or parse paths themselves:
+
+```typescript
+readonly subtotal = this.engineService.selectNumber('subtotal');
+readonly customer = this.engineService.selectString('customerName');
+readonly discount = this.engineService.selectValue('discountAmount');
+readonly items = computed(() => this.engineService.collectionIndices('items'));
+
+this.engineService.clearCollection('items');
+```
+
+`selectValue`, `selectNumber`, and `selectString` also accept a path signal or a lazy path getter. Use `onStateChange(fn)` for lightweight imperative subscriptions (returns an unsubscribe function).
 
 ## Custom Field Renderers
 
