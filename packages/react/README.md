@@ -63,6 +63,8 @@ export function App() {
 
 `<EavForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore`. It does not mutate React context internals during render.
 
+`<EavNode path="group"/>` renders a schema subtree recursively. `useEavHistory()` wraps `EngineHistory` with undo, redo, clear, and migrate. Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
+
 ## License
 
 MIT

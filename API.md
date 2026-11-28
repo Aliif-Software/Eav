@@ -282,6 +282,10 @@ class EavFormService {
 }
 ```
 
+### `EavHistoryService`
+
+`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled.
+
 ### Dependency Injection & Custom Field Renderers
 
 Provide `provideEavForm()` on the host component that declares `<eav-form>`:
@@ -331,6 +335,8 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 ```
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
+
+`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 

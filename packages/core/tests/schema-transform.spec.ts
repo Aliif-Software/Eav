@@ -28,4 +28,26 @@ describe('SchemaTransform nested collection fields', () => {
 
     expect(result.coreSchema['items']?.collection?.itemSchema).toHaveProperty('meta.sku');
   });
+
+  it('flattens nested objects at the root to dotted paths', () => {
+    const result = new SchemaTransform().transform({
+      version: '1.0',
+      fields: {
+        customer: {
+          type: 'object',
+          fields: {
+            name: { type: 'text' },
+            address: {
+              type: 'object',
+              fields: {
+                city: { type: 'text' },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    expect(Object.keys(result.coreSchema)).toEqual(['customer.name', 'customer.address.city']);
+  });
 });

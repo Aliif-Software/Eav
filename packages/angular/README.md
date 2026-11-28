@@ -53,7 +53,7 @@ export class PricePageComponent {
 }
 ```
 
-`EavEngineService` and `EavFormService` are form-scoped rather than root singletons so multiple `<eav-form>` components can render independently on the same page.
+`EavEngineService`, `EavFormService`, and `EavHistoryService` are form-scoped rather than root singletons so multiple `<eav-form>` components can render independently on the same page. `EavHistoryService` wraps `EngineHistory` with undo, redo, clear, and migrate.
 
 ## Engine Selectors
 

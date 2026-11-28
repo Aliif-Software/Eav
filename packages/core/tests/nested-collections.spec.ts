@@ -32,6 +32,9 @@ describe('nested collections', () => {
     engine.appendItem('groups[0].items', { amount: 20 });
     expect(engine.getBlackboard().get('groupTotal')).toMatchObject({ kind: 'value', value: 30 });
 
+    const graph = (engine as any).dependencyGraph;
+    expect(graph.getDependencies('groupTotal')).toContain('groups[*].items[*].amount');
+
     engine.removeItem('groups[0].items', 0);
     expect(engine.getBlackboard().get('groupTotal')).toMatchObject({ kind: 'value', value: 20 });
 

@@ -162,6 +162,7 @@ import {
   useEavEngine,
   useEavField,
   useEngineVersion,
+  useEavHistory,
 } from '../src';
 
 describe('@aliifsoftware/eav-react hooks & UI components', () => {
@@ -696,6 +697,24 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
     const section = findVNode(harness.result.tree, (node) => node.type === 'section');
     expect(section?.props.indices).toEqual([0, 1]);
+
+    harness.unmount();
+  });
+
+  it('useEavHistory undoes edits through a first-class hook', () => {
+    const harness = mountHook(() => {
+      const eav = useEavEngine({ a: { value: 1 } });
+      const history = useEavHistory(eav.engine);
+      return { eav, history };
+    });
+
+    harness.result.eav.setValue('a', 2);
+    harness.rerender();
+    expect(harness.result.history.canUndo).toBe(true);
+
+    harness.result.history.undo();
+    harness.rerender();
+    expect(harness.result.eav.getValue('a')).toBe(1);
 
     harness.unmount();
   });

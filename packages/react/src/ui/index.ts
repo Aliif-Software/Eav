@@ -8,4 +8,6 @@ export type {
   EavFieldRendererMap,
 } from './eav-form';
 export { EavCollection } from './eav-collection';
+export { EavNode } from './eav-node';
+export type { EavNodeProps } from './eav-node';
 export type { EavCollectionProps, EavCollectionRenderProps } from './eav-collection';
