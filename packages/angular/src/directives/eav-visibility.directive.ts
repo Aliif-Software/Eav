@@ -1,36 +1,37 @@
-import { Directive, ElementRef, Renderer2, effect, inject, input } from '@angular/core';
+import { Directive, computed, inject, input } from '@angular/core';
 
 import { EavEngineService } from '../services/eav-engine.service';
 
 /**
- * Attribute directive that conditionally shows/hides elements based on EAV engine visibility rules.
+ * Attribute directive that conditionally shows/hides elements based on EAV engine visibility rules
+ * using declarative host bindings and computed signals (no imperative effect() or Renderer2).
+ *
  * Usage: `<div [eavVisibility]="'discountRate'">...</div>`
  */
 @Directive({
   selector: '[eavVisibility]',
   standalone: true,
+  host: {
+    '[style.display]': 'displayStyle()',
+    '[attr.aria-hidden]': 'ariaHidden()',
+  },
 })
 export class EavVisibilityDirective {
   readonly fieldPath = input.required<string>({ alias: 'eavVisibility' });
 
-  private readonly el = inject(ElementRef);
-  private readonly renderer = inject(Renderer2);
   private readonly engineService = inject(EavEngineService);
 
-  constructor() {
-    effect(() => {
-      const path = this.fieldPath();
-      this.engineService.version();
-      this.updateVisibility(path);
-    });
-  }
-
-  private updateVisibility(path: string): void {
+  readonly isVisible = computed<boolean>(() => {
+    const path = this.fieldPath();
+    this.engineService.version();
+    if (!this.engineService.isCompiled()) return true;
     try {
-      const shouldShow = this.engineService.isFieldVisible(path);
-      this.renderer.setStyle(this.el.nativeElement, 'display', shouldShow ? '' : 'none');
+      return this.engineService.isFieldVisible(path);
     } catch {
-      this.renderer.setStyle(this.el.nativeElement, 'display', '');
+      return true;
     }
-  }
+  });
+
+  readonly displayStyle = computed<string | null>(() => (this.isVisible() ? null : 'none'));
+  readonly ariaHidden = computed<string | null>(() => (this.isVisible() ? null : 'true'));
 }

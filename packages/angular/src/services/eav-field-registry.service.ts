@@ -1,16 +1,23 @@
 import { Injectable, InjectionToken, Provider, Type, inject } from '@angular/core';
 
+import { DEFAULT_EAV_FIELD_RENDERERS } from '../components/eav-controls.component';
+
 export type EavFieldRendererMap = Record<string, Type<unknown>>;
 
 export const EAV_FIELD_RENDERERS = new InjectionToken<EavFieldRendererMap>('EAV_FIELD_RENDERERS');
 
 /**
- * Pluggable registry for custom Angular field renderer components. Lookup checks
- * `field.ui.component` first, then `field.type`.
+ * Pluggable registry for Angular field renderer components.
+ *
+ * Pre-seeded with the built-in strongly typed Signal Form controls (`text`, `email`, `date`,
+ * `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`). Custom renderers provided via
+ * `provideEavFieldRenderers(...)` can override any built-in type or add new component keys.
  */
 @Injectable({ providedIn: 'root' })
 export class EavFieldRegistryService {
-  private readonly renderers = new Map<string, Type<unknown>>();
+  private readonly renderers = new Map<string, Type<unknown>>(
+    Object.entries(DEFAULT_EAV_FIELD_RENDERERS),
+  );
 
   constructor() {
     const initial = inject(EAV_FIELD_RENDERERS, { optional: true });
@@ -39,7 +46,7 @@ export class EavFieldRegistryService {
   }
 }
 
-/** Provide custom field renderer components for `<eav-field>`. */
+/** Provide custom field renderer components for `<eav-field>` and `<eav-node>`. */
 export function provideEavFieldRenderers(renderers: EavFieldRendererMap): Provider[] {
   return [{ provide: EAV_FIELD_RENDERERS, useValue: renderers }, EavFieldRegistryService];
 }

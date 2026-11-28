@@ -172,15 +172,14 @@ export class EavCollectionComponent {
 
   readonly items = computed<CollectionItem[]>(() => {
     const state = this.engineService.state();
-    const prefix = this.collectionPath();
+    const prefix = `${this.collectionPath()}[`;
     const indices = new Set<number>();
 
-    Object.keys(state).forEach((path) => {
-      if (path.startsWith(`${prefix}[`)) {
-        const match = path.match(ARRAY_INDEX_REGEX);
-        if (match?.[1]) indices.add(parseInt(match[1], 10));
-      }
-    });
+    for (const path of Object.keys(state)) {
+      if (!path.startsWith(prefix)) continue;
+      const match = path.match(ARRAY_INDEX_REGEX);
+      if (match?.[1]) indices.add(parseInt(match[1], 10));
+    }
 
     return Array.from(indices)
       .sort((a, b) => b - a)
@@ -214,27 +213,7 @@ export class EavCollectionComponent {
     if (direct && typeof direct === 'object') {
       return direct;
     }
-
-    const uiSchema = this.formService.getUiSchema();
-    if (!uiSchema) return undefined;
-
-    const normalizedPath = this.collectionPath().replace(/\[\d+\]/g, '');
-    const parts = normalizedPath.split('.');
-    let current: NgEavField | undefined;
-    let currentFields: Record<string, NgEavField> | undefined = uiSchema.fields;
-
-    for (const part of parts) {
-      if (!currentFields) return undefined;
-      current = currentFields[part];
-      if (!current) return undefined;
-      if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
-        currentFields = current.collection.itemSchema.fields;
-      } else {
-        currentFields = current.fields;
-      }
-    }
-
-    const resolved = current?.collection?.itemSchema;
+    const resolved = this.formService.resolveField(this.collectionPath())?.collection?.itemSchema;
     return resolved && typeof resolved === 'object' ? resolved : undefined;
   }
 
@@ -242,21 +221,19 @@ export class EavCollectionComponent {
     const schema = this.resolveItemSchema();
     const defaults: Record<string, EngineValue> = {};
     if (schema) {
-      Object.entries(schema.fields).forEach(([key, f]) => {
-        if (!f.rule) {
-          defaults[key] = (
-            f.value !== undefined
-              ? f.value
-              : f.type === EavFieldType.Number
-                ? null
-                : f.type === EavFieldType.Checkbox
-                  ? false
-                  : ''
-          ) as EngineValue;
-        }
-      });
+      for (const [key, field] of Object.entries(schema.fields)) {
+        if (field.rule) continue;
+        defaults[key] = this.defaultItemValue(field);
+      }
     }
     this.engineService.appendItem(this.collectionPath(), defaults);
+  }
+
+  private defaultItemValue(field: NgEavField): EngineValue {
+    if (field.value !== undefined) return field.value as EngineValue;
+    if (field.type === EavFieldType.Number) return null;
+    if (field.type === EavFieldType.Checkbox) return false;
+    return '';
   }
 
   removeItem(index: number): void {

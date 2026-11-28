@@ -4,6 +4,7 @@ import {
   Injector,
   OnDestroy,
   Provider,
+  Signal,
   WritableSignal,
   computed,
   inject,
@@ -11,6 +12,8 @@ import {
   untracked,
 } from '@angular/core';
 import {
+  Field,
+  FieldState,
   FieldTree,
   REQUIRED,
   ValidationError,
@@ -42,6 +45,20 @@ export type EavSignalForm = FieldTree<EavFormModel>;
 export type EavSignalField = FieldTree<EavFormValue, string>;
 export type EavFormStatus = 'VALID' | 'INVALID' | 'PENDING' | 'DISABLED';
 
+interface ValidationRuleSpec {
+  rule: string;
+  message: string;
+  severity?: 'error' | 'warning';
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STRICT_RANGE_PATTERN = /value\s*[><]\s*/;
+const READONLY_DISABLED_TYPES = new Set<string>([
+  EavFieldType.Select,
+  EavFieldType.Checkbox,
+  EavFieldType.Radio,
+]);
+
 /** Form-scoped providers. Provide on the host component that declares `<eav-form>`. */
 export function provideEavForm(): Provider[] {
   return [EavEngineService, EavFormService];
@@ -64,6 +81,9 @@ export class EavFormService implements OnDestroy {
   private readonly readonlySignal = signal(false);
   private readonly disabledSignal = signal(false);
   private readonly schemaVersionSignal = signal(0);
+
+  private readonlySource: Signal<boolean> | null = null;
+  private disabledSource: Signal<boolean> | null = null;
 
   private uiSchema?: NgEavSchema;
   private compiledSchema?: NgEavSchema;
@@ -92,8 +112,19 @@ export class EavFormService implements OnDestroy {
   /** Computed signal indicating whether the Signal Form has any validation errors. */
   public readonly invalid = computed<boolean>(() => this.formSignal()?.().invalid() ?? false);
 
+  /** Bind host component Signal inputs directly without imperative effect() calls. */
+  public bindHostInputs(inputs: { readonly?: Signal<boolean>; disabled?: Signal<boolean> }): void {
+    if (inputs.readonly) this.readonlySource = inputs.readonly;
+    if (inputs.disabled) this.disabledSource = inputs.disabled;
+  }
+
   public getUiSchema(): NgEavSchema | undefined {
     return this.uiSchema;
+  }
+
+  public resolveField(canonicalPath: string): NgEavField | undefined {
+    if (!this.uiSchema) return undefined;
+    return this.resolveUiField(this.uiSchema, canonicalPath);
   }
 
   public setReadonly(isReadonly: boolean): void {
@@ -101,7 +132,7 @@ export class EavFormService implements OnDestroy {
   }
 
   public isReadonly(): boolean {
-    return this.readonlySignal();
+    return this.readonlySignal() || (this.readonlySource?.() ?? false);
   }
 
   public setDisabled(isDisabled: boolean): void {
@@ -109,7 +140,7 @@ export class EavFormService implements OnDestroy {
   }
 
   public isDisabled(): boolean {
-    return this.disabledSignal();
+    return this.disabledSignal() || (this.disabledSource?.() ?? false);
   }
 
   /** Optional registry for named collection item schemas. */
@@ -118,68 +149,11 @@ export class EavFormService implements OnDestroy {
   }
 
   public createForm(schema: NgEavSchema): EavSignalForm {
-    const transformer = new SchemaTransform(this.transformOptions);
-    const result = transformer.transform(schema);
-    this.uiSchema = result.uiSchema;
-
-    const schemaChanged = !this.engineService.isCompiled() || this.compiledSchema !== schema;
-    if (schemaChanged) {
-      this.engineService.compile(result.coreSchema, { schemaVersion: result.schemaVersion });
-      this.compiledSchema = schema;
-    }
-
-    this.isSyncing = true;
-    try {
-      this.rawSetModel(this.buildModelFromEngine());
-      this.schemaVersionSignal.update((v) => v + 1);
-    } finally {
-      this.isSyncing = false;
-    }
-
-    if (!this.formSignal()) {
-      const fieldTree = form<EavFormModel>(
-        this.modelSignal,
-        (rootPath) => {
-          disabled(rootPath, { when: () => this.disabledSignal() });
-          readonly(rootPath, { when: () => this.readonlySignal() });
-
-          applyEach(rootPath, (fieldPath) => {
-            disabled(fieldPath, {
-              when: (ctx) =>
-                this.disabledSignal() ||
-                (this.readonlySignal() && this.requiresDisabledForReadonly(ctx.key())),
-            });
-            hidden(fieldPath, {
-              when: (ctx) => {
-                this.engineService.version();
-                this.schemaVersionSignal();
-                return !this.isFieldVisibleSafe(ctx.key());
-              },
-            });
-            metadata(fieldPath, REQUIRED, (ctx) => {
-              this.schemaVersionSignal();
-              return this.isFieldRequired(ctx.key());
-            });
-            validate(fieldPath, (ctx) => {
-              this.engineService.version();
-              this.schemaVersionSignal();
-              return this.evaluateFieldErrors(ctx.key(), ctx.value());
-            });
-          });
-        },
-        { injector: this.resolveFormInjector(), name: 'eav' },
-      );
-
-      this.formSignal.set(fieldTree);
-
-      this.engineSub = this.engineService.state$.subscribe(() => {
-        if (!this.isSyncing && this.uiSchema) {
-          this.syncFromEngine();
-        }
-      });
-    }
-
-    return this.formSignal()!;
+    return untracked(() => {
+      this.compileSchemaIfChanged(schema);
+      this.refreshModelFromEngine();
+      return this.ensureFormInitialized();
+    });
   }
 
   public getForm(): EavSignalForm | null {
@@ -194,8 +168,31 @@ export class EavFormService implements OnDestroy {
     if (!Object.prototype.hasOwnProperty.call(model, canonicalPath)) {
       return null;
     }
-    const child = (f as Record<string, EavSignalField | undefined>)[canonicalPath];
-    return child ?? null;
+    return f[canonicalPath] ?? null;
+  }
+
+  /**
+   * Typed accessor for string-valued controls (`text`, `email`, `date`, `textarea`, `select`,
+   * `radio`).
+   */
+  public getStringField(canonicalPath: string): Field<string, string> | null {
+    const field = this.getField(canonicalPath);
+    if (!field) return null;
+    return () => field() as FieldState<string, string>;
+  }
+
+  /** Typed accessor for numeric controls (`number`). */
+  public getNumberField(canonicalPath: string): Field<number | null, string> | null {
+    const field = this.getField(canonicalPath);
+    if (!field) return null;
+    return () => field() as FieldState<number | null, string>;
+  }
+
+  /** Typed accessor for boolean controls (`checkbox`). */
+  public getBooleanField(canonicalPath: string): Field<boolean, string> | null {
+    const field = this.getField(canonicalPath);
+    if (!field) return null;
+    return () => field() as FieldState<boolean, string>;
   }
 
   /** Check whether an editable field exists in the Signal Form. */
@@ -211,9 +208,9 @@ export class EavFormService implements OnDestroy {
     const field = this.getField(canonicalPath);
     if (field) {
       field().value.set(value);
-    } else {
-      this.engineService.setValue(canonicalPath, value);
+      return;
     }
+    this.engineService.setValue(canonicalPath, value);
   }
 
   public hasError(canonicalPath: string): boolean {
@@ -224,8 +221,7 @@ export class EavFormService implements OnDestroy {
   }
 
   public getErrors(canonicalPath: string): readonly ValidationError.WithFieldTree[] {
-    const field = this.getField(canonicalPath);
-    return field ? field().errors() : [];
+    return this.getField(canonicalPath)?.().errors() ?? [];
   }
 
   public markAllTouched(): void {
@@ -236,6 +232,86 @@ export class EavFormService implements OnDestroy {
     return this.toSafeKey(canonicalPath);
   }
 
+  public isFieldVisibleSafe(path: string): boolean {
+    if (!this.engineService.isCompiled()) return true;
+    try {
+      return this.engineService.isFieldVisible(path);
+    } catch {
+      return true;
+    }
+  }
+
+  private compileSchemaIfChanged(schema: NgEavSchema): void {
+    const result = new SchemaTransform(this.transformOptions).transform(schema);
+    this.uiSchema = result.uiSchema;
+
+    const schemaChanged = !this.engineService.isCompiled() || this.compiledSchema !== schema;
+    if (!schemaChanged) return;
+
+    this.engineService.compile(result.coreSchema, { schemaVersion: result.schemaVersion });
+    this.compiledSchema = schema;
+  }
+
+  private refreshModelFromEngine(): void {
+    this.isSyncing = true;
+    try {
+      this.rawSetModel(this.buildModelFromEngine());
+      this.schemaVersionSignal.update((v) => v + 1);
+    } finally {
+      this.isSyncing = false;
+    }
+  }
+
+  private ensureFormInitialized(): EavSignalForm {
+    const existing = this.formSignal();
+    if (existing) return existing;
+
+    const fieldTree = this.createSignalForm();
+    this.formSignal.set(fieldTree);
+
+    this.engineSub = this.engineService.state$.subscribe(() => {
+      if (this.isSyncing || !this.uiSchema) return;
+      this.syncFromEngine();
+    });
+
+    return fieldTree;
+  }
+
+  private createSignalForm(): EavSignalForm {
+    return form<EavFormModel>(
+      this.modelSignal,
+      (rootPath) => {
+        disabled(rootPath, { when: () => this.isDisabled() });
+        readonly(rootPath, { when: () => this.isReadonly() });
+
+        applyEach(rootPath, (fieldPath) => {
+          disabled(fieldPath, {
+            when: (ctx) =>
+              this.isDisabled() ||
+              (this.isReadonly() && this.requiresDisabledForReadonly(ctx.key())),
+          });
+          hidden(fieldPath, {
+            when: (ctx) => {
+              this.engineService.version();
+              this.schemaVersionSignal();
+              return !this.isFieldVisibleSafe(ctx.key());
+            },
+          });
+          metadata(fieldPath, REQUIRED, (ctx) => {
+            this.schemaVersionSignal();
+            return this.isFieldRequired(ctx.key());
+          });
+          validate(fieldPath, (ctx) => {
+            this.engineService.version();
+            this.schemaVersionSignal();
+            return this.evaluateFieldErrors(ctx.key(), ctx.value());
+          });
+        });
+      },
+      { injector: this.resolveFormInjector(), name: 'eav' },
+    );
+  }
+
   private createSyncedModelSignal(): WritableSignal<EavFormModel> {
     const base = signal<EavFormModel>({});
     const rawSet = base.set.bind(base);
@@ -243,14 +319,12 @@ export class EavFormService implements OnDestroy {
 
     base.set = (nextModel: EavFormModel) => {
       rawSet(nextModel);
-      if (!this.isSyncing) {
-        this.syncToEngine(nextModel);
-      }
+      if (this.isSyncing) return;
+      this.syncToEngine(nextModel);
     };
 
     base.update = (updateFn: (current: EavFormModel) => EavFormModel) => {
-      const nextModel = updateFn(untracked(base));
-      base.set(nextModel);
+      base.set(updateFn(untracked(base)));
     };
 
     return base;
@@ -261,9 +335,8 @@ export class EavFormService implements OnDestroy {
     const model: EavFormModel = {};
 
     for (const [canonicalPath, coreField] of Object.entries(engineSchema)) {
-      if (!coreField.rule && !coreField.collection) {
-        model[canonicalPath] = this.getEffectiveEngineValue(canonicalPath, coreField);
-      }
+      if (coreField.rule || coreField.collection) continue;
+      model[canonicalPath] = this.getEffectiveEngineValue(canonicalPath, coreField);
     }
 
     return model;
@@ -272,7 +345,7 @@ export class EavFormService implements OnDestroy {
   private getEffectiveEngineValue(path: string, coreField?: EavField): EavFormValue {
     const raw = this.engineService.getValue(path);
     if (raw !== undefined) {
-      return this.normalizeModelValue(path, raw as EngineValue);
+      return this.normalizeModelValue(path, raw);
     }
     const field = coreField ?? this.engineService.getSchema()[path];
     if (field?.value !== undefined) {
@@ -282,22 +355,16 @@ export class EavFormService implements OnDestroy {
   }
 
   private getDefaultModelValue(path: string): EavFormValue {
-    const uiField = this.uiSchema ? this.resolveUiField(this.uiSchema, path) : undefined;
+    const uiField = this.resolveField(path);
     if (uiField?.type === EavFieldType.Number) return null;
     if (uiField?.type === EavFieldType.Checkbox) return false;
     return '';
   }
 
   private normalizeModelValue(path: string, value: unknown): EavFormValue {
-    const uiField = this.uiSchema ? this.resolveUiField(this.uiSchema, path) : undefined;
+    const uiField = this.resolveField(path);
     if (uiField?.type === EavFieldType.Number) {
-      if (value === null || value === '' || value === undefined) return null;
-      if (typeof value === 'number') return Number.isNaN(value) ? null : value;
-      if (typeof value === 'string' && value.trim() !== '') {
-        const parsed = Number(value);
-        return Number.isNaN(parsed) ? null : parsed;
-      }
-      return null;
+      return this.toNumberOrNull(value);
     }
     if (uiField?.type === EavFieldType.Checkbox) {
       return Boolean(value);
@@ -311,34 +378,27 @@ export class EavFormService implements OnDestroy {
     return String(value);
   }
 
-  private requiresDisabledForReadonly(path: string): boolean {
-    if (!this.uiSchema) return false;
-    const uiField = this.resolveUiField(this.uiSchema, path);
-    return (
-      uiField?.type === EavFieldType.Select ||
-      uiField?.type === EavFieldType.Checkbox ||
-      uiField?.type === EavFieldType.Radio
-    );
+  private toNumberOrNull(value: unknown): number | null {
+    if (value === null || value === '' || value === undefined) return null;
+    if (typeof value === 'number') return Number.isNaN(value) ? null : value;
+    if (typeof value !== 'string' || value.trim() === '') return null;
+    const parsed = Number(value);
+    return Number.isNaN(parsed) ? null : parsed;
   }
 
-  private isFieldVisibleSafe(path: string): boolean {
-    if (!this.engineService.isCompiled()) return true;
-    try {
-      return this.engineService.isFieldVisible(path);
-    } catch {
-      return true;
-    }
+  private requiresDisabledForReadonly(path: string): boolean {
+    const type = this.resolveField(path)?.type;
+    return Boolean(type && READONLY_DISABLED_TYPES.has(type));
   }
 
   private isFieldRequired(path: string): boolean {
-    const validations = this.getValidationsForPath(path);
-    return validations.some((v) => v.rule.trim() === EavValidationRule.Required);
+    return this.getValidationsForPath(path).some(
+      (v) => v.rule.trim() === EavValidationRule.Required,
+    );
   }
 
-  private getValidationsForPath(
-    path: string,
-  ): Array<{ rule: string; message: string; severity?: 'error' | 'warning' }> {
-    const authoringField = this.uiSchema ? this.resolveUiField(this.uiSchema, path) : undefined;
+  private getValidationsForPath(path: string): ValidationRuleSpec[] {
+    const authoringField = this.resolveField(path);
     const coreField = this.engineService.getSchema()[path];
     return authoringField?.validations ?? coreField?.validations ?? [];
   }
@@ -352,79 +412,70 @@ export class EavFormService implements OnDestroy {
     if (validations.length === 0) return undefined;
 
     const errors: ValidationError.WithoutFieldTree[] = [];
-
     for (const validation of validations) {
-      const rule = validation.rule.trim();
-      const severity = validation.severity ?? 'error';
-      if (severity === 'warning') {
-        continue;
-      }
-
-      if (rule === EavValidationRule.Required) {
-        const empty =
-          rawValue === null ||
-          rawValue === undefined ||
-          rawValue === '' ||
-          rawValue === false ||
-          (typeof rawValue === 'number' && Number.isNaN(rawValue));
-        if (empty) {
-          errors.push(requiredError({ message: validation.message }));
-        }
-        continue;
-      }
-
-      if (rule === EavValidationRule.Email) {
-        if (rawValue === null || rawValue === undefined || rawValue === '') {
-          continue;
-        }
-        const ok = typeof rawValue === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawValue);
-        if (!ok) {
-          errors.push(emailError({ message: validation.message }));
-        }
-        continue;
-      }
-
-      const engineValue = this.coerceEngineValue(path, rawValue);
-      const result = this.engineService.validateFieldValue(path, engineValue);
-      const matching = result.errors.find((e) => e.rule.trim() === rule);
-      if (matching) {
-        errors.push({ kind: 'eav', message: validation.message });
-        if (/value\s*>\s*/.test(rule) || /value\s*<\s*/.test(rule)) {
-          errors.push({ kind: 'eavRange', message: validation.message });
-        }
-      }
+      errors.push(...this.evaluateSingleRule(path, rawValue, validation));
     }
 
     return errors.length > 0 ? errors : undefined;
   }
 
+  private evaluateSingleRule(
+    path: string,
+    rawValue: EavFormValue,
+    validation: ValidationRuleSpec,
+  ): ValidationError.WithoutFieldTree[] {
+    if ((validation.severity ?? 'error') === 'warning') {
+      return [];
+    }
+
+    const rule = validation.rule.trim();
+    if (rule === EavValidationRule.Required) {
+      return this.isEmptyValue(rawValue) ? [requiredError({ message: validation.message })] : [];
+    }
+
+    if (rule === EavValidationRule.Email) {
+      if (this.isEmptyValue(rawValue)) return [];
+      const isValidEmail = typeof rawValue === 'string' && EMAIL_PATTERN.test(rawValue);
+      return isValidEmail ? [] : [emailError({ message: validation.message })];
+    }
+
+    const engineValue = this.coerceEngineValue(path, rawValue);
+    const result = this.engineService.validateFieldValue(path, engineValue);
+    const isViolated = result.errors.some((e) => e.rule.trim() === rule);
+    if (!isViolated) return [];
+
+    const ruleErrors: ValidationError.WithoutFieldTree[] = [
+      { kind: 'eav', message: validation.message },
+    ];
+    if (STRICT_RANGE_PATTERN.test(rule)) {
+      ruleErrors.push({ kind: 'eavRange', message: validation.message });
+    }
+    return ruleErrors;
+  }
+
+  private isEmptyValue(value: EavFormValue): boolean {
+    if (value === null || value === undefined || value === '' || value === false) return true;
+    return typeof value === 'number' && Number.isNaN(value);
+  }
+
   private coerceEngineValue(path: string, value: unknown): EngineValue {
+    if (value === undefined) return null;
+    if (Array.isArray(value)) return value as EngineValue;
+
+    const fieldDef = this.resolveField(path);
+    if (fieldDef?.type === EavFieldType.Number) {
+      return this.toNumberOrNull(value);
+    }
+    if (fieldDef?.type === EavFieldType.Checkbox) {
+      return Boolean(value);
+    }
     if (
       value === null ||
       typeof value === 'string' ||
       typeof value === 'number' ||
       typeof value === 'boolean'
     ) {
-      if (this.uiSchema) {
-        const fieldDef = this.resolveUiField(this.uiSchema, path);
-        if (fieldDef?.type === EavFieldType.Number) {
-          if (value === '' || value === null) return null;
-          if (typeof value === 'string' && value.trim() !== '') {
-            const n = Number(value);
-            return Number.isNaN(n) ? value : n;
-          }
-        }
-        if (fieldDef?.type === EavFieldType.Checkbox) {
-          return Boolean(value);
-        }
-      }
-      return value as EngineValue;
-    }
-    if (Array.isArray(value)) {
-      return value as EngineValue;
-    }
-    if (value === undefined) {
-      return null;
+      return value;
     }
     return String(value);
   }
@@ -437,13 +488,13 @@ export class EavFormService implements OnDestroy {
         for (const [path, value] of Object.entries(values)) {
           const currentEffective = this.getEffectiveEngineValue(path);
           const nextEffective = this.normalizeModelValue(path, value);
-          if (!Object.is(currentEffective, nextEffective)) {
-            dispatch({
-              type: 'SET_VALUE',
-              path,
-              payload: this.coerceEngineValue(path, value),
-            });
-          }
+          if (Object.is(currentEffective, nextEffective)) continue;
+
+          dispatch({
+            type: 'SET_VALUE',
+            path,
+            payload: this.coerceEngineValue(path, value),
+          });
         }
       });
       this.rawSetModel(this.buildModelFromEngine());
@@ -463,21 +514,18 @@ export class EavFormService implements OnDestroy {
   }
 
   private resolveUiField(schema: NgEavSchema, path: string): NgEavField | undefined {
-    const normalizedPath = path.replace(/\[\d+\]/g, '');
-    const parts = normalizedPath.split('.');
-
+    const parts = path.replace(/\[\d+\]/g, '').split('.');
     let current: NgEavField | undefined;
-    let currentFields = schema.fields;
+    let currentFields: Record<string, NgEavField> | undefined = schema.fields;
 
     for (const part of parts) {
+      if (!currentFields) return undefined;
       current = currentFields[part];
       if (!current) return undefined;
 
-      if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
-        currentFields = current.collection.itemSchema.fields;
-      } else if (current.fields) {
-        currentFields = current.fields;
-      }
+      const itemSchema: NgEavSchema | string | undefined = current.collection?.itemSchema;
+      currentFields =
+        itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
     }
 
     return current;
@@ -505,38 +553,50 @@ export class EavFormService implements OnDestroy {
     };
 
     return {
-      get<T>(token: unknown, notFoundValue?: T, options?: unknown): T {
+      get: <T>(token: unknown, notFoundValue?: T, options?: unknown): T => {
         try {
-          const val = (base.get as (t: unknown, n?: unknown, o?: unknown) => T)(
+          const resolved = (base.get as (t: unknown, n?: unknown, o?: unknown) => T)(
             token,
             notFoundValue,
             options,
           );
-          if (val !== undefined) return val;
+          if (resolved !== undefined) return resolved;
         } catch {
           // Fallback for bare StaticInjector in headless unit tests
         }
-        const tokenName =
-          typeof token === 'function'
-            ? token.name
-            : typeof token === 'object' && token !== null
-              ? String(token)
-              : '';
-        if (token === DestroyRef || tokenName.includes('DestroyRef')) {
-          return fallbackDestroyRef as unknown as T;
-        }
-        if (
-          tokenName.includes('ChangeDetectionScheduler') ||
-          tokenName.includes('EffectScheduler')
-        ) {
-          return fallbackScheduler as unknown as T;
-        }
-        if (tokenName.includes('APP_ID')) {
-          return 'eav' as unknown as T;
-        }
-        return notFoundValue as T;
+        return this.resolveFallbackToken(
+          token,
+          notFoundValue,
+          fallbackDestroyRef,
+          fallbackScheduler,
+        );
       },
     };
+  }
+
+  private resolveFallbackToken<T>(
+    token: unknown,
+    notFoundValue: T | undefined,
+    fallbackDestroyRef: DestroyRef,
+    fallbackScheduler: unknown,
+  ): T {
+    const tokenName =
+      typeof token === 'function'
+        ? token.name
+        : typeof token === 'object' && token !== null
+          ? String(token)
+          : '';
+
+    if (token === DestroyRef || tokenName.includes('DestroyRef')) {
+      return fallbackDestroyRef as unknown as T;
+    }
+    if (tokenName.includes('ChangeDetectionScheduler') || tokenName.includes('EffectScheduler')) {
+      return fallbackScheduler as unknown as T;
+    }
+    if (tokenName.includes('APP_ID')) {
+      return 'eav' as unknown as T;
+    }
+    return notFoundValue as T;
   }
 
   ngOnDestroy(): void {

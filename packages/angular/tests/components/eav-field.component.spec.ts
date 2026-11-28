@@ -9,10 +9,20 @@ import {
 } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
+import {
+  EavCheckboxControlComponent,
+  EavComputedControlComponent,
+  EavNumberControlComponent,
+  EavTextControlComponent,
+} from '../../src/components/eav-controls.component';
+import { EavFieldShellComponent } from '../../src/components/eav-field-shell.component';
 import { EavFieldComponent } from '../../src/components/eav-field.component';
+import { EavFormComponent } from '../../src/components/eav-form.component';
+import { EavNodeComponent } from '../../src/components/eav-node.component';
 import { EavFieldType } from '../../src/constants';
 import { NgEavField, NgEavSchema } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
+import { EavFieldRegistryService } from '../../src/services/eav-field-registry.service';
 import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 
 function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
@@ -34,6 +44,7 @@ function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
         ? ({ provide: p, useClass: p, deps: [] } as StaticProvider)
         : (p as StaticProvider),
     ),
+    { provide: EavFieldRegistryService, useClass: EavFieldRegistryService, deps: [] },
     { provide: DestroyRef, useValue: destroyRef },
   ];
 
@@ -46,6 +57,7 @@ function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
     providers: [
       { provide: EavEngineService, useValue: engineService },
       { provide: EavFormService, useValue: formService },
+      { provide: EavFieldRegistryService, useValue: injector.get(EavFieldRegistryService) },
       { provide: DestroyRef, useValue: destroyRef },
     ],
   });
@@ -65,6 +77,7 @@ function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
 
   return {
     component,
+    childInjector,
     engineService,
     formService,
     fieldNameSignal,
@@ -197,6 +210,87 @@ describe('EavFieldComponent', () => {
     expect(harness.component.isReadonly()).toBe(false);
     harness.formService.setReadonly(true);
     expect(harness.component.isReadonly()).toBe(true);
+
+    harness.destroy();
+  });
+
+  it('should resolve strongly-typed built-in control renderers from EavFieldRegistryService and dispatch EavNodeComponent by level and type', () => {
+    const nestedSchema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        customer: {
+          type: EavFieldType.Object,
+          ui: { label: 'Customer Section' },
+          fields: {
+            name: { type: EavFieldType.Text, value: 'Acme', ui: { label: 'Name' } },
+            active: { type: EavFieldType.Checkbox, value: true, ui: { label: 'Active' } },
+          },
+        },
+        qty: { type: EavFieldType.Number, value: 3 },
+        total: { type: EavFieldType.Computed, rule: 'qty * 10' },
+        secretCode: {
+          type: EavFieldType.Text,
+          value: 'hidden',
+          visibility: { rule: 'qty > 10' },
+        },
+      },
+    };
+
+    const harness = createFieldTestHarness(nestedSchema, 'qty');
+    expect(harness.component.activeRenderer()).toBe(EavNumberControlComponent);
+
+    harness.fieldNameSignal.set('total');
+    harness.fieldSignal.set(nestedSchema.fields['total']!);
+    expect(harness.component.activeRenderer()).toBe(EavComputedControlComponent);
+
+    // Visibility rule automatically hides secretCode when qty <= 10
+    harness.fieldNameSignal.set('secretCode');
+    harness.fieldSignal.set(nestedSchema.fields['secretCode']!);
+    expect(harness.component.isVisible()).toBe(false);
+    harness.engineService.setValue('qty', 15);
+    expect(harness.component.isVisible()).toBe(true);
+
+    // Verify EavNodeComponent resolves object groups and child entries by level
+    const node = runInInjectionContext(harness.childInjector, () => new EavNodeComponent());
+    Object.assign(node, {
+      path: signal('customer'),
+      field: signal(undefined),
+      level: signal(0),
+      hideLabel: signal(false),
+    });
+    expect(node.isObjectGroup()).toBe(true);
+    expect(node.isCollection()).toBe(false);
+    expect(node.childEntries().map((c) => c.path)).toEqual(['customer.name', 'customer.active']);
+
+    // Verify EavFieldShellComponent level-based typography and checkbox label suppression
+    const shell = runInInjectionContext(harness.childInjector, () => new EavFieldShellComponent());
+    Object.assign(shell, {
+      fieldName: signal('customer.active'),
+      field: signal(nestedSchema.fields['customer']!.fields!['active']!),
+      inputId: signal('id-1'),
+      errorId: signal('id-1-err'),
+      hintId: signal('id-1-hint'),
+      hideLabel: signal(false),
+      isRequired: signal(false),
+      hasError: signal(false),
+      errorMessage: signal(''),
+      level: signal(1),
+    });
+    expect(shell.showHeaderLabel()).toBe(false);
+    expect(shell.labelClass()).toContain('text-xs');
+
+    expect(EavTextControlComponent).toBeDefined();
+    expect(EavCheckboxControlComponent).toBeDefined();
+
+    // Verify EavFormComponent.form() evaluates inside a reactive computed context without throwing NG0600
+    const formComp = runInInjectionContext(harness.childInjector, () => new EavFormComponent());
+    Object.assign(formComp, {
+      schema: signal(nestedSchema),
+      disabled: signal(false),
+      readonly: signal(false),
+    });
+    expect(formComp.form()).not.toBeNull();
+    expect(formComp.rootEntries().length).toBe(4);
 
     harness.destroy();
   });

@@ -1,6 +1,5 @@
-import { DecimalPipe, NgComponentOutlet } from '@angular/common';
-import { Component, ChangeDetectionStrategy, computed, inject, input } from '@angular/core';
-import { FieldTree, FormField } from '@angular/forms/signals';
+import { NgComponentOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, Type, computed, inject, input } from '@angular/core';
 import type { EngineValue } from '@eav/core';
 
 import { EavFieldType, EavValidationRule } from '../constants';
@@ -8,144 +7,36 @@ import { NgEavField } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFieldRegistryService } from '../services/eav-field-registry.service';
 import { EavFormService, EavSignalField, EavSignalForm } from '../services/eav-form.service';
+import { EavComputedControlComponent, EavTextControlComponent } from './eav-controls.component';
+import { EavFieldShellComponent } from './eav-field-shell.component';
 
+/**
+ * Renders a single EAV field by wrapping the resolved control renderer from
+ * `EavFieldRegistryService` inside `<eav-field-shell>`.
+ *
+ * Automatically respects engine visibility rules (`isVisible()`) and surfaces validation errors.
+ */
 @Component({
   selector: 'eav-field',
   standalone: true,
-  imports: [FormField, DecimalPipe, NgComponentOutlet],
+  imports: [NgComponentOutlet, EavFieldShellComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (field() && (field().type === FieldType.Computed || fieldTree())) {
-      <div class="eav-field">
-        @if (customRenderer()) {
-          <ng-container *ngComponentOutlet="customRenderer()!; inputs: customRendererInputs()" />
-        } @else {
-          @if (field().ui?.label && !hideLabel() && field().type !== FieldType.Checkbox) {
-            <label class="block text-sm font-medium text-dim mb-1.5" [attr.for]="inputId()">
-              {{ field().ui!.label }}
-              @if (isRequired()) {
-                <span class="text-danger" aria-hidden="true">*</span>
-              }
-            </label>
-          }
-
-          @switch (field().type) {
-            @case (FieldType.Computed) {
-              <div
-                class="flex items-center justify-between h-10 px-3 bg-page border border-line rounded-md"
-                [attr.data-cy]="fieldName() + '-computed'"
-                role="status"
-                [attr.aria-label]="(field().ui?.label || fieldName()) + ' computed value'"
-              >
-                <span class="text-xs text-muted font-medium">Auto</span>
-                <span class="font-mono text-sm text-dim">
-                  @if (isNumericComputed()) {
-                    {{ numericComputedValue() | number: '1.2-2' }}
-                  } @else {
-                    {{ computedValue() ?? '' }}
-                  }
-                </span>
-              </div>
-            }
-            @case (FieldType.Textarea) {
-              <textarea
-                [id]="inputId()"
-                [formField]="stringField()!"
-                [attr.data-cy]="fieldName() + '-input'"
-                class="w-full min-h-[80px] px-3 py-2 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
-                [class.border-danger]="hasError()"
-                [class.bg-danger-soft]="hasError()"
-                [placeholder]="field().ui?.placeholder || ''"
-                [attr.aria-invalid]="hasError()"
-                [attr.aria-describedby]="describedBy()"
-                rows="3"
-              ></textarea>
-            }
-            @case (FieldType.Select) {
-              <select
-                [id]="inputId()"
-                [formField]="stringField()!"
-                [attr.data-cy]="fieldName() + '-input'"
-                class="w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
-                [class.border-danger]="hasError()"
-                [attr.aria-invalid]="hasError()"
-                [attr.aria-describedby]="describedBy()"
-              >
-                @for (opt of field().ui?.options || []; track opt.value) {
-                  <option [value]="toStringValue(opt.value)">{{ opt.label }}</option>
-                }
-              </select>
-            }
-            @case (FieldType.Checkbox) {
-              <label class="inline-flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  [id]="inputId()"
-                  [formField]="booleanField()!"
-                  [attr.data-cy]="fieldName() + '-input'"
-                  class="h-4 w-4 rounded border-line text-brand focus:ring-brand/20"
-                  [attr.aria-invalid]="hasError()"
-                  [attr.aria-describedby]="describedBy()"
-                />
-                <span>
-                  {{ field().ui?.label || fieldName() }}
-                  @if (isRequired()) {
-                    <span class="text-danger" aria-hidden="true">*</span>
-                  }
-                </span>
-              </label>
-            }
-            @case (FieldType.Radio) {
-              <div
-                class="flex flex-wrap items-center gap-4"
-                role="radiogroup"
-                [attr.data-cy]="fieldName() + '-input'"
-                [attr.aria-invalid]="hasError()"
-                [attr.aria-describedby]="describedBy()"
-              >
-                @for (opt of field().ui?.options || []; track opt.value) {
-                  <label class="inline-flex items-center gap-2 text-sm text-foreground">
-                    <input
-                      type="radio"
-                      [formField]="stringField()!"
-                      [value]="toStringValue(opt.value)"
-                      class="h-4 w-4 border-line text-brand focus:ring-brand/20"
-                    />
-                    <span>{{ opt.label }}</span>
-                  </label>
-                }
-              </div>
-            }
-            @default {
-              <input
-                [id]="inputId()"
-                [type]="inputType()"
-                [formField]="scalarField()!"
-                [attr.data-cy]="fieldName() + '-input'"
-                class="w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
-                [class.border-danger]="hasError()"
-                [class.bg-danger-soft]="hasError()"
-                [class.focus:border-danger]="hasError()"
-                [class.focus:ring-danger/10]="hasError()"
-                [placeholder]="field().ui?.placeholder || ''"
-                [attr.aria-invalid]="hasError()"
-                [attr.aria-describedby]="describedBy()"
-                [attr.aria-required]="isRequired()"
-              />
-            }
-          }
-
-          <div class="mt-1.5 min-h-[1rem]">
-            @if (hasError()) {
-              <p [id]="errorId()" class="text-xs text-danger font-medium" role="alert">
-                {{ getErrorMessage() }}
-              </p>
-            } @else if (field().ui?.hint && !hideLabel()) {
-              <p [id]="hintId()" class="text-xs text-muted">{{ field().ui!.hint }}</p>
-            }
-          </div>
-        }
-      </div>
+    @if (field() && isVisible() && (field().type === FieldType.Computed || fieldTree())) {
+      <eav-field-shell
+        [fieldName]="fieldName()"
+        [field]="field()"
+        [inputId]="inputId()"
+        [errorId]="errorId()"
+        [hintId]="hintId()"
+        [hideLabel]="hideLabel()"
+        [isRequired]="isRequired()"
+        [hasError]="hasError()"
+        [errorMessage]="getErrorMessage()"
+        [level]="level()"
+      >
+        <ng-container *ngComponentOutlet="activeRenderer(); inputs: customRendererInputs()" />
+      </eav-field-shell>
     }
   `,
 })
@@ -154,6 +45,7 @@ export class EavFieldComponent {
   readonly field = input.required<NgEavField>();
   readonly form = input<EavSignalForm | undefined>(undefined);
   readonly hideLabel = input(false);
+  readonly level = input(0);
 
   readonly FieldType = EavFieldType;
 
@@ -167,28 +59,32 @@ export class EavFieldComponent {
     this.engineService.version();
     return this.formService.getField(this.fieldName());
   });
-  readonly stringField = computed(
-    () => this.fieldTree() as unknown as FieldTree<string, string> | null,
-  );
-  readonly booleanField = computed(
-    () => this.fieldTree() as unknown as FieldTree<boolean, string> | null,
-  );
-  readonly scalarField = computed(
-    () => this.fieldTree() as unknown as FieldTree<string | number | null, string> | null,
-  );
+
+  readonly isVisible = computed<boolean>(() => {
+    this.engineService.version();
+    const ft = this.fieldTree();
+    if (ft && ft().hidden()) {
+      return false;
+    }
+    return this.formService.isFieldVisibleSafe(this.fieldName());
+  });
 
   readonly isReadonly = computed(() => this.formService.isReadonly());
-  readonly customRenderer = computed(() =>
+
+  readonly customRenderer = computed<Type<unknown> | undefined>(() =>
     this.fieldRegistry?.get(this.field().ui?.component ?? this.field().type),
   );
-  readonly customRendererInputs = computed(() => ({
-    fieldName: this.fieldName(),
-    field: this.field(),
-    form: this.activeForm(),
-    fieldTree: this.fieldTree(),
-    controlName: this.controlName(),
-    readonly: this.isReadonly(),
-  }));
+
+  readonly activeRenderer = computed<Type<unknown>>(() => {
+    const resolved =
+      this.fieldRegistry?.get(this.field().ui?.component) ??
+      this.fieldRegistry?.get(this.field().type);
+    if (resolved) return resolved;
+    return this.field().type === EavFieldType.Computed
+      ? EavComputedControlComponent
+      : EavTextControlComponent;
+  });
+
   readonly inputId = computed(() => `eav-field-${this.controlName()}`);
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
@@ -198,6 +94,19 @@ export class EavFieldComponent {
     if (this.field().ui?.hint && !this.hideLabel()) return this.hintId();
     return null;
   });
+
+  readonly customRendererInputs = computed(() => ({
+    fieldName: this.fieldName(),
+    field: this.field(),
+    form: this.activeForm(),
+    fieldTree: this.fieldTree(),
+    controlName: this.controlName(),
+    inputId: this.inputId(),
+    describedBy: this.describedBy(),
+    hasError: this.hasError(),
+    isRequired: this.isRequired(),
+    readonly: this.isReadonly(),
+  }));
 
   readonly inputType = computed(() => {
     const t = this.field().type;
@@ -218,10 +127,6 @@ export class EavFieldComponent {
     const val = this.computedValue();
     return typeof val === 'number' ? val : null;
   });
-
-  toStringValue(val: unknown): string {
-    return val === null || val === undefined ? '' : String(val);
-  }
 
   hasError(): boolean {
     return this.formService.hasError(this.fieldName());

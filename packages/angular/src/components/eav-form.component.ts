@@ -1,7 +1,16 @@
-import { Component, effect, inject, input, output, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnChanges,
+  computed,
+  inject,
+  input,
+  output,
+  untracked,
+} from '@angular/core';
 import { FormRoot } from '@angular/forms/signals';
 
-import { NgEavSchema } from '../schema-transform';
+import { NgEavField, NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import {
   EavFormModel,
@@ -9,27 +18,41 @@ import {
   EavFormStatus,
   EavSignalForm,
 } from '../services/eav-form.service';
+import { EavNodeComponent } from './eav-node.component';
+
+export interface EavRootNodeEntry {
+  key: string;
+  field: NgEavField;
+}
 
 /**
  * Host component for EAV-powered Angular Signal Forms (`@angular/forms/signals`).
  *
- * Projected content resolves DI from the declaring parent, so the parent host must provide
- * services: `providers: provideEavForm()`.
+ * Automatically renders the full schema tree via `<eav-node>` when no custom content is projected
+ * into `<eav-form [schema]="schema" />`, or renders custom projected layouts when children are
+ * provided.
  */
 @Component({
   selector: 'eav-form',
   standalone: true,
-  imports: [FormRoot],
+  imports: [FormRoot, EavNodeComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (form()) {
+    @if (form(); as activeForm) {
       <form
-        [formRoot]="form()!"
+        [formRoot]="activeForm"
         (submit)="onSubmit()"
         class="eav-form"
         [attr.aria-busy]="disabled() ? 'true' : null"
       >
         <fieldset [disabled]="disabled()" class="eav-form-fieldset">
-          <ng-content></ng-content>
+          <ng-content>
+            <div class="space-y-6">
+              @for (entry of rootEntries(); track entry.key) {
+                <eav-node [path]="entry.key" [field]="entry.field" [level]="0" />
+              }
+            </div>
+          </ng-content>
         </fieldset>
       </form>
     }
@@ -48,7 +71,7 @@ import {
     `,
   ],
 })
-export class EavFormComponent {
+export class EavFormComponent implements OnChanges {
   readonly schema = input.required<NgEavSchema>();
   readonly submitLabel = input('Submit');
   readonly disabled = input(false);
@@ -59,47 +82,47 @@ export class EavFormComponent {
   readonly statusChange = output<EavFormStatus>();
   readonly submitted = output<EavFormModel>();
 
-  readonly form = signal<EavSignalForm | null>(null);
-
   private readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
+  private lastCompiledSchema: NgEavSchema | null = null;
+
+  /**
+   * Exposes the compiled Signal Form (compiling in untracked context if accessed before
+   * ngOnChanges).
+   */
+  readonly form = computed<EavSignalForm | null>(() => {
+    const s = this.schema();
+    if (!s) return null;
+    return untracked(() => this.compileIfNeeded(s));
+  });
+
+  readonly rootEntries = computed<EavRootNodeEntry[]>(() => {
+    const uiSchema = this.formService.getUiSchema() ?? this.schema();
+    if (!uiSchema?.fields) return [];
+    return Object.entries(uiSchema.fields).map(([key, field]) => ({ key, field }));
+  });
 
   constructor() {
-    effect(() => {
-      this.formService.setReadonly(this.readonly());
+    this.formService.bindHostInputs({
+      readonly: this.readonly,
+      disabled: this.disabled,
     });
+  }
 
-    effect(() => {
-      this.formService.setDisabled(this.disabled());
-    });
+  ngOnChanges(): void {
+    const s = this.schema();
+    if (!s) return;
+    this.compileIfNeeded(s);
+  }
 
-    effect(() => {
-      const s = this.schema();
-      if (!s) return;
-      const fieldTree = untracked(() => this.formService.createForm(s));
-      this.form.set(fieldTree);
-      this.formReady.emit(fieldTree);
-    });
-
-    let valueInitialized = false;
-    effect(() => {
-      const val = this.formService.value();
-      if (!this.form()) return;
-      if (valueInitialized) {
-        this.valueChange.emit(val);
-      }
-      valueInitialized = true;
-    });
-
-    let statusInitialized = false;
-    effect(() => {
-      const currentStatus = this.formService.status();
-      if (!this.form()) return;
-      if (statusInitialized) {
-        this.statusChange.emit(currentStatus);
-      }
-      statusInitialized = true;
-    });
+  private compileIfNeeded(schema: NgEavSchema): EavSignalForm | null {
+    if (this.lastCompiledSchema === schema) {
+      return this.formService.getForm();
+    }
+    this.lastCompiledSchema = schema;
+    const compiled = this.formService.createForm(schema);
+    this.formReady.emit(compiled);
+    return compiled;
   }
 
   /** Expose engine service for parent hosts. */

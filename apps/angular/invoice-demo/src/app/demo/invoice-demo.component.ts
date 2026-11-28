@@ -1,19 +1,17 @@
-import { DecimalPipe, PercentPipe, KeyValuePipe, DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe, KeyValuePipe, PercentPipe } from '@angular/common';
 import {
-  Component,
   ChangeDetectionStrategy,
+  Component,
+  afterNextRender,
   computed,
   inject,
-  afterNextRender,
-  effect,
   signal,
-  viewChild,
 } from '@angular/core';
 import {
-  EavCollectionComponent,
   EavEngineService,
-  EavFieldComponent,
   EavFormComponent,
+  EavFormService,
+  EavNodeComponent,
   EavVisibilityDirective,
   provideEavForm,
 } from '@eav/angular/runtime';
@@ -43,12 +41,11 @@ interface FinalizedInvoice {
     KeyValuePipe,
     DatePipe,
     EavFormComponent,
-    EavFieldComponent,
-    EavCollectionComponent,
+    EavNodeComponent,
     EavVisibilityDirective,
   ],
   template: `
-    <eav-form #eavFormRef [schema]="schema">
+    <eav-form [schema]="schema">
       <!-- Header -->
       <div class="mb-8">
         <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -62,28 +59,28 @@ interface FinalizedInvoice {
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        <!-- Main content -->
+        <!-- Main content rendered generically via <eav-node> -->
         <div class="xl:col-span-2 space-y-8">
           @if (!isFinalized()) {
-            <!-- Customer -->
             <section>
               <h2 class="text-sm font-semibold text-foreground mb-4">Customer</h2>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <eav-field fieldName="customerName" [field]="schema.fields['customerName']!" />
-                <eav-field fieldName="customerEmail" [field]="schema.fields['customerEmail']!" />
-                <eav-field fieldName="invoiceDate" [field]="schema.fields['invoiceDate']!" />
+                @for (path of customerPaths; track path) {
+                  <eav-node [path]="path" />
+                }
               </div>
             </section>
 
-            <!-- Line Items -->
-            <section>
-              <eav-collection [field]="schema.fields['items']!" collectionPath="items">
-                <h2 slot="title" class="text-sm font-semibold text-foreground">Line Items</h2>
-              </eav-collection>
-            </section>
+            <!-- Conditionally visible field rendered automatically by <eav-node> when subtotal > 1000 -->
+            <div class="max-w-xs">
+              <eav-node path="discountRate" />
+            </div>
+
+            <!-- Dynamic collection rendered automatically by <eav-node> -->
+            <eav-node path="items" />
           }
 
-          <!-- Finalized Invoices (shows in both states when there are any) -->
+          <!-- Finalized Invoices -->
           @if (finalizedInvoices().length > 0) {
             <section>
               <div class="flex items-center justify-between mb-4">
@@ -186,7 +183,6 @@ interface FinalizedInvoice {
         <!-- Sidebar -->
         <aside class="xl:col-span-1">
           <div class="xl:sticky xl:top-20 space-y-6">
-            <!-- Summary -->
             <div>
               <h2 class="text-sm font-semibold text-foreground mb-4">Summary</h2>
               <p class="text-sm font-medium text-dim mb-1.5">
@@ -325,8 +321,10 @@ interface FinalizedInvoice {
 })
 export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
+  readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
 
   private readonly engineService = inject(EavEngineService);
+  private readonly formService = inject(EavFormService);
   readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [
@@ -351,27 +349,15 @@ export class InvoiceDemoComponent {
         this.engineService.appendItem('items', item);
       }
     });
-
-    effect(() => {
-      const formTree = this.eavForm().form();
-      if (!formTree) return;
-      if (this.validationError() && formTree().valid()) {
-        this.validationError.set(null);
-      }
-    });
   }
 
   private numericFromState(key: string): number {
-    const node = (this.engineState() as Record<string, unknown>)[key] as
-      | { kind: string; value: unknown }
-      | undefined;
+    const node = this.engineState()[key] as { kind: string; value: unknown } | undefined;
     return node?.kind === 'value' ? (node.value as number) : 0;
   }
 
   private stringFromState(key: string): string {
-    const node = (this.engineState() as Record<string, unknown>)[key] as
-      | { kind: string; value: unknown }
-      | undefined;
+    const node = this.engineState()[key] as { kind: string; value: unknown } | undefined;
     return node?.kind === 'value' ? String(node.value) : '';
   }
 
@@ -384,7 +370,15 @@ export class InvoiceDemoComponent {
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
-  readonly validationError = signal<string | null>(null);
+  private readonly finalizeAttempted = signal(false);
+
+  /** Pure computed validation banner — automatically clears as soon as form becomes valid. */
+  readonly validationError = computed<string | null>(() =>
+    this.finalizeAttempted() && this.formService.invalid()
+      ? 'Please fix the highlighted errors before finalizing.'
+      : null,
+  );
+
   readonly historyPageSize = 10;
   readonly historyCurrentPage = signal(0);
   readonly paginatedHistory = computed(() => {
@@ -403,8 +397,6 @@ export class InvoiceDemoComponent {
   );
   private nextInvoiceId = 1;
 
-  private readonly eavForm = viewChild.required<EavFormComponent>('eavFormRef');
-
   readonly snapshot = signal<{
     customerName: string;
     invoiceDate: string;
@@ -418,11 +410,9 @@ export class InvoiceDemoComponent {
   } | null>(null);
 
   finalize(): void {
-    this.validationError.set(null);
-    const formTree = this.eavForm().form();
-    if (formTree && formTree().invalid()) {
-      formTree().markAsTouched();
-      this.validationError.set('Please fix the highlighted errors before finalizing.');
+    this.finalizeAttempted.set(true);
+    if (this.formService.invalid()) {
+      this.formService.markAllTouched();
       return;
     }
 
@@ -447,6 +437,7 @@ export class InvoiceDemoComponent {
     this.finalizedInvoices.update((list) => [invoice, ...list]);
     this.snapshot.set(captured);
     this.isFinalized.set(true);
+    this.finalizeAttempted.set(false);
 
     this.clearAllItems();
   }
@@ -454,7 +445,7 @@ export class InvoiceDemoComponent {
   reset(): void {
     this.isFinalized.set(false);
     this.snapshot.set(null);
-    this.validationError.set(null);
+    this.finalizeAttempted.set(false);
     this.historyCurrentPage.set(0);
 
     for (const item of this.sampleItems) {
