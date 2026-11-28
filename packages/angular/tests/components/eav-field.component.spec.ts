@@ -14,7 +14,7 @@ import {
   EavComputedControlComponent,
   EavNumberControlComponent,
   EavTextControlComponent,
-} from '../../src/components/eav-controls.component';
+} from '../../src/components';
 import { EavFieldShellComponent } from '../../src/components/eav-field-shell.component';
 import { EavFieldComponent } from '../../src/components/eav-field.component';
 import { EavFormComponent } from '../../src/components/eav-form.component';

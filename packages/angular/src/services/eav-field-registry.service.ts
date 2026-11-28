@@ -1,6 +1,6 @@
 import { Injectable, InjectionToken, Provider, Type, inject } from '@angular/core';
 
-import { DEFAULT_EAV_FIELD_RENDERERS } from '../components/eav-controls.component';
+import { DEFAULT_EAV_FIELD_RENDERERS } from '../components/eav-controls';
 
 export type EavFieldRendererMap = Record<string, Type<unknown>>;
 
