@@ -28,9 +28,23 @@ export const ErrorCode = {
   EvalUnknownFunction: 'EVAL_UNKNOWN_FUNCTION',
   EvalInvalidArguments: 'EVAL_INVALID_ARGUMENTS',
   EvalDynamicCycleDetected: 'EVAL_DYNAMIC_CYCLE_DETECTED',
+  EvalInvalidArgument: 'EVAL_INVALID_ARGUMENT',
+  EvalNullOperand: 'EVAL_NULL_OPERAND',
+  EvalNumericOverflow: 'EVAL_NUMERIC_OVERFLOW',
+  ParseMaxDepthExceeded: 'PARSE_MAX_DEPTH_EXCEEDED',
+  MaxDerivationPassesExceeded: 'MAX_DERIVATION_PASSES_EXCEEDED',
+  ReentrantTransaction: 'REENTRANT_TRANSACTION',
+  HistorySchemaVersionMismatch: 'HISTORY_SCHEMA_VERSION_MISMATCH',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+export const ValidationRuleName = {
+  Required: 'required',
+  RequiredTrue: 'requiredTrue',
+  Email: 'email',
+} as const;
+export type ValidationRuleName = (typeof ValidationRuleName)[keyof typeof ValidationRuleName];
 
 // Commands
 export const CommandType = {

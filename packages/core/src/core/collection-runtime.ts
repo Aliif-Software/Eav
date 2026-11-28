@@ -27,13 +27,14 @@ export function getNextCollectionIndex(schema: EavSchema, collectionPath: string
   return maxIndex + 1;
 }
 
-/** Expand wildcard edges in the dependency graph for all concrete paths under a collection. */
-export function expandCollectionWildcards(
+/** Rebuild wildcard edges for all concrete paths under a collection. */
+export function syncCollectionWildcards(
   schema: EavSchema,
   dependencyGraph: DependencyGraph,
   collectionPath: string,
 ): void {
   const prefix = `${collectionPath}[`;
+  dependencyGraph.clearDynamicEdgesForPrefix(prefix);
   const concretePaths = new Set<string>();
 
   for (const path of Object.keys(schema)) {
@@ -44,15 +45,17 @@ export function expandCollectionWildcards(
 
   const wildcardGroups = new Map<string, string[]>();
   for (const path of concretePaths) {
-    const wildcardPath = path.replace(/\[\d+\]/, '[*]');
-    if (!wildcardGroups.has(wildcardPath)) {
-      wildcardGroups.set(wildcardPath, []);
+    const wildcardPath = path.replace(/\[\d+\]/g, '[*]');
+    const group = wildcardGroups.get(wildcardPath);
+    if (group) {
+      group.push(path);
+    } else {
+      wildcardGroups.set(wildcardPath, [path]);
     }
-    wildcardGroups.get(wildcardPath)!.push(path);
   }
 
   for (const [wildcardPath, paths] of wildcardGroups) {
-    dependencyGraph.expandWildcard(wildcardPath, paths);
+    dependencyGraph.replaceWildcardEdges(wildcardPath, paths);
   }
 }
 
@@ -104,7 +107,7 @@ export function executeAppendCollectionItem(
     newPaths.push(itemPath);
   }
 
-  expandCollectionWildcards(schema, dependencyGraph, command.path);
+  syncCollectionWildcards(schema, dependencyGraph, command.path);
 
   for (const path of newPaths) {
     const compiled = compiledFields.get(path);
@@ -151,7 +154,7 @@ export function executeRemoveCollectionItem(
     blackboard.delete(itemPath);
   }
 
-  expandCollectionWildcards(schema, dependencyGraph, command.path);
+  syncCollectionWildcards(schema, dependencyGraph, command.path);
 
   for (const path of removedPaths) {
     transactionCoordinator.stageDeletion(path);

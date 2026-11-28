@@ -9,20 +9,19 @@ export interface ChangeSet {
   deletedPaths: string[];
 }
 
-export interface EngineContext {
-  id: string;
-  getState(path: string): ValueNode | undefined;
-  getSnapshot(): Readonly<Record<string, ValueNode>>;
-  metadata: Record<string, unknown>;
-  dispatch(command: ActionCommand): void;
+export interface ReadonlyEngineView {
+  readonly isCompiled: boolean;
+  getValue(path: string): ValueNode | undefined;
+  isFieldVisible(path: string): boolean;
+  explain(path: string): FieldExplanation;
 }
 
 export interface EavPlugin {
-  name?: string;
-  init(ctx: EngineContext): void;
-  onCompile?(schema: EavSchema, ctx: EngineContext): void;
-  beforeCommand?(command: ActionCommand, ctx: EngineContext): ActionCommand | void;
-  afterTransaction?(changeSet: ChangeSet, ctx: EngineContext): void;
+  readonly name: string;
+  init(view: ReadonlyEngineView): void;
+  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
+  afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
 }
 

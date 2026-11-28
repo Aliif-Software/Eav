@@ -70,7 +70,7 @@ export function EavInputField({
           if (type === 'number') {
             if (raw === '') {
               onRawDraftChange('');
-              onValueChange('');
+              onValueChange(null);
               return;
             }
             const parsed = Number(raw);

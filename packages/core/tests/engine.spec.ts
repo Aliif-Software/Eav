@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { ErrorCode } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
+import { HiddenValueBehavior } from '../src/core/model';
 import {
+  ArityKind,
   EavSchema,
   SetValueCommand,
   DeleteCommand,
@@ -66,6 +69,7 @@ describe('EavEngine', () => {
     it('should register and evaluate a raw-value custom function', () => {
       engine.registerFunction(
         'DOUBLE_SUM',
+        { kind: ArityKind.Variadic, min: 1 },
         (args) => args.reduce<number>((sum, value) => sum + Number(value), 0) * 2,
       );
 
@@ -79,7 +83,11 @@ describe('EavEngine', () => {
     });
 
     it('should register a custom function with explicit arity', () => {
-      engine.registerFunction('DOUBLE', 1, ([value]) => Number(value) * 2);
+      engine.registerFunction(
+        'DOUBLE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([value]) => Number(value) * 2,
+      );
 
       engine.compile({
         A: { value: 10 },
@@ -90,12 +98,12 @@ describe('EavEngine', () => {
     });
 
     it('should store custom function errors as value-node errors', () => {
-      engine.registerFunction('REQUIRE_NUMBER', 1, ([value]) => {
+      engine.registerFunction('REQUIRE_NUMBER', { kind: ArityKind.Exact, count: 1 }, ([value]) => {
         if (typeof value !== 'number') {
           return {
             ok: false,
             error: {
-              code: 'EVAL_TYPE_MISMATCH',
+              code: ErrorCode.EvalTypeMismatch,
               message: `Expected number, got ${typeof value}`,
             },
           };
@@ -121,7 +129,9 @@ describe('EavEngine', () => {
     it('should reject custom function registration after compile', () => {
       engine.compile({ A: { value: 1 } });
 
-      expect(() => engine.registerFunction('LATE', () => 1)).toThrow('registry is frozen');
+      expect(() =>
+        engine.registerFunction('LATE', { kind: ArityKind.Exact, count: 0 }, () => 1),
+      ).toThrow('registry is frozen');
     });
   });
 
@@ -504,7 +514,7 @@ describe('EavEngine', () => {
         engine.dispatch({
           path: 'Price',
           type: 'PATCH_METADATA',
-          payload: { visibility: { rule: '   ' } },
+          payload: { visibility: { onHide: HiddenValueBehavior.Preserve, rule: '   ' } },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
 
@@ -512,7 +522,7 @@ describe('EavEngine', () => {
         engine.dispatch({
           path: 'Price',
           type: 'PATCH_METADATA',
-          payload: { visibility: { rule: 'Price >>>' } },
+          payload: { visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'Price >>>' } },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
     });
@@ -531,7 +541,7 @@ describe('EavEngine', () => {
               unitPrice: { value: 10 },
               discount: {
                 value: 0,
-                visibility: { rule: 'unitPrice >= 100' },
+                visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'unitPrice >= 100' },
               },
             },
           },
@@ -577,8 +587,9 @@ describe('EavEngine', () => {
   });
 
   describe('plugins', () => {
-    it('should initialize plugin with context', () => {
+    it('initializes plugins with a read-only engine view', () => {
       const mockPlugin = {
+        name: 'read-only',
         init: vi.fn(),
         onDestroy: vi.fn(),
       };
@@ -587,17 +598,16 @@ describe('EavEngine', () => {
 
       expect(mockPlugin.init).toHaveBeenCalledWith(
         expect.objectContaining({
-          id: expect.stringContaining('plugin-'),
-          getState: expect.any(Function),
-          getSnapshot: expect.any(Function),
-          dispatch: expect.any(Function),
-          metadata: expect.any(Object),
+          getValue: expect.any(Function),
+          isFieldVisible: expect.any(Function),
+          explain: expect.any(Function),
         }),
       );
     });
 
-    it('should cleanup plugins on destroy', () => {
+    it('cleans up plugins on destroy', () => {
       const mockPlugin = {
+        name: 'cleanup',
         init: vi.fn(),
         onDestroy: vi.fn(),
       };
@@ -608,24 +618,65 @@ describe('EavEngine', () => {
       expect(mockPlugin.onDestroy).toHaveBeenCalled();
     });
 
-    it('should allow plugin dispatch', () => {
+    it('applies derived commands inside the same transaction', () => {
       engine.compile({ Price: { value: 100 } });
 
-      const listener = vi.fn();
-      engine.subscribe(listener);
+      engine.registerPlugin({
+        name: 'derive',
+        init: () => {},
+        onDestroy: () => {},
+        deriveCommands: (command) =>
+          command.type === 'SET_VALUE' && command.path === 'Price' && command.payload === 10
+            ? [
+                {
+                  type: 'SET_VALUE',
+                  path: 'Price',
+                  payload: 999,
+                  origin: 'SYSTEM',
+                } as SetValueCommand,
+              ]
+            : [],
+      });
 
-      const mockPlugin = {
-        init: vi.fn((ctx) => {
-          // Plugin dispatches command
-          ctx.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 999 } as SetValueCommand);
-        }),
-        onDestroy: vi.fn(),
-      };
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' });
+      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 999 });
+    });
 
-      engine.registerPlugin(mockPlugin);
+    it('stops derivation cycles after the pass limit', () => {
+      engine.compile({ Price: { value: 100 } });
 
-      // Plugin dispatch should work
-      expect(mockPlugin.init).toHaveBeenCalled();
+      engine.registerPlugin({
+        name: 'cycle',
+        init: () => {},
+        onDestroy: () => {},
+        deriveCommands: (command) => [command],
+      });
+
+      expect(() =>
+        engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' }),
+      ).toThrow('MAX_DERIVATION_PASSES_EXCEEDED');
+    });
+
+    it('blocks reentrant dispatch during emit', () => {
+      engine.compile({ Price: { value: 100 } });
+      let reentrantError = '';
+
+      engine.registerPlugin({
+        name: 'reentrant',
+        init: () => {},
+        onDestroy: () => {},
+        afterTransaction: () => {
+          try {
+            engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 999, origin: 'SYSTEM' });
+          } catch (error) {
+            reentrantError = error instanceof Error ? error.message : String(error);
+          }
+        },
+      });
+
+      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' });
+      expect(reentrantError).toBe(ErrorCode.ReentrantTransaction);
+      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 10 });
     });
   });
 
@@ -659,6 +710,63 @@ describe('EavEngine', () => {
 
       engine1.destroy();
       engine2.destroy();
+    });
+  });
+
+  describe('hidden value policies', () => {
+    it('omit reads null in formulas while the raw value stays stored', () => {
+      engine.compile({
+        flag: { value: false },
+        amount: {
+          value: 100,
+          visibility: { onHide: HiddenValueBehavior.Omit, rule: 'flag' },
+        },
+        total: { rule: 'COALESCE(amount, 0)' },
+      });
+
+      expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 0 });
+      expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: 100 });
+
+      engine.dispatch({ type: 'SET_VALUE', path: 'flag', payload: true, origin: 'USER' });
+      expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 100 });
+    });
+
+    it('preserve keeps the raw value visible to formulas', () => {
+      engine.compile({
+        flag: { value: false },
+        amount: {
+          value: 100,
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'flag' },
+        },
+        total: { rule: 'COALESCE(amount, 0)' },
+      });
+
+      expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 100 });
+    });
+
+    it('reset commits null on a visible to hidden transition', () => {
+      engine.compile({
+        flag: { value: true },
+        amount: {
+          value: 50,
+          visibility: { onHide: HiddenValueBehavior.Reset, rule: 'flag' },
+        },
+      });
+
+      engine.dispatch({ type: 'SET_VALUE', path: 'flag', payload: false, origin: 'USER' });
+      expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: null });
+    });
+
+    it('reset clears a non-null value that starts hidden on compile', () => {
+      engine.compile({
+        flag: { value: false },
+        amount: {
+          value: 50,
+          visibility: { onHide: HiddenValueBehavior.Reset, rule: 'flag' },
+        },
+      });
+
+      expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: null });
     });
   });
 });

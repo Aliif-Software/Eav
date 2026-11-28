@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { AstNodeType } from '../src/constants';
+import { AstNodeType, ErrorCode } from '../src/constants';
 import { ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
@@ -253,7 +253,7 @@ describe('Evaluator', () => {
     });
 
     it('should call ROUND', () => {
-      const parseResult = parser.parse('ROUND(3.7)');
+      const parseResult = parser.parse('ROUND(3.7, 0)');
 
       if (parseResult.ok) {
         const evalResult = evaluator.evaluate(parseResult.node, {});
@@ -601,7 +601,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENT');
         }
       }
     });
@@ -732,6 +732,53 @@ describe('Evaluator', () => {
         expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
         expect(result.error.message).toBe('Unknown operator: ^^');
       }
+    });
+  });
+
+  describe('strict evaluation contracts', () => {
+    const evaluateExpression = (expression: string) => {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, {});
+    };
+
+    it('fails closed on Object.prototype identifiers', () => {
+      for (const name of ['toString', 'constructor', '__proto__']) {
+        const result = evaluator.evaluate({ type: AstNodeType.Identifier, name }, {});
+        expect(result.ok).toBe(false);
+      }
+    });
+
+    it('evaluates IF lazily', () => {
+      expect(evaluateExpression('IF(false, 1 / 0, 0)')).toEqual({ ok: true, value: 0 });
+    });
+
+    it('evaluates COALESCE lazily and skips null', () => {
+      expect(evaluateExpression('COALESCE(null, 2, 1 / 0)')).toEqual({ ok: true, value: 2 });
+      expect(evaluateExpression('IS_NULL(null)')).toEqual({ ok: true, value: true });
+    });
+
+    it('reports null operands with a distinct error code', () => {
+      const result = evaluateExpression('1 + null');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalNullOperand);
+    });
+
+    it('fails on non-finite results at every node boundary', () => {
+      const result = evaluateExpression('POWER(10, 1000)');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalNumericOverflow);
+    });
+
+    it('defines empty aggregate results', () => {
+      expect(evaluateExpression('SUM(null)')).toEqual({ ok: true, value: 0 });
+      expect(evaluateExpression('AVG(null)')).toEqual({ ok: true, value: null });
+    });
+
+    it('rejects arguments that do not match arity', () => {
+      const result = evaluateExpression('ROUND(1.5)');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
     });
   });
 });

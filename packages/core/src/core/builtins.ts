@@ -1,134 +1,120 @@
 import { ErrorCode } from '../constants';
-import { EvalResult, EngineValue, FunctionDefinition } from './model';
+import type { ASTNode } from '../parser/ast';
+import {
+  ArityKind,
+  FunctionMode,
+  FunctionName,
+  type EvalResult,
+  type EngineValue,
+  type FunctionDefinition,
+  type LazyEvalContext,
+} from './model';
+
+function valueAt(args: readonly EngineValue[], index: number): EngineValue {
+  const value = args[index];
+  return value === undefined ? null : value;
+}
+
+function nodeAt(args: readonly ASTNode[], index: number): ASTNode {
+  const node = args[index];
+  if (node === undefined) {
+    return { type: 'Literal', value: null };
+  }
+  return node;
+}
+
+function numericResult(value: number): EvalResult<EngineValue> {
+  return { ok: true, value };
+}
+
+function typeMismatch(operation: string, value: EngineValue): EvalResult<EngineValue> {
+  return {
+    ok: false,
+    error: {
+      code: ErrorCode.EvalTypeMismatch,
+      message: `${operation} expected number, got ${typeof value}`,
+    },
+  };
+}
 
 export const absDefinition: FunctionDefinition = {
-  name: 'ABS',
-  arity: 1,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const x = args[0];
-    if (typeof x !== 'number') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `ABS expected number, got ${typeof x}`,
-        },
-      };
-    }
-    return { ok: true, value: Math.abs(x) };
+  name: FunctionName.Abs,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const x = valueAt(args, 0);
+    if (typeof x !== 'number') return typeMismatch('ABS', x);
+    return numericResult(Math.abs(x));
   },
 };
 
 export const minDefinition: FunctionDefinition = {
-  name: 'MIN',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'MIN expects at least 1 argument',
-        },
-      };
-    }
+  name: FunctionName.Min,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let min = Infinity;
     for (const arg of args) {
-      if (typeof arg !== 'number') {
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalTypeMismatch,
-            message: `MIN expected number, got ${typeof arg}`,
-          },
-        };
-      }
+      if (typeof arg !== 'number') return typeMismatch('MIN', arg);
       if (arg < min) min = arg;
     }
-    return { ok: true, value: min };
+    return numericResult(min);
   },
 };
 
 export const maxDefinition: FunctionDefinition = {
-  name: 'MAX',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'MAX expects at least 1 argument',
-        },
-      };
-    }
+  name: FunctionName.Max,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let max = -Infinity;
     for (const arg of args) {
-      if (typeof arg !== 'number') {
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalTypeMismatch,
-            message: `MAX expected number, got ${typeof arg}`,
-          },
-        };
-      }
+      if (typeof arg !== 'number') return typeMismatch('MAX', arg);
       if (arg > max) max = arg;
     }
-    return { ok: true, value: max };
+    return numericResult(max);
   },
 };
 
 export const roundDefinition: FunctionDefinition = {
-  name: 'ROUND',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0 || args.length > 2) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: `ROUND expects 1-2 arguments, got ${args.length}`,
-        },
-      };
-    }
-    const x = args[0];
-    const digits = args.length === 2 ? args[1] : 0;
+  name: FunctionName.Round,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const x = valueAt(args, 0);
+    const digits = valueAt(args, 1);
     if (typeof x !== 'number' || typeof digits !== 'number') {
       return {
         ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'ROUND expected two numbers' },
+      };
+    }
+    if (!Number.isInteger(digits) || Math.abs(digits) > 15) {
+      return {
+        ok: false,
         error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `ROUND expected numbers, got ${typeof x}, ${typeof digits}`,
+          code: ErrorCode.EvalInvalidArgument,
+          message: `ROUND digits must be an integer between -15 and 15, got ${digits}`,
         },
       };
     }
     const factor = Math.pow(10, digits);
-    return { ok: true, value: Math.round(x * factor) / factor };
+    return numericResult(Math.round(x * factor) / factor);
   },
 };
 
 export const sumDefinition: FunctionDefinition = {
-  name: 'SUM',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'SUM expects at least 1 argument',
-        },
-      };
-    }
-
+  name: FunctionName.Sum,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let total = 0;
     for (const arg of args) {
+      if (arg === null) continue;
       if (typeof arg === 'number') {
         total += arg;
         continue;
       }
-
       if (!Array.isArray(arg)) {
         return {
           ok: false,
@@ -138,8 +124,8 @@ export const sumDefinition: FunctionDefinition = {
           },
         };
       }
-
       for (const item of arg) {
+        if (item === null) continue;
         if (typeof item !== 'number') {
           return {
             ok: false,
@@ -152,61 +138,37 @@ export const sumDefinition: FunctionDefinition = {
         total += item;
       }
     }
-
-    return { ok: true, value: total };
+    return numericResult(total);
   },
 };
 
 export const countDefinition: FunctionDefinition = {
-  name: 'COUNT',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'COUNT expects at least 1 argument',
-        },
-      };
-    }
-
+  name: FunctionName.Count,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let count = 0;
     for (const arg of args) {
-      if (Array.isArray(arg)) {
-        count += arg.length;
-        continue;
-      }
-      count += 1;
+      count += Array.isArray(arg) ? arg.length : 1;
     }
-
-    return { ok: true, value: count };
+    return numericResult(count);
   },
 };
 
 export const avgDefinition: FunctionDefinition = {
-  name: 'AVG',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'AVG expects at least 1 argument',
-        },
-      };
-    }
-
+  name: FunctionName.Avg,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let total = 0;
     let count = 0;
     for (const arg of args) {
+      if (arg === null) continue;
       if (typeof arg === 'number') {
         total += arg;
         count++;
         continue;
       }
-
       if (!Array.isArray(arg)) {
         return {
           ok: false,
@@ -216,8 +178,8 @@ export const avgDefinition: FunctionDefinition = {
           },
         };
       }
-
       for (const item of arg) {
+        if (item === null) continue;
         if (typeof item !== 'number') {
           return {
             ok: false,
@@ -231,162 +193,139 @@ export const avgDefinition: FunctionDefinition = {
         count++;
       }
     }
-
-    if (count === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'AVG cannot compute average of empty set',
-        },
-      };
-    }
-
-    return { ok: true, value: total / count };
+    if (count === 0) return { ok: true, value: null };
+    return numericResult(total / count);
   },
 };
 
 export const ifDefinition: FunctionDefinition = {
-  name: 'IF',
-  arity: 3,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const condition = args[0]!;
-    const trueValue = args[1]!;
-    const falseValue = args[2]!;
-    if (typeof condition !== 'boolean') {
+  name: FunctionName.If,
+  mode: FunctionMode.Lazy,
+  arity: { kind: ArityKind.Exact, count: 3 },
+  evaluate: (args: readonly ASTNode[], ctx: LazyEvalContext): EvalResult<EngineValue> => {
+    const condition = ctx.evaluate(nodeAt(args, 0));
+    if (!condition.ok) return condition;
+    if (typeof condition.value !== 'boolean') {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalTypeMismatch,
-          message: `IF expected boolean condition, got ${typeof condition}`,
+          message: `IF expected boolean condition, got ${typeof condition.value}`,
         },
       };
     }
-    return { ok: true, value: condition ? trueValue : falseValue };
+    return ctx.evaluate(condition.value ? nodeAt(args, 1) : nodeAt(args, 2));
   },
 };
 
-export const sqrtDefinition: FunctionDefinition = {
-  name: 'SQRT',
-  arity: 1,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const x = args[0];
-    if (typeof x !== 'number') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `SQRT expected number, got ${typeof x}`,
-        },
-      };
+export const coalesceDefinition: FunctionDefinition = {
+  name: FunctionName.Coalesce,
+  mode: FunctionMode.Lazy,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args: readonly ASTNode[], ctx: LazyEvalContext): EvalResult<EngineValue> => {
+    for (const arg of args) {
+      const result = ctx.evaluate(arg);
+      if (!result.ok) return result;
+      if (result.value !== null) return result;
     }
+    return { ok: true, value: null };
+  },
+};
+
+export const isNullDefinition: FunctionDefinition = {
+  name: FunctionName.IsNull,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => ({ ok: true, value: valueAt(args, 0) === null }),
+};
+
+export const sqrtDefinition: FunctionDefinition = {
+  name: FunctionName.Sqrt,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const x = valueAt(args, 0);
+    if (typeof x !== 'number') return typeMismatch('SQRT', x);
     if (x < 0) {
       return {
         ok: false,
         error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'SQRT cannot compute square root of negative number',
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'SQRT cannot take a negative number',
         },
       };
     }
-    return { ok: true, value: Math.sqrt(x) };
+    return numericResult(Math.sqrt(x));
   },
 };
 
 export const powerDefinition: FunctionDefinition = {
-  name: 'POWER',
-  arity: 2,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const [base, exp] = args;
+  name: FunctionName.Power,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const base = valueAt(args, 0);
+    const exp = valueAt(args, 1);
     if (typeof base !== 'number' || typeof exp !== 'number') {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `POWER expected two numbers, got ${typeof base} and ${typeof exp}`,
-        },
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'POWER expected two numbers' },
       };
     }
-    return { ok: true, value: Math.pow(base, exp) };
+    return numericResult(Math.pow(base, exp));
   },
 };
 
 export const modDefinition: FunctionDefinition = {
-  name: 'MOD',
-  arity: 2,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const [a, b] = args;
+  name: FunctionName.Mod,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const a = valueAt(args, 0);
+    const b = valueAt(args, 1);
     if (typeof a !== 'number' || typeof b !== 'number') {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `MOD expected two numbers, got ${typeof a} and ${typeof b}`,
-        },
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'MOD expected two numbers' },
       };
     }
     if (b === 0) {
       return {
         ok: false,
-        error: {
-          code: ErrorCode.EvalDivisionByZero,
-          message: 'Modulo by zero',
-        },
+        error: { code: ErrorCode.EvalDivisionByZero, message: 'Modulo by zero' },
       };
     }
-    return { ok: true, value: a % b };
+    return numericResult(a % b);
   },
 };
 
 export const ceilDefinition: FunctionDefinition = {
-  name: 'CEIL',
-  arity: 1,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const x = args[0];
-    if (typeof x !== 'number') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `CEIL expected number, got ${typeof x}`,
-        },
-      };
-    }
-    return { ok: true, value: Math.ceil(x) };
+  name: FunctionName.Ceil,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const x = valueAt(args, 0);
+    if (typeof x !== 'number') return typeMismatch('CEIL', x);
+    return numericResult(Math.ceil(x));
   },
 };
 
 export const floorDefinition: FunctionDefinition = {
-  name: 'FLOOR',
-  arity: 1,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const x = args[0];
-    if (typeof x !== 'number') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `FLOOR expected number, got ${typeof x}`,
-        },
-      };
-    }
-    return { ok: true, value: Math.floor(x) };
+  name: FunctionName.Floor,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const x = valueAt(args, 0);
+    if (typeof x !== 'number') return typeMismatch('FLOOR', x);
+    return numericResult(Math.floor(x));
   },
 };
 
 export const concatDefinition: FunctionDefinition = {
-  name: 'CONCAT',
-  arity: 'variadic',
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    if (args.length === 0) {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalInvalidArguments,
-          message: 'CONCAT expects at least 1 argument',
-        },
-      };
-    }
+  name: FunctionName.Concat,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Variadic, min: 1 },
+  evaluate: (args) => {
     let result = '';
     for (const arg of args) {
       if (typeof arg !== 'string') {
@@ -405,10 +344,12 @@ export const concatDefinition: FunctionDefinition = {
 };
 
 export const containsDefinition: FunctionDefinition = {
-  name: 'CONTAINS',
-  arity: 2,
-  evaluate: (args: EngineValue[]): EvalResult<EngineValue> => {
-    const [haystack, needle] = args;
+  name: FunctionName.Contains,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const haystack = valueAt(args, 0);
+    const needle = valueAt(args, 1);
     if (!Array.isArray(haystack)) {
       return {
         ok: false,
@@ -418,12 +359,10 @@ export const containsDefinition: FunctionDefinition = {
         },
       };
     }
-    for (const item of haystack) {
-      if (typeof item === typeof needle && item === needle) {
-        return { ok: true, value: true };
-      }
-    }
-    return { ok: true, value: false };
+    return {
+      ok: true,
+      value: haystack.some((item) => typeof item === typeof needle && item === needle),
+    };
   },
 };
 
@@ -436,6 +375,8 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   countDefinition,
   avgDefinition,
   ifDefinition,
+  coalesceDefinition,
+  isNullDefinition,
   sqrtDefinition,
   powerDefinition,
   modDefinition,

@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import {
   ChangeSet,
   EavSchema,
@@ -116,7 +117,10 @@ describe('EavEngineService', () => {
   it('should evaluate visibility and single-field visibility via evaluateVisibility and isFieldVisible', () => {
     service.compile({
       subtotal: { value: 500 },
-      discountRate: { value: 0, visibility: { rule: 'subtotal > 1000' } },
+      discountRate: {
+        value: 0,
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
+      },
       alwaysShown: { value: 'yes' },
     });
 

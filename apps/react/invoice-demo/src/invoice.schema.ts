@@ -1,4 +1,5 @@
 import type { AuthoringSchema } from '@aliifsoftware/eav-core';
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 
 /**
  * Portable authoring schema shared across Angular and React invoice demos:
@@ -89,7 +90,7 @@ export const invoiceSchema: AuthoringSchema = {
     discountRate: {
       type: 'number',
       value: 0,
-      visibility: { rule: 'subtotal > 1000' },
+      visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
       validations: [
         { rule: 'value >= 0', message: 'Discount rate cannot be negative' },
         { rule: 'value <= 0.5', message: 'Maximum discount is 50%' },

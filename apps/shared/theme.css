@@ -30,6 +30,18 @@
   --color-ok-soft: #ecfdf5;
 }
 
+:root {
+  --eav-color-page: var(--color-page);
+  --eav-color-surface: var(--color-surface);
+  --eav-color-surface-hover: var(--color-surface-hover);
+  --eav-color-line: var(--color-line);
+  --eav-color-line-hover: var(--color-line-hover);
+  --eav-color-foreground: var(--color-foreground);
+  --eav-color-dim: var(--color-dim);
+  --eav-color-danger: var(--color-danger);
+  --eav-color-danger-soft: var(--color-danger-soft);
+}
+
 .dark {
   --color-page: #0a0a0a;
   --color-surface: #171717;

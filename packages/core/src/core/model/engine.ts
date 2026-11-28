@@ -4,7 +4,6 @@ import type { ChangeSet, CompileOptions, ExportedEngineState, FieldExplanation }
 import type { EavSchema, EngineValue, IBlackboard } from './value';
 
 export interface IEavEngine {
-  registerFunction(name: string, evaluate: FunctionCallback): void;
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   compile(schema: EavSchema, options?: CompileOptions): void;
   getSchemaVersion(): string | undefined;

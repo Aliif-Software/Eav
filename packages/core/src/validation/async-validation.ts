@@ -22,6 +22,7 @@ interface PendingValidation {
   timer: ReturnType<typeof setTimeout>;
   resolve: (result: ValidationResult) => void;
   reject: (error: unknown) => void;
+  promise: Promise<ValidationResult>;
 }
 
 export class AsyncValidationService {
@@ -50,10 +51,16 @@ export class AsyncValidationService {
     const abortController = new AbortController();
     const requestId = ++this.requestCounter;
 
-    return new Promise<ValidationResult>((resolve, reject) => {
-      // Store pending with timer
-      const timer = setTimeout(() => {
-        // Timer fired - run validation
+    const pendingState: {
+      timer?: ReturnType<typeof setTimeout>;
+      resolve?: (result: ValidationResult) => void;
+      reject?: (error: unknown) => void;
+    } = {};
+
+    const promise = new Promise<ValidationResult>((resolve, reject) => {
+      pendingState.resolve = resolve;
+      pendingState.reject = reject;
+      pendingState.timer = setTimeout(() => {
         this.runValidation(path, value, abortController, requestId)
           .then(resolve)
           .catch((error) => {
@@ -70,15 +77,29 @@ export class AsyncValidationService {
             }
           });
       }, this.debounceMs);
-
-      this.pendingValidations.set(path, {
-        abortController,
-        requestId,
-        timer,
-        resolve,
-        reject,
-      });
     });
+
+    const timer = pendingState.timer;
+    const resolve = pendingState.resolve;
+    const reject = pendingState.reject;
+    if (timer === undefined || resolve === undefined || reject === undefined) {
+      throw new Error('Async validation promise was not initialized');
+    }
+
+    this.pendingValidations.set(path, {
+      abortController,
+      requestId,
+      timer,
+      resolve,
+      reject,
+      promise,
+    });
+    return promise;
+  }
+
+  waitForPending(): Promise<ValidationResult[]> {
+    const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
+    return Promise.all(pending);
   }
 
   private async runValidation(

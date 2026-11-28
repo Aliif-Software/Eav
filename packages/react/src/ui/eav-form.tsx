@@ -4,6 +4,7 @@ import type {
   CompileOptions,
   EavSchema,
   SchemaTransformOptions,
+  ValidationSummary,
 } from '@aliifsoftware/eav-core';
 import {
   createContext,
@@ -46,32 +47,35 @@ export function useEavFormContext(): EavFormContextValue | null {
 export interface EavFormProps {
   schema: EavSchema | AuthoringSchema;
   options?: CompileOptions & SchemaTransformOptions;
-  /** Pluggable custom field renderers keyed by field type or `ui.component`. */
   renderers?: EavFieldRendererMap;
   children: ((api: UseEavEngineResult) => ReactNode) | ReactNode;
-  onSubmit?: (api: UseEavEngineResult) => void;
+  onValidSubmit: (api: UseEavEngineResult) => void | Promise<void>;
+  onInvalidSubmit?: (api: UseEavEngineResult, summary: ValidationSummary) => void;
   className?: string;
 }
 
-/**
- * Form shell that owns one `useEavEngine` instance, provides `EavFormContext` (engine + pluggable
- * renderers + submitted state), and supports both render-prop children and standard JSX children.
- */
+/** Form shell that owns one useEavEngine instance and verifies validity before submitting. */
 export function EavForm({
   schema,
   options,
   renderers,
   children,
-  onSubmit,
+  onValidSubmit,
+  onInvalidSubmit,
   className,
 }: EavFormProps) {
   const api = useEavEngine(schema, options);
   const [submitted, setSubmitted] = useState(false);
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
     setSubmitted(true);
-    onSubmit?.(api);
+    const summary = await api.engine.getValidationSummary();
+    if (summary.valid) {
+      await onValidSubmit(api);
+      return;
+    }
+    onInvalidSubmit?.(api, summary);
   };
 
   const contextValue: EavFormContextValue = {
@@ -79,12 +83,7 @@ export function EavForm({
     submitted,
     ...(renderers ? { renderers } : {}),
   };
-
-  const ctxInternal = EavFormContext as unknown as { _currentValue?: EavFormContextValue | null };
-  const prevValue = ctxInternal._currentValue ?? null;
-  ctxInternal._currentValue = contextValue;
   const renderedChildren = typeof children === 'function' ? children(api) : children;
-  ctxInternal._currentValue = prevValue;
 
   return (
     <EavFormContext.Provider value={contextValue}>

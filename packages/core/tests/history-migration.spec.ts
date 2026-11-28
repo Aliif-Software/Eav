@@ -186,7 +186,7 @@ describe('applyMigrations', () => {
     engine.destroy();
   });
 
-  it('invokes EavPlugin onCompile, beforeCommand, and afterTransaction hooks', () => {
+  it('invokes EavPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
     const engine = new EavEngine();
     const events: string[] = [];
 
@@ -194,11 +194,12 @@ describe('applyMigrations', () => {
       name: 'audit-plugin',
       init: () => events.push('init'),
       onCompile: () => events.push('onCompile'),
-      beforeCommand: (cmd) => {
-        events.push(`before:${cmd.type}:${cmd.path}`);
-        if (cmd.type === 'SET_VALUE' && typeof cmd.payload === 'number') {
-          return { ...cmd, payload: cmd.payload * 10 };
+      deriveCommands: (cmd) => {
+        events.push(`derive:${cmd.type}:${cmd.path}`);
+        if (cmd.type === 'SET_VALUE' && cmd.path === 'a' && cmd.payload === 3) {
+          return [{ type: 'SET_VALUE', path: 'a', payload: 30, origin: 'SYSTEM' }];
         }
+        return [];
       },
       afterTransaction: (cs) => {
         events.push(`after:${Object.keys(cs.changes).join(',')}`);
@@ -211,6 +212,30 @@ describe('applyMigrations', () => {
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
     engine.destroy();
 
-    expect(events).toEqual(['init', 'onCompile', 'before:SET_VALUE:a', 'after:a', 'onDestroy']);
+    expect(events).toEqual([
+      'init',
+      'onCompile',
+      'derive:SET_VALUE:a',
+      'derive:SET_VALUE:a',
+      'after:a',
+      'onDestroy',
+    ]);
+  });
+
+  it('rejects undo when a snapshot schema version differs from the engine', () => {
+    const e = new EavEngine();
+    e.compile({
+      version: '1.0',
+      fields: { a: { type: 'text', value: 'x' } },
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: 'SET_VALUE', path: 'a', payload: 'y', origin: 'USER' });
+    h.migrate((state) => ({ ...state, schemaVersion: '2.0' }), { kind: 'transform' });
+
+    expect(() => h.undo()).toThrow('HISTORY_SCHEMA_VERSION_MISMATCH');
+    h.detach();
+    e.destroy();
   });
 });

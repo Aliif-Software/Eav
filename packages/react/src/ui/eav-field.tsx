@@ -1,3 +1,4 @@
+import { ValidationRuleName } from '@aliifsoftware/eav-core';
 import { useState } from 'react';
 
 import { useEavField } from '../use-eav-field';
@@ -40,7 +41,8 @@ export function EavField({
   const type = typeProp ?? (uiField?.type as EavFieldType | undefined) ?? 'text';
   const label = labelProp ?? uiField?.ui?.label;
   const options = optionsProp ?? (uiField?.ui?.options as EavSelectOption[] | undefined);
-  const isRequired = uiField?.validations?.some((v) => v.rule.trim() === 'required') ?? false;
+  const isRequired =
+    uiField?.validations?.some((v) => v.rule.trim() === ValidationRuleName.Required) ?? false;
 
   const field = useEavField(engine, path);
   const [interacted, setInteracted] = useState(false);
@@ -110,11 +112,12 @@ export function EavField({
       <EavTextareaField
         {...common}
         value={field.value}
-        options={options}
         rows={rows}
         disabled={rest.disabled}
         readOnly={rest.readOnly}
         onValueChange={field.setValue}
+        onInteract={onInteract}
+        onBlur={onBlur}
       />
     );
   }
@@ -127,6 +130,8 @@ export function EavField({
         options={options}
         disabled={rest.disabled}
         onValueChange={field.setValue}
+        onInteract={onInteract}
+        onBlur={onBlur}
       />
     );
   }

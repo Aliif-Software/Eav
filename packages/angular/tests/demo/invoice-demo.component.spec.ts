@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import { Injector, StaticProvider, Type, runInInjectionContext } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
@@ -65,7 +66,7 @@ const invoiceSchemaFixture: NgEavSchema = {
     discountRate: {
       type: 'number',
       value: 0,
-      visibility: { rule: 'subtotal > 1000' },
+      visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
     },
     discountAmount: {
       type: 'computed',

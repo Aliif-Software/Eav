@@ -1,5 +1,10 @@
 export { EavEngineWithValidation } from './engine-with-validation';
-export type { CustomValidatorFn, ValidationResult } from './engine-with-validation';
+export type {
+  AsyncValidationSource,
+  CustomValidatorFn,
+  ValidationResult,
+  ValidationSummary,
+} from './engine-with-validation';
 export {
   AsyncValidationService,
   createRemoteValidator,

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { EavSchema, SetValueCommand } from '../src/core/model';
+import { ValidationRuleName } from '../src/constants';
+import { EavSchema, HiddenValueBehavior, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
 
@@ -568,5 +569,46 @@ describe('AsyncValidationService', () => {
       // Validation should have been cancelled
       expect(asyncService['pendingValidations'].has('Price')).toBe(false);
     });
+  });
+});
+
+describe('validation and hidden fields', () => {
+  it('skips hidden fields during validation', () => {
+    const engine = new EavEngineWithValidation();
+    engine.compile({
+      flag: { value: false },
+      hiddenRequired: {
+        value: '',
+        visibility: { onHide: HiddenValueBehavior.Omit, rule: 'flag' },
+        validations: [{ rule: ValidationRuleName.Required, message: 'required' }],
+      },
+    });
+
+    expect(engine.isFieldVisible('hiddenRequired')).toBe(false);
+    const results = engine.validateAll();
+    expect(results.find((result) => result.path === 'hiddenRequired')?.valid).toBe(true);
+    engine.destroy();
+  });
+
+  it('aligns required and requiredTrue with explicit semantics', () => {
+    const engine = new EavEngineWithValidation();
+    engine.compile({
+      zero: { value: 0, validations: [{ rule: ValidationRuleName.Required, message: 'required' }] },
+      falsy: {
+        value: false,
+        validations: [{ rule: ValidationRuleName.Required, message: 'required' }],
+      },
+      consent: {
+        value: false,
+        validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'must agree' }],
+      },
+    });
+
+    expect(engine.validateField('zero').valid).toBe(true);
+    expect(engine.validateField('falsy').valid).toBe(true);
+    expect(engine.validateField('consent').valid).toBe(false);
+    engine.dispatch({ type: 'SET_VALUE', path: 'consent', payload: true, origin: 'USER' });
+    expect(engine.validateField('consent').valid).toBe(true);
+    engine.destroy();
   });
 });

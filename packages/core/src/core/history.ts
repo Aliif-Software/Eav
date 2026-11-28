@@ -1,3 +1,4 @@
+import { ErrorCode } from '../constants';
 import type { ChangeSet, ExportedEngineState, IEavEngine } from './model';
 
 export interface EngineHistoryOptions {
@@ -90,6 +91,18 @@ export class EngineHistory {
     return true;
   }
 
+  migrate(
+    transform: (state: ExportedEngineState) => ExportedEngineState,
+    policy: { kind: 'clear' } | { kind: 'transform' },
+  ): void {
+    if (policy.kind === 'clear') {
+      this.clear();
+      return;
+    }
+    this.undoStack = this.undoStack.map(transform);
+    this.redoStack = this.redoStack.map(transform);
+  }
+
   clear(): void {
     this.undoStack = this.engine.isCompiled() ? [this.engine.exportState()] : [];
     this.redoStack = [];
@@ -111,7 +124,19 @@ export class EngineHistory {
     this.redoStack = [];
   }
 
+  private assertVersion(state: ExportedEngineState): void {
+    const current = this.engine.getSchemaVersion();
+    if (
+      current !== undefined &&
+      state.schemaVersion !== undefined &&
+      state.schemaVersion !== current
+    ) {
+      throw new Error(ErrorCode.HistorySchemaVersionMismatch);
+    }
+  }
+
   private apply(state: ExportedEngineState): void {
+    this.assertVersion(state);
     this.applying = true;
     try {
       this.engine.importState(state);

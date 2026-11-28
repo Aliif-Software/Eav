@@ -3,6 +3,7 @@ import type {
   EavSchema,
   EngineValue,
   FieldValidationRule,
+  FieldVisibilityRule,
   PrecisionMode,
 } from '../core/model';
 
@@ -47,9 +48,7 @@ export interface CollectionMetadata {
   itemSchema: AuthoringSchema | string;
 }
 
-export interface VisibilityRule {
-  rule: string;
-}
+export type VisibilityRule = FieldVisibilityRule;
 
 export interface SchemaTransformResult {
   schemaVersion: string;
@@ -218,9 +217,7 @@ export class SchemaTransform {
 
   private transformToCoreFields(fields: Record<string, AuthoringField>): Record<string, EavField> {
     const coreFields: Record<string, EavField> = {};
-    for (const [key, field] of Object.entries(fields)) {
-      coreFields[key] = this.toCoreField(field, key);
-    }
+    this.transformFields(fields, '', coreFields, new Map(), new Map());
     return coreFields;
   }
 

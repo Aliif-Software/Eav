@@ -10,9 +10,9 @@ export type { IFunctionRegistry } from './registry';
 export { allBuiltins } from './builtins';
 export { EavEngine } from './engine';
 export {
-  expandCollectionWildcards,
   getNextCollectionIndex,
   listCollectionIndices,
+  syncCollectionWildcards,
 } from './collection-runtime';
 export { EngineHistory } from './history';
 export type { EngineHistoryOptions } from './history';

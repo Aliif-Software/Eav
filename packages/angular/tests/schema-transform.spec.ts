@@ -1,3 +1,4 @@
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import { describe, it, expect } from 'vitest';
 
 import {
@@ -92,7 +93,7 @@ describe('SchemaTransform', () => {
           discountRate: {
             type: 'number',
             value: 0,
-            visibility: { rule: 'subtotal > 1000' },
+            visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
           },
         },
       };
@@ -100,7 +101,7 @@ describe('SchemaTransform', () => {
       const result = transform.transform(authoring);
       expect(result.coreSchema.discountRate).toEqual({
         value: 0,
-        visibility: { rule: 'subtotal > 1000' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
       });
     });
 

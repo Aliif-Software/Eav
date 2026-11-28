@@ -1,4 +1,4 @@
-import { CommandType } from '../constants';
+import { CommandType, ValidationRuleName } from '../constants';
 import { EavEngine, type EngineStateBackup } from '../core/engine';
 import {
   EavSchema,
@@ -35,6 +35,16 @@ export interface ValidationResult {
   warnings: Array<{ message: string; rule: string }>;
 }
 
+export interface ValidationSummary {
+  valid: boolean;
+  results: ValidationResult[];
+  errorsByPath: Record<string, string[]>;
+}
+
+export interface AsyncValidationSource {
+  waitForPending(): Promise<ValidationResult[]>;
+}
+
 interface ValidationStateBackup extends EngineStateBackup {
   validationRules: Map<string, ValidationRule[]>;
 }
@@ -43,14 +53,16 @@ export class EavEngineWithValidation extends EavEngine {
   private validationRules: Map<string, ValidationRule[]> = new Map();
   private validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
   private customValidators: Map<string, CustomValidatorFn> = new Map();
+  private asyncValidationSource: AsyncValidationSource | null = null;
 
   constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
     super(blackboard, registry);
     this.registerValidator(
-      'required',
+      ValidationRuleName.Required,
       (value) => value !== undefined && value !== null && value !== '',
     );
-    this.registerValidator('email', (value) => {
+    this.registerValidator(ValidationRuleName.RequiredTrue, (value) => value === true);
+    this.registerValidator(ValidationRuleName.Email, (value) => {
       if (value === undefined || value === null || value === '') return true;
       if (typeof value !== 'string') return false;
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
@@ -84,6 +96,9 @@ export class EavEngineWithValidation extends EavEngine {
   }
 
   validateField(path: string): ValidationResult {
+    if (this.isCompiled() && !this.isFieldVisible(path)) {
+      return { path, valid: true, errors: [], warnings: [] };
+    }
     const rules = this.validationRules.get(path);
     if (!rules || rules.length === 0) {
       return { path, valid: true, errors: [], warnings: [] };
@@ -110,6 +125,44 @@ export class EavEngineWithValidation extends EavEngine {
       results.push(this.validateField(path));
     }
     return results;
+  }
+
+  setAsyncValidationSource(source: AsyncValidationSource | null): void {
+    this.asyncValidationSource = source;
+  }
+
+  async getValidationSummary(): Promise<ValidationSummary> {
+    const asyncResults = this.asyncValidationSource
+      ? await this.asyncValidationSource.waitForPending()
+      : [];
+    const results = this.validateAll();
+    const byPath = new Map<string, ValidationResult>();
+    for (const result of results) byPath.set(result.path, result);
+    for (const result of asyncResults) {
+      const existing = byPath.get(result.path);
+      if (!existing) {
+        byPath.set(result.path, result);
+        continue;
+      }
+      byPath.set(result.path, {
+        ...existing,
+        valid: existing.valid && result.valid,
+        errors: [...existing.errors, ...result.errors],
+        warnings: [...existing.warnings, ...result.warnings],
+      });
+    }
+    const all = [...byPath.values()];
+    const errorsByPath: Record<string, string[]> = {};
+    for (const result of all) {
+      if (!result.valid) {
+        errorsByPath[result.path] = result.errors.map((error) => error.message);
+      }
+    }
+    return {
+      valid: all.every((result) => result.valid),
+      results: all,
+      errorsByPath,
+    };
   }
 
   getValidationState(path: string): ValidationResult | undefined {

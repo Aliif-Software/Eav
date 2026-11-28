@@ -1,4 +1,4 @@
-import { CommandType } from '../constants';
+import { CommandType, ErrorCode } from '../constants';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
@@ -20,8 +20,8 @@ import {
   ActionCommand,
   ChangeSet,
   CompileOptions,
-  EngineContext,
   EavPlugin,
+  ReadonlyEngineView,
   ValueNode,
   EvalError,
   PatchMetadataCommand,
@@ -32,6 +32,7 @@ import {
   FunctionCallback,
   FieldExplanation,
   ExportedEngineState,
+  HiddenValueBehavior,
   IBlackboard,
 } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
@@ -57,11 +58,14 @@ import {
 
 export type { CompiledField };
 
+const MAX_DERIVATION_PASSES = 10;
+
 export interface EngineStateBackup {
   schema: EavSchema;
   compiledFields: Map<string, CompiledField>;
   dependencyGraph: DependencyGraph;
   blackboard: Record<string, ValueNode>;
+  lastVisibility: Record<string, boolean>;
 }
 
 export class EavEngine implements IEavEngine, IExecutionEngine {
@@ -73,7 +77,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected compiled = false;
   protected listeners: Set<(cs: ChangeSet) => void> = new Set();
   protected plugins: EavPlugin[] = [];
-  protected pluginContexts: Map<EavPlugin, EngineContext> = new Map();
+  private readonlyView: ReadonlyEngineView | null = null;
 
   protected parser: Parser;
   protected evaluator: Evaluator;
@@ -84,6 +88,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   protected pendingContext: Record<string, ValueNode> = {};
   protected pendingDeletedPaths = new Set<string>();
+  private lastVisibility: Record<string, boolean> = {};
+  private emitting = false;
 
   constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry) {
     this.blackboard = blackboard || new InMemoryBlackboard();
@@ -97,21 +103,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
   }
 
-  registerFunction(name: string, evaluate: FunctionCallback): void;
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
-  registerFunction(
-    name: string,
-    arityOrEvaluate: FunctionArity | FunctionCallback,
-    evaluate?: FunctionCallback,
-  ): void {
-    if (typeof arityOrEvaluate === 'function') {
-      this.functionRegistry.registerFunction(name, arityOrEvaluate);
-      return;
-    }
-    if (evaluate === undefined) {
-      throw new Error(`Cannot register function "${name}": missing implementation`);
-    }
-    this.functionRegistry.registerFunction(name, arityOrEvaluate, evaluate);
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void {
+    this.functionRegistry.registerFunction(name, arity, evaluate);
   }
 
   compile(
@@ -151,11 +144,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.initializeComputedValues();
     this.initializePrecision();
     this.compiled = true;
+    this.lastVisibility = this.captureVisibility();
+    this.applyCompileHiddenResets();
 
     for (const plugin of this.plugins) {
-      const ctx = this.pluginContexts.get(plugin);
-      if (ctx && plugin.onCompile) {
-        plugin.onCompile(this.getSchema(), ctx);
+      if (this.readonlyView && plugin.onCompile) {
+        plugin.onCompile(this.getSchema(), this.readonlyView);
       }
     }
   }
@@ -172,11 +166,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       throw new Error('Engine not compiled. Call compile() first.');
     }
     return this.runTransaction(() => {
-      fn((cmd: ActionCommand) => {
-        const effectiveCmd = this.runBeforeCommandHooks(cmd);
-        this.assertValidCommand(effectiveCmd);
-        this.applyCommandWithRecomputation(effectiveCmd);
-      });
+      fn((cmd: ActionCommand) => this.applyWithDerivations(cmd));
     });
   }
 
@@ -186,38 +176,28 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     return this.runTransaction(() => {
       for (const command of commands) {
-        const effectiveCmd = this.runBeforeCommandHooks(command);
-        this.assertValidCommand(effectiveCmd);
-        this.applyCommandWithRecomputation(effectiveCmd);
+        this.applyWithDerivations(command);
       }
     });
   }
 
-  protected runBeforeCommandHooks(command: ActionCommand): ActionCommand {
-    let current = command;
-    for (const plugin of this.plugins) {
-      if (!plugin.beforeCommand) continue;
-      const ctx = this.pluginContexts.get(plugin);
-      if (!ctx) continue;
-      const modified = plugin.beforeCommand(current, ctx);
-      if (modified) {
-        current = modified;
-      }
-    }
-    return current;
-  }
-
   private runTransaction(work: () => void): ChangeSet {
+    if (this.emitting) {
+      throw new Error(ErrorCode.ReentrantTransaction);
+    }
     this.transactionCoordinator.begin();
     this.pendingContext = {};
     this.pendingDeletedPaths.clear();
     const backup = this.createStateBackup();
+    const visibilityBefore = this.captureVisibility();
 
     try {
       work();
+      this.applyHiddenResets(visibilityBefore);
       const changeSet = this.transactionCoordinator.commit();
       this.pendingContext = {};
       this.pendingDeletedPaths.clear();
+      this.lastVisibility = this.captureVisibility();
       this.emit(changeSet);
       return changeSet;
     } catch (error) {
@@ -231,6 +211,21 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
+  private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
+    this.assertValidCommand(command);
+    this.applyCommandWithRecomputation(command);
+    if (depth >= MAX_DERIVATION_PASSES) {
+      throw new Error(ErrorCode.MaxDerivationPassesExceeded);
+    }
+    if (!this.readonlyView) return;
+    for (const plugin of this.plugins) {
+      const derived = plugin.deriveCommands?.(command, this.readonlyView);
+      for (const next of derived ?? []) {
+        this.applyWithDerivations(next, depth + 1);
+      }
+    }
+  }
+
   subscribe(listener: (cs: ChangeSet) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -240,22 +235,22 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (this.compiled) {
       console.warn('Registering plugin after compile() may miss initial state');
     }
-    const context: EngineContext = {
-      id: `plugin-${this.plugins.length}`,
-      getState: (path: string) => this.blackboard.get(path),
-      getSnapshot: () => this.blackboard.snapshot(),
-      metadata: {},
-      dispatch: (command: ActionCommand) => {
-        try {
-          this.dispatch(command);
-        } catch (error) {
-          console.error('Plugin dispatch error:', error);
-        }
-      },
-    };
+    if (!this.readonlyView) {
+      const self = this;
+      this.readonlyView = {
+        get isCompiled() {
+          return self.isCompiled();
+        },
+        getValue: (path: string) => {
+          const node = self.blackboard.get(path);
+          return node ? self.cloneValueNode(node) : undefined;
+        },
+        isFieldVisible: (path: string) => self.isFieldVisible(path),
+        explain: (path: string) => self.explain(path),
+      };
+    }
     this.plugins.push(plugin);
-    this.pluginContexts.set(plugin, context);
-    plugin.init(context);
+    plugin.init(this.readonlyView);
   }
 
   destroy(): void {
@@ -263,7 +258,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       plugin.onDestroy();
     }
     this.plugins = [];
-    this.pluginContexts.clear();
+    this.readonlyView = null;
     this.listeners.clear();
     this.compiled = false;
     this.schema = {};
@@ -283,6 +278,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   protected compileField(path: string, field: EavField, initializeValue: boolean = true): void {
     const compiled: CompiledField = { path, field, dependencies: [] };
+    const dependencies = new Set<string>();
 
     if (field.rule) {
       const parseResult = this.parser.parse(field.rule);
@@ -292,11 +288,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         );
       }
       compiled.ruleAST = parseResult;
-      compiled.dependencies = this.canonicalizeDependencies(
+      for (const dep of this.canonicalizeDependencies(
         path,
         extractDependencies(parseResult.node),
-      );
-      this.dependencyGraph.register(path, compiled.dependencies);
+      )) {
+        dependencies.add(dep);
+      }
     }
 
     if (field.visibility?.rule) {
@@ -307,6 +304,17 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         );
       }
       compiled.visibilityAST = visibilityParse;
+      for (const dep of this.canonicalizeDependencies(
+        path,
+        extractDependencies(visibilityParse.node),
+      )) {
+        dependencies.add(dep);
+      }
+    }
+
+    compiled.dependencies = [...dependencies];
+    if (compiled.dependencies.length > 0) {
+      this.dependencyGraph.register(path, compiled.dependencies);
     }
 
     this.compiledFields.set(path, compiled);
@@ -414,13 +422,65 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  protected buildEvaluationContext(path: string): Record<string, ValueNode> {
-    return buildEvaluationContextForPath(
+  protected buildEvaluationContext(
+    path: string,
+    useEffectiveValues: boolean = true,
+  ): Record<string, ValueNode> {
+    const context = buildEvaluationContextForPath(
       path,
       this.blackboard.snapshot(),
       this.pendingContext,
       this.pendingDeletedPaths,
     );
+    if (!useEffectiveValues) return context;
+
+    for (const [key] of Object.entries(context)) {
+      const field = this.schema[key];
+      if (field?.visibility?.rule && field.visibility.onHide === HiddenValueBehavior.Omit) {
+        const compiled = this.compiledFields.get(key);
+        if (compiled?.visibilityAST?.ok) {
+          const visible = evaluateFieldVisibility(
+            field,
+            compiled,
+            this.evaluator,
+            this.buildEvaluationContext(key, false),
+          );
+          if (!visible) context[key] = { kind: 'value', value: null };
+        }
+      }
+    }
+    return context;
+  }
+
+  private captureVisibility(): Record<string, boolean> {
+    const result: Record<string, boolean> = {};
+    for (const path of Object.keys(this.schema)) {
+      result[path] = this.isFieldVisible(path);
+    }
+    return result;
+  }
+
+  private applyCompileHiddenResets(): void {
+    for (const [path, field] of Object.entries(this.schema)) {
+      if (field.visibility?.onHide !== HiddenValueBehavior.Reset) continue;
+      if (this.isFieldVisible(path)) continue;
+      const node = this.blackboard.get(path);
+      if (node?.kind === 'value' && node.value !== null) {
+        this.blackboard.set(path, { kind: 'value', value: null });
+      }
+    }
+  }
+
+  private applyHiddenResets(visibilityBefore: Record<string, boolean>): void {
+    for (const [path, field] of Object.entries(this.schema)) {
+      if (field.visibility?.onHide !== HiddenValueBehavior.Reset) continue;
+      const wasVisible = visibilityBefore[path] ?? true;
+      if (!wasVisible || this.isFieldVisible(path)) continue;
+      const nullNode: ValueNode = { kind: 'value', value: null };
+      this.pendingContext[path] = nullNode;
+      this.transactionCoordinator.stageNode(path, nullNode);
+      this.recomputeDependents(path);
+    }
   }
 
   protected recomputeDependents(changedPath: string): void {
@@ -466,6 +526,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       compiledFields: compiledFieldsCopy,
       dependencyGraph: this.dependencyGraph.clone(),
       blackboard: blackboardCopy,
+      lastVisibility: { ...this.lastVisibility },
     };
   }
 
@@ -485,6 +546,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.schema = this.cloneSchema(backup.schema);
     this.compiledFields = restoredCompiledFields;
     this.dependencyGraph = backup.dependencyGraph.clone();
+    this.lastVisibility = { ...backup.lastVisibility };
   }
 
   protected cloneCompiledField(compiled: CompiledField): CompiledField {
@@ -556,7 +618,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       field,
       compiled,
       this.evaluator,
-      this.buildEvaluationContext(path),
+      this.buildEvaluationContext(path, false),
     );
   }
 
@@ -564,13 +626,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
     }
-    const baseContext = this.buildEvaluationContext('');
+    const baseContext = this.buildEvaluationContext('', false);
     return evaluateAllVisibility(
       this.schema,
       this.compiledFields,
       this.evaluator,
       baseContext,
-      (path) => this.buildEvaluationContext(path),
+      (path) => this.buildEvaluationContext(path, false),
     );
   }
 
@@ -650,22 +712,29 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected emit(changeSet: ChangeSet): void {
-    for (const plugin of this.plugins) {
-      if (!plugin.afterTransaction) continue;
-      const ctx = this.pluginContexts.get(plugin);
-      if (!ctx) continue;
-      try {
-        plugin.afterTransaction(changeSet, ctx);
-      } catch (error) {
-        console.error('Plugin afterTransaction error:', error);
+    this.emitting = true;
+    try {
+      const hasChanges =
+        Object.keys(changeSet.changes).length > 0 ||
+        changeSet.deletedPaths.length > 0 ||
+        Object.keys(changeSet.errors).length > 0;
+      for (const plugin of this.plugins) {
+        if (!plugin.afterTransaction || !hasChanges || !this.readonlyView) continue;
+        try {
+          plugin.afterTransaction(changeSet, this.readonlyView);
+        } catch (error) {
+          console.error('Plugin afterTransaction error:', error);
+        }
       }
-    }
-    for (const listener of this.listeners) {
-      try {
-        listener(changeSet);
-      } catch (error) {
-        console.error('ChangeSet listener error:', error);
+      for (const listener of this.listeners) {
+        try {
+          listener(changeSet);
+        } catch (error) {
+          console.error('ChangeSet listener error:', error);
+        }
       }
+    } finally {
+      this.emitting = false;
     }
   }
 
