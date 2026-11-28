@@ -12,12 +12,12 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-beta.0`, and a matching tag `v0.1.0-beta.0`. The Release workflow publishes any version containing a `-` suffix under the npm `next` dist-tag:
+Preview builds use a prerelease version across all three packages, for example `0.1.0-beta.1`, and a matching tag `v0.1.0-beta.1`. The Release workflow publishes any version containing a `-` suffix under the npm `next` dist-tag:
 
 ```bash
 # Set the same prerelease version in all three package.json files, then:
-git tag v0.1.0-beta.0
-git push origin v0.1.0-beta.0
+git tag v0.1.0-beta.1
+git push origin v0.1.0-beta.1
 ```
 
 Consumers install the preview with:

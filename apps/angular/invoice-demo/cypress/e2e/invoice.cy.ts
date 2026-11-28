@@ -49,18 +49,18 @@ describe('Invoice Demo', () => {
     });
 
     it('hides the discount section when subtotal is <= 1000 and shows it when subtotal exceeds 1000', () => {
-      cy.contains('Discount (').should('not.be.visible');
+      cy.contains('Discount (').should('not.exist');
 
       cy.get('[data-cy="add-item-btn"]').click();
       cy.get('[data-cy="items[0].quantity-input"]').clear().type('1');
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('500').blur();
-      cy.contains('Discount (').should('not.be.visible');
+      cy.contains('Discount (').should('not.exist');
 
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('1100').blur();
       cy.contains('Discount (').should('be.visible');
 
       cy.get('[data-cy="items[0].unitPrice-input"]').clear().type('800').blur();
-      cy.contains('Discount (').should('not.be.visible');
+      cy.contains('Discount (').should('not.exist');
     });
 
     it('removes an item and updates totals', () => {

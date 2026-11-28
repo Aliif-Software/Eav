@@ -18,7 +18,10 @@ describe('Invoice Demo — Visual', () => {
     });
 
     it('shows dark mode toggle button', () => {
-      cy.get('header button[title*="dark mode"]').should('be.visible');
+      cy.get('header button[data-cy="theme-toggle"]')
+        .should('be.visible')
+        .and('have.attr', 'title')
+        .and('match', /^Switch to (dark|light) mode$/);
     });
 
     it('shows footer with year, license and version', () => {

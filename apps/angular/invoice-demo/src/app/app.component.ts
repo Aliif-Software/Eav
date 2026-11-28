@@ -32,6 +32,7 @@ import { InvoiceDemoComponent } from './demo/invoice-demo.component';
             <span class="text-sm font-semibold text-foreground">EAV Invoice Demo</span>
           </div>
           <button
+            data-cy="theme-toggle"
             (click)="toggleDark()"
             class="p-2 rounded-md text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
             [title]="isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
