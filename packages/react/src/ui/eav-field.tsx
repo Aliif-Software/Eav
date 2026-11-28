@@ -92,6 +92,13 @@ export function EavField({
   const type = typeProp ?? (uiField?.type as EavFieldType | undefined) ?? 'text';
   const label = labelProp ?? uiField?.ui?.label;
   const options = optionsProp ?? (uiField?.ui?.options as EavSelectOption[] | undefined);
+  const isRequired = uiField?.validations?.some((v) => v.rule.trim() === 'required') ?? false;
+  const requiredMark = isRequired ? (
+    <span style={{ color: 'var(--color-danger, #b42318)' }} aria-hidden="true">
+      {' '}
+      *
+    </span>
+  ) : null;
 
   const field = useEavField(engine, path);
   const [rawDraft, setRawDraft] = useState<string | null>(null);
@@ -147,11 +154,16 @@ export function EavField({
             field.setValue(e.target.checked);
           }}
           onBlur={handleBlur}
+          required={rest.required ?? isRequired}
+          aria-required={rest.required ?? isRequired}
           aria-invalid={hasError}
           aria-describedby={describedBy}
           {...rest}
         />
-        <span>{label ?? path}</span>
+        <span>
+          {label ?? path}
+          {requiredMark}
+        </span>
         {hasError ? (
           <span id={errorId} role="alert" style={errorStyle}>
             {field.error}
@@ -166,7 +178,12 @@ export function EavField({
       field.value === null || field.value === undefined ? '' : String(field.value);
     return (
       <div style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
+        {label ? (
+          <span style={{ fontSize: 13, color: '#475467' }}>
+            {label}
+            {requiredMark}
+          </span>
+        ) : null}
         <output
           id={inputId}
           data-eav-computed={path}
@@ -190,7 +207,12 @@ export function EavField({
       field.value === null || field.value === undefined ? '' : String(field.value);
     return (
       <label htmlFor={inputId} style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
+        {label ? (
+          <span style={{ fontSize: 13, color: '#475467' }}>
+            {label}
+            {requiredMark}
+          </span>
+        ) : null}
         <textarea
           id={inputId}
           style={inputStyle}
@@ -205,7 +227,8 @@ export function EavField({
           rows={rows}
           disabled={rest.disabled}
           readOnly={rest.readOnly}
-          required={rest.required}
+          required={rest.required ?? isRequired}
+          aria-required={rest.required ?? isRequired}
         />
         {hasError ? (
           <p id={errorId} role="alert" style={errorStyle}>
@@ -221,7 +244,12 @@ export function EavField({
       field.value === null || field.value === undefined ? '' : String(field.value);
     return (
       <label htmlFor={inputId} style={fieldStyle}>
-        {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
+        {label ? (
+          <span style={{ fontSize: 13, color: '#475467' }}>
+            {label}
+            {requiredMark}
+          </span>
+        ) : null}
         <select
           id={inputId}
           style={inputStyle}
@@ -234,7 +262,8 @@ export function EavField({
           aria-invalid={hasError}
           aria-describedby={describedBy}
           disabled={rest.disabled}
-          required={rest.required}
+          required={rest.required ?? isRequired}
+          aria-required={rest.required ?? isRequired}
         >
           {(options ?? []).map((opt) => (
             <option key={String(opt.value)} value={opt.value}>
@@ -273,7 +302,12 @@ export function EavField({
 
   return (
     <label htmlFor={inputId} style={fieldStyle}>
-      {label ? <span style={{ fontSize: 13, color: '#475467' }}>{label}</span> : null}
+      {label ? (
+        <span style={{ fontSize: 13, color: '#475467' }}>
+          {label}
+          {requiredMark}
+        </span>
+      ) : null}
       <input
         id={inputId}
         style={inputStyle}
@@ -296,6 +330,8 @@ export function EavField({
             field.setValue(raw);
           }
         }}
+        required={rest.required ?? isRequired}
+        aria-required={rest.required ?? isRequired}
         aria-invalid={hasError}
         aria-describedby={describedBy}
         {...rest}

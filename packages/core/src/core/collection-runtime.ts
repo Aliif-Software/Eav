@@ -79,13 +79,14 @@ export function executeAppendCollectionItem(
   transactionCoordinator: TransactionCoordinator,
   compileField: (path: string, field: EavField) => void,
   recomputeField: (path: string) => void,
+  explicitIndex?: number,
 ): void {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
     throw new Error(`COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`);
   }
 
-  const nextIndex = getNextCollectionIndex(schema, command.path);
+  const nextIndex = explicitIndex ?? getNextCollectionIndex(schema, command.path);
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 

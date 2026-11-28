@@ -2,6 +2,7 @@ import { DatePipe, DecimalPipe, KeyValuePipe, PercentPipe } from '@angular/commo
 import {
   ChangeDetectionStrategy,
   Component,
+  OnDestroy,
   afterNextRender,
   computed,
   inject,
@@ -15,6 +16,7 @@ import {
   EavVisibilityDirective,
   provideEavForm,
 } from '@eav/angular/runtime';
+import { EngineHistory } from '@eav/core';
 
 import { invoiceSchema } from './invoice.schema';
 
@@ -51,15 +53,37 @@ type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
   template: `
     <eav-form [schema]="schema">
       <!-- Header -->
-      <div class="mb-8">
-        <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
-        <p class="text-sm text-muted mt-1">
-          @if (isFinalized()) {
-            Invoice finalized. Create a new one below.
-          } @else {
-            Complete the form to generate an invoice.
-          }
-        </p>
+      <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
+          <p class="text-sm text-muted mt-1">
+            @if (isFinalized()) {
+              Invoice finalized. Create a new one below.
+            } @else {
+              Complete the form to generate an invoice.
+            }
+          </p>
+        </div>
+        @if (!isFinalized()) {
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              [disabled]="!canUndo()"
+              (click)="undo()"
+              class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              [disabled]="!canRedo()"
+              (click)="redo()"
+              class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
+            >
+              Redo
+            </button>
+          </div>
+        }
       </div>
 
       <div class="grid grid-cols-1 xl:grid-cols-3 gap-8">
@@ -325,13 +349,18 @@ type InvoiceSummary = Omit<FinalizedInvoice, 'id' | 'finalizedAt'>;
     </eav-form>
   `,
 })
-export class InvoiceDemoComponent {
+export class InvoiceDemoComponent implements OnDestroy {
   readonly schema = invoiceSchema;
   readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
 
   protected readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
   readonly engineState = this.engineService.state;
+
+  private history: EngineHistory | null = null;
+  private unsubState: (() => void) | null = null;
+  readonly canUndo = signal(false);
+  readonly canRedo = signal(false);
 
   private readonly sampleItems = [
     { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
@@ -348,11 +377,41 @@ export class InvoiceDemoComponent {
 
   constructor() {
     afterNextRender(() => {
-      if (typeof window !== 'undefined' && (window as unknown as { Cypress?: unknown }).Cypress) {
-        return;
+      const engine = this.engineService.getEngine();
+      if (!engine) return;
+      this.history = new EngineHistory(engine);
+      this.history.attach();
+      this.unsubState = this.engineService.onStateChange(() =>
+        queueMicrotask(() => this.syncHistory()),
+      );
+      if (typeof window === 'undefined' || !(window as unknown as { Cypress?: unknown }).Cypress) {
+        this.addSampleItems();
       }
-      this.addSampleItems();
+      this.history.clear();
+      this.syncHistory();
     });
+  }
+
+  private syncHistory(): void {
+    this.canUndo.set(this.history?.canUndo() ?? false);
+    this.canRedo.set(this.history?.canRedo() ?? false);
+  }
+
+  undo(): void {
+    this.history?.undo();
+    this.syncHistory();
+  }
+
+  redo(): void {
+    this.history?.redo();
+    this.syncHistory();
+  }
+
+  ngOnDestroy(): void {
+    this.unsubState?.();
+    this.unsubState = null;
+    this.history?.detach();
+    this.history = null;
   }
 
   private addSampleItems(): void {

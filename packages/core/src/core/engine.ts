@@ -10,11 +10,7 @@ import {
   isAuthoringSchema,
 } from '../schema';
 import { InMemoryBlackboard } from './blackboard';
-import {
-  executeAppendCollectionItem,
-  executeRemoveCollectionItem,
-  getNextCollectionIndex,
-} from './collection-runtime';
+import { executeAppendCollectionItem, executeRemoveCollectionItem } from './collection-runtime';
 import {
   IEavEngine,
   IExecutionEngine,
@@ -54,7 +50,6 @@ import {
   buildFieldExplanation,
   existingCollectionIndices,
   findDependents,
-  neededCollectionMaxIndex,
   presentCollectionIndices,
 } from './state-io';
 import { TransactionCoordinator } from './transaction';
@@ -646,11 +641,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   protected ensureCollectionStructureForState(state: ExportedEngineState): void {
-    for (const [collectionPath, maxIndex] of neededCollectionMaxIndex(state)) {
+    for (const [collectionPath, indices] of presentCollectionIndices(state)) {
       if (!this.schema[collectionPath]?.collection) continue;
+      const existing = new Set(existingCollectionIndices(this.schema, collectionPath));
       let appended = false;
-      while (getNextCollectionIndex(this.schema, collectionPath) <= maxIndex) {
-        this.handleAppendItem({ type: 'APPEND_ITEM', path: collectionPath, payload: {} });
+      for (const index of [...indices].sort((a, b) => a - b)) {
+        if (existing.has(index)) continue;
+        this.handleAppendItem({ type: 'APPEND_ITEM', path: collectionPath, payload: {} }, index);
+        existing.add(index);
         appended = true;
       }
       if (appended) {
@@ -690,7 +688,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return this.execute([{ type: 'REMOVE_ITEM', path: collectionPath, index }]);
   }
 
-  protected handleAppendItem(command: AppendItemCommand): void {
+  protected handleAppendItem(command: AppendItemCommand, explicitIndex?: number): void {
     executeAppendCollectionItem(
       command,
       this.schema,
@@ -700,6 +698,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.transactionCoordinator,
       (p, f) => this.compileField(p, f),
       (p) => this.recomputeField(p),
+      explicitIndex,
     );
   }
 

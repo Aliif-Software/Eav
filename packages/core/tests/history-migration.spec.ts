@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
+import { existingCollectionIndices } from '../src/core/state-io';
 
 describe('EngineHistory', () => {
   let engine: EavEngine;
@@ -37,6 +38,35 @@ describe('EngineHistory', () => {
     history.redo();
     expect(engine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 10 });
     expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
+  });
+
+  it('undoes and redoes collection row additions and removals', () => {
+    const e = new EavEngine();
+    e.compile({
+      items: { collection: { itemSchema: { name: { value: 'Item' } } } },
+      count: { rule: 'COUNT(items[*].name)' },
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.appendItem('items', { name: 'A' });
+    expect(existingCollectionIndices(e.getSchema(), 'items')).toEqual([0]);
+    h.undo();
+    expect(existingCollectionIndices(e.getSchema(), 'items')).toEqual([]);
+    h.redo();
+    expect(existingCollectionIndices(e.getSchema(), 'items')).toEqual([0]);
+
+    e.appendItem('items', { name: 'B' });
+    e.removeItem('items', 0);
+    expect(existingCollectionIndices(e.getSchema(), 'items')).toEqual([1]);
+
+    h.undo();
+    expect(existingCollectionIndices(e.getSchema(), 'items')).toEqual([0, 1]);
+    expect(e.getBlackboard().get('items[0].name')).toMatchObject({ kind: 'value', value: 'A' });
+    expect(e.getBlackboard().get('count')).toMatchObject({ kind: 'value', value: 2 });
+
+    h.detach();
+    e.destroy();
   });
 
   it('throws when attaching to an uncompiled engine', () => {
