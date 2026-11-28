@@ -199,10 +199,12 @@ interface EavPlugin {
 
 ## `@eav/angular`
 
+Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`).
+
 ### Entrypoints
 
 - `@eav/angular` — Schema transform types and `SchemaTransform` re-exports
-- `@eav/angular/runtime` — Services, components, directives, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@eav/angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`), components, directives, `provideEavForm()`, and `provideEavFieldRenderers()`
 
 ### Dependency Injection & Custom Field Renderers
 

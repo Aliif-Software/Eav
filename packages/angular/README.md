@@ -1,6 +1,6 @@
 # @eav/angular
 
-Angular reactive forms adapter, schema transform bindings, and extensible field registry for `@eav/core`.
+Angular 22 Signal Forms (`@angular/forms/signals`) adapter, schema transform bindings, and extensible field registry for `@eav/core`.
 
 [API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/angular/invoice-demo)
 

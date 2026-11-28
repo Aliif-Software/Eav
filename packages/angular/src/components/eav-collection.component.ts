@@ -1,12 +1,10 @@
 import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 import type { EngineValue } from '@eav/core';
 
-import { ARRAY_INDEX_REGEX } from '../constants';
+import { ARRAY_INDEX_REGEX, EavFieldType } from '../constants';
 import { NgEavField, NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
-import { EavFormService } from '../services/eav-form.service';
+import { EavFormService, EavSignalForm } from '../services/eav-form.service';
 import { EavFieldComponent } from './eav-field.component';
 
 interface CollectionItem {
@@ -16,7 +14,7 @@ interface CollectionItem {
 @Component({
   selector: 'eav-collection',
   standalone: true,
-  imports: [ReactiveFormsModule, EavFieldComponent],
+  imports: [EavFieldComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (field() && collectionPath()) {
@@ -164,18 +162,16 @@ interface CollectionItem {
 export class EavCollectionComponent {
   readonly field = input.required<NgEavField>();
   readonly collectionPath = input.required<string>();
-  readonly form = input<FormGroup | undefined>(undefined);
+  readonly form = input<EavSignalForm | undefined>(undefined);
 
   private readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
-
-  private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
 
   readonly pageSize = 5;
   readonly currentPage = signal(0);
 
   readonly items = computed<CollectionItem[]>(() => {
-    const state = this.engineState();
+    const state = this.engineService.state();
     const prefix = this.collectionPath();
     const indices = new Set<number>();
 
@@ -247,7 +243,17 @@ export class EavCollectionComponent {
     const defaults: Record<string, EngineValue> = {};
     if (schema) {
       Object.entries(schema.fields).forEach(([key, f]) => {
-        defaults[key] = (f.value ?? '') as EngineValue;
+        if (!f.rule) {
+          defaults[key] = (
+            f.value !== undefined
+              ? f.value
+              : f.type === EavFieldType.Number
+                ? null
+                : f.type === EavFieldType.Checkbox
+                  ? false
+                  : ''
+          ) as EngineValue;
+        }
       });
     }
     this.engineService.appendItem(this.collectionPath(), defaults);

@@ -31,14 +31,15 @@ function createFormScope(): {
   };
 }
 
-describe('EavFormService', () => {
-  it('should build FormGroup with safe keys including editable fields with value: undefined', () => {
+describe('EavFormService (Angular Signal Forms)', () => {
+  it('should build a Signal Form FieldTree keyed by canonical paths including unpopulated editable fields', () => {
     const scope = createFormScope();
     const schema: NgEavSchema = {
       version: '1.0',
       fields: {
         customerName: { type: 'text', value: 'Acme' },
         optionalNotes: { type: 'text' },
+        optionalCount: { type: 'number' },
         address: {
           type: 'object',
           fields: {
@@ -53,25 +54,27 @@ describe('EavFormService', () => {
       },
     };
 
-    const form = scope.formService.createForm(schema);
+    const signalForm = scope.formService.createForm(schema);
 
-    expect(scope.formService.getForm()).toBe(form);
-    expect(form.contains('customerName')).toBe(true);
-    expect(form.contains('optionalNotes')).toBe(true);
-    expect(form.contains('address__city')).toBe(true);
-    expect(form.contains('address__postalCode')).toBe(true);
-    expect(form.contains('computedLabel')).toBe(false);
+    expect(scope.formService.getForm()).toBe(signalForm);
+    expect(scope.formService.hasField('customerName')).toBe(true);
+    expect(scope.formService.hasField('optionalNotes')).toBe(true);
+    expect(scope.formService.hasField('optionalCount')).toBe(true);
+    expect(scope.formService.hasField('address.city')).toBe(true);
+    expect(scope.formService.hasField('address.postalCode')).toBe(true);
+    expect(scope.formService.hasField('computedLabel')).toBe(false);
 
-    expect(scope.formService.getControl('customerName')?.value).toBe('Acme');
-    expect(scope.formService.getControl('optionalNotes')?.value).toBeNull();
-    expect(scope.formService.getControl('address.city')?.value).toBe('NYC');
-    expect(scope.formService.getControl('address.postalCode')?.value).toBeNull();
+    expect(scope.formService.getField('customerName')!().value()).toBe('Acme');
+    expect(scope.formService.getField('optionalNotes')!().value()).toBe('');
+    expect(scope.formService.getField('optionalCount')!().value()).toBeNull();
+    expect(scope.formService.getField('address.city')!().value()).toBe('NYC');
+    expect(scope.formService.getField('address.postalCode')!().value()).toBe('');
     expect(scope.formService.getControlName('items[0].quantity')).toBe('items_0___quantity');
 
     scope.destroy();
   });
 
-  it('should perform two-way sync between FormControls and EavEngineService and only dispatch changed values', () => {
+  it('should perform two-way sync between Signal Form fields and EavEngineService and only dispatch changed values', () => {
     const scope = createFormScope();
     const schema: NgEavSchema = {
       version: '1.0',
@@ -95,10 +98,9 @@ describe('EavFormService', () => {
       },
     };
 
-    const form = scope.formService.createForm(schema);
+    scope.formService.createForm(schema);
     expect(scope.formService.getFieldValue('total')).toBe(30);
 
-    // Spy on engine batch dispatches to verify unchanged controls are not re-dispatched
     const dispatchedPaths: string[] = [];
     const origBatch = scope.engineService.batch.bind(scope.engineService);
     vi.spyOn(scope.engineService, 'batch').mockImplementation((fn) => {
@@ -110,21 +112,21 @@ describe('EavFormService', () => {
       });
     });
 
-    scope.formService.getControl('price')?.setValue(25);
+    scope.formService.getField('price')!().value.set(25);
     expect(scope.formService.getFieldValue('price')).toBe(25);
     expect(scope.formService.getFieldValue('total')).toBe(75);
     expect(dispatchedPaths).toEqual(['price']);
 
-    // Engine structural changes dynamically add/remove controls on the FormGroup
+    // Engine structural changes dynamically add/remove Signal Form fields
     scope.engineService.appendItem('items', { name: 'Item 1', cost: 40 });
-    expect(form.contains('items_0___name')).toBe(true);
-    expect(form.contains('items_0___cost')).toBe(true);
-    expect(scope.formService.getControl('items[0].name')?.value).toBe('Item 1');
-    expect(scope.formService.getControl('items[0].cost')?.value).toBe(40);
+    expect(scope.formService.hasField('items[0].name')).toBe(true);
+    expect(scope.formService.hasField('items[0].cost')).toBe(true);
+    expect(scope.formService.getField('items[0].name')!().value()).toBe('Item 1');
+    expect(scope.formService.getField('items[0].cost')!().value()).toBe(40);
 
     scope.engineService.removeItem('items', 0);
-    expect(form.contains('items_0___name')).toBe(false);
-    expect(form.contains('items_0___cost')).toBe(false);
+    expect(scope.formService.hasField('items[0].name')).toBe(false);
+    expect(scope.formService.hasField('items[0].cost')).toBe(false);
 
     scope.destroy();
   });
@@ -143,39 +145,39 @@ describe('EavFormService', () => {
     };
 
     scope.formService.createForm(schema);
-    const control = scope.formService.getControl('quantity')!;
+    const field = scope.formService.getField('quantity')!;
 
-    expect(control.valid).toBe(true);
+    expect(field().valid()).toBe(true);
 
     // 0 must be rejected (strict > 0, not >= 0)
-    control.setValue(0);
-    control.markAsTouched();
-    expect(control.invalid).toBe(true);
-    expect(control.errors?.['eav']?.message).toBe('Quantity must be greater than 0');
-    expect(control.errors?.['eavRange']?.message).toBe('Quantity must be greater than 0');
+    field().value.set(0);
+    field().markAsTouched();
+    expect(field().invalid()).toBe(true);
+    expect(field().getError('eav')?.message).toBe('Quantity must be greater than 0');
+    expect(field().getError('eavRange')?.message).toBe('Quantity must be greater than 0');
     expect(scope.formService.hasError('quantity')).toBe(true);
-    expect(scope.formService.getErrors('quantity')?.['eav']?.message).toBe(
+    expect(scope.formService.getErrors('quantity')[0]?.message).toBe(
       'Quantity must be greater than 0',
     );
 
     // "" and null must also be rejected
-    control.setValue('');
-    expect(control.invalid).toBe(true);
-    expect(control.errors?.['eav']?.message).toBe('Quantity must be greater than 0');
+    field().value.set('' as unknown as number);
+    expect(field().invalid()).toBe(true);
+    expect(field().getError('eav')?.message).toBe('Quantity must be greater than 0');
 
-    control.setValue(null);
-    expect(control.invalid).toBe(true);
-    expect(control.errors?.['eav']?.message).toBe('Quantity must be greater than 0');
+    field().value.set(null);
+    expect(field().invalid()).toBe(true);
+    expect(field().getError('eav')?.message).toBe('Quantity must be greater than 0');
 
     // 1 must be accepted
-    control.setValue(1);
-    expect(control.valid).toBe(true);
-    expect(control.errors).toBeNull();
+    field().value.set(1);
+    expect(field().valid()).toBe(true);
+    expect(field().errors()).toEqual([]);
 
     scope.destroy();
   });
 
-  it('should not mark control invalid for warning severity validations', () => {
+  it('should not mark field invalid for warning severity validations', () => {
     const scope = createFormScope();
     const schema: NgEavSchema = {
       version: '1.0',
@@ -195,14 +197,14 @@ describe('EavFormService', () => {
     };
 
     scope.formService.createForm(schema);
-    const control = scope.formService.getControl('discount')!;
-    expect(control.valid).toBe(true);
-    expect(control.errors).toBeNull();
+    const field = scope.formService.getField('discount')!;
+    expect(field().valid()).toBe(true);
+    expect(field().errors()).toEqual([]);
 
     scope.destroy();
   });
 
-  it('should resolve named collection $ref with setTransformOptions and build item controls with validators', () => {
+  it('should resolve named collection $ref with setTransformOptions and build item fields with validators', () => {
     const scope = createFormScope();
     const lineItemSchema: NgEavSchema = {
       version: '1.0',
@@ -236,25 +238,24 @@ describe('EavFormService', () => {
 
     scope.formService.createForm(schema);
 
-    // Resolved uiSchema must have the LineItem object
     const resolvedUiSchema = scope.formService.getUiSchema();
     expect(typeof resolvedUiSchema?.fields.items?.collection?.itemSchema).toBe('object');
 
     scope.engineService.appendItem('items', { description: '', qty: 0 });
 
-    const descControl = scope.formService.getControl('items[0].description')!;
-    const qtyControl = scope.formService.getControl('items[0].qty')!;
-    expect(descControl).not.toBeNull();
-    expect(qtyControl).not.toBeNull();
-    expect(descControl.invalid).toBe(true);
-    expect(descControl.errors?.['eav']?.message).toBe('Item description is required');
-    expect(qtyControl.invalid).toBe(true);
-    expect(qtyControl.errors?.['eav']?.message).toBe('Qty must be > 0');
+    const descField = scope.formService.getField('items[0].description')!;
+    const qtyField = scope.formService.getField('items[0].qty')!;
+    expect(descField).not.toBeNull();
+    expect(qtyField).not.toBeNull();
+    expect(descField().invalid()).toBe(true);
+    expect(descField().errors()[0]?.message).toBe('Item description is required');
+    expect(qtyField().invalid()).toBe(true);
+    expect(qtyField().errors()[0]?.message).toBe('Qty must be > 0');
 
     scope.destroy();
   });
 
-  it('should recompile engine and update controls (including same-named fields) on dynamic schema swap', () => {
+  it('should recompile engine and update Signal Form fields (including same-named fields) on dynamic schema swap', () => {
     const scope = createFormScope();
     const schemaA: NgEavSchema = {
       version: '1.0',
@@ -275,21 +276,19 @@ describe('EavFormService', () => {
       },
     };
 
-    const form = scope.formService.createForm(schemaA);
-    expect(form.contains('firstField')).toBe(true);
-    expect(form.contains('secondField')).toBe(false);
-    expect(scope.formService.getControl('sharedPrice')?.value).toBe(10);
-    expect(scope.formService.getControl('sharedPrice')?.valid).toBe(true);
+    scope.formService.createForm(schemaA);
+    expect(scope.formService.hasField('firstField')).toBe(true);
+    expect(scope.formService.hasField('secondField')).toBe(false);
+    expect(scope.formService.getField('sharedPrice')!().value()).toBe(10);
+    expect(scope.formService.getField('sharedPrice')!().valid()).toBe(true);
 
     scope.formService.createForm(schemaB);
-    expect(form.contains('firstField')).toBe(false);
-    expect(form.contains('secondField')).toBe(true);
+    expect(scope.formService.hasField('firstField')).toBe(false);
+    expect(scope.formService.hasField('secondField')).toBe(true);
     expect(scope.formService.getFieldValue('secondField')).toBe(42);
-    expect(scope.formService.getControl('sharedPrice')?.value).toBe(99);
-    expect(scope.formService.getControl('sharedPrice')?.invalid).toBe(true);
-    expect(scope.formService.getControl('sharedPrice')?.errors?.['eav']?.message).toBe(
-      'Min 100 in v2',
-    );
+    expect(scope.formService.getField('sharedPrice')!().value()).toBe(99);
+    expect(scope.formService.getField('sharedPrice')!().invalid()).toBe(true);
+    expect(scope.formService.getField('sharedPrice')!().errors()[0]?.message).toBe('Min 100 in v2');
 
     scope.destroy();
   });
@@ -309,30 +308,50 @@ describe('EavFormService', () => {
     };
 
     scope.formService.createForm(schema);
-    const priceCtrl = scope.formService.getControl('price')!;
-    const discountCtrl = scope.formService.getControl('discount')!;
+    const priceField = scope.formService.getField('price')!;
+    const discountField = scope.formService.getField('discount')!;
 
-    expect(discountCtrl.valid).toBe(true);
+    expect(discountField().valid()).toBe(true);
 
-    // Lowering price below discount invalidates discount control automatically
-    priceCtrl.setValue(50);
-    expect(discountCtrl.invalid).toBe(true);
-    expect(discountCtrl.errors?.['eav']?.message).toBe('Discount must be less than price');
+    // Lowering price below discount invalidates discount field automatically
+    priceField().value.set(50);
+    expect(discountField().invalid()).toBe(true);
+    expect(discountField().errors()[0]?.message).toBe('Discount must be less than price');
 
     // Raising price above discount makes discount valid again
-    priceCtrl.setValue(120);
-    expect(discountCtrl.valid).toBe(true);
+    priceField().value.set(120);
+    expect(discountField().valid()).toBe(true);
 
     scope.destroy();
   });
 
-  it('should track readonly state via setReadonly and isReadonly', () => {
+  it('should track readonly and disabled state on Signal Form fields', () => {
     const scope = createFormScope();
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        customerName: { type: 'text', value: 'Acme' },
+      },
+    };
+    scope.formService.createForm(schema);
+    const field = scope.formService.getField('customerName')!;
+
     expect(scope.formService.isReadonly()).toBe(false);
+    expect(field().readonly()).toBe(false);
     scope.formService.setReadonly(true);
     expect(scope.formService.isReadonly()).toBe(true);
+    expect(field().readonly()).toBe(true);
     scope.formService.setReadonly(false);
     expect(scope.formService.isReadonly()).toBe(false);
+    expect(field().readonly()).toBe(false);
+
+    expect(scope.formService.isDisabled()).toBe(false);
+    expect(field().disabled()).toBe(false);
+    scope.formService.setDisabled(true);
+    expect(scope.formService.isDisabled()).toBe(true);
+    expect(field().disabled()).toBe(true);
+    expect(scope.formService.status()).toBe('DISABLED');
+
     scope.destroy();
   });
 
@@ -350,11 +369,11 @@ describe('EavFormService', () => {
     scopeA.formService.createForm(schema);
     scopeB.formService.createForm(schema);
 
-    scopeA.formService.getControl('customerName')?.setValue('Customer A');
+    scopeA.formService.getField('customerName')!().value.set('Customer A');
 
     expect(scopeA.formService.getFieldValue('customerName')).toBe('Customer A');
     expect(scopeB.formService.getFieldValue('customerName')).toBe('Initial');
-    expect(scopeB.formService.getControl('customerName')?.value).toBe('Initial');
+    expect(scopeB.formService.getField('customerName')!().value()).toBe('Initial');
 
     scopeA.destroy();
     scopeB.destroy();

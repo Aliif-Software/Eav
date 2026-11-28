@@ -1,11 +1,10 @@
-import { Directive, input, inject, DestroyRef, effect, ElementRef, Renderer2 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Directive, ElementRef, Renderer2, effect, inject, input } from '@angular/core';
 
 import { EavEngineService } from '../services/eav-engine.service';
 
 /**
  * Attribute directive that conditionally shows/hides elements based on EAV engine visibility rules.
- * Usage: <div [eavVisibility]="'Discount'">...</div>
+ * Usage: `<div [eavVisibility]="'discountRate'">...</div>`
  */
 @Directive({
   selector: '[eavVisibility]',
@@ -17,20 +16,12 @@ export class EavVisibilityDirective {
   private readonly el = inject(ElementRef);
   private readonly renderer = inject(Renderer2);
   private readonly engineService = inject(EavEngineService);
-  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
-    let currentPath: string | undefined;
-
     effect(() => {
-      currentPath = this.fieldPath();
-      this.updateVisibility(currentPath);
-    });
-
-    this.engineService.state$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      if (currentPath !== undefined) {
-        this.updateVisibility(currentPath);
-      }
+      const path = this.fieldPath();
+      this.engineService.version();
+      this.updateVisibility(path);
     });
   }
 

@@ -11,7 +11,7 @@ EAV evaluates cascading calculations, collection aggregates, conditional visibil
 | Package | Description |
 |---------|-------------|
 | [`@eav/core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
-| [`@eav/angular`](./packages/angular) | Angular reactive forms adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
+| [`@eav/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
 | [`@eav/react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`), `<EavForm>` context, pluggable field `renderers`, and headless `<EavCollection>` |
 
 ## Quick Start (`@eav/core`)
@@ -109,7 +109,7 @@ pnpm run build        # Build all packages and demo apps
 apps/angular/invoice-demo     Angular invoice demo application
 apps/react/invoice-demo       React invoice demo application
 packages/core                 Framework-agnostic rule engine and schema transform
-packages/angular              Angular reactive forms adapter and field registry
+packages/angular              Angular Signal Forms adapter and field registry
 packages/react                React hooks, form context, and headless primitives
 ```
 

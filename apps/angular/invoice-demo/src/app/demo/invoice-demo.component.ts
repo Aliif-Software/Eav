@@ -9,8 +9,6 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 import {
   EavCollectionComponent,
   EavEngineService,
@@ -40,7 +38,6 @@ interface FinalizedInvoice {
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: provideEavForm(),
   imports: [
-    ReactiveFormsModule,
     DecimalPipe,
     PercentPipe,
     KeyValuePipe,
@@ -330,7 +327,7 @@ export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
 
   private readonly engineService = inject(EavEngineService);
-  readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
+  readonly engineState = this.engineService.state;
 
   private readonly sampleItems = [
     { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
@@ -355,28 +352,12 @@ export class InvoiceDemoComponent {
       }
     });
 
-    effect((onCleanup) => {
-      const form = this.eavForm().form();
-      if (!form) return;
-
-      const valueSub = form.valueChanges.subscribe(() => {
-        if (this.validationError() && form.valid) {
-          this.validationError.set(null);
-        }
-      });
-
-      const stateSub = this.engineService.state$.subscribe(() => {
-        Promise.resolve().then(() => {
-          if (this.validationError() && form.valid) {
-            this.validationError.set(null);
-          }
-        });
-      });
-
-      onCleanup(() => {
-        valueSub.unsubscribe();
-        stateSub.unsubscribe();
-      });
+    effect(() => {
+      const formTree = this.eavForm().form();
+      if (!formTree) return;
+      if (this.validationError() && formTree().valid()) {
+        this.validationError.set(null);
+      }
     });
   }
 
@@ -438,9 +419,9 @@ export class InvoiceDemoComponent {
 
   finalize(): void {
     this.validationError.set(null);
-    const form = this.eavForm().form();
-    if (form && form.invalid) {
-      this.markAllTouched(form);
+    const formTree = this.eavForm().form();
+    if (formTree && formTree().invalid()) {
+      formTree().markAsTouched();
       this.validationError.set('Please fix the highlighted errors before finalizing.');
       return;
     }
@@ -468,15 +449,6 @@ export class InvoiceDemoComponent {
     this.isFinalized.set(true);
 
     this.clearAllItems();
-  }
-
-  private markAllTouched(form: FormGroup): void {
-    Object.values(form.controls).forEach((control) => {
-      control.markAsTouched();
-      if (control instanceof FormGroup) {
-        this.markAllTouched(control);
-      }
-    });
   }
 
   reset(): void {

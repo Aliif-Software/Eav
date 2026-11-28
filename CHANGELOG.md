@@ -27,10 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lintSchema` static schema analysis.
 
 #### `@eav/angular`
-- Standalone form components (`EavFormComponent`, `EavFieldComponent`, `EavCollectionComponent`) and `EavVisibilityDirective` using Angular Signals and `OnPush` change detection.
+- Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`) with standalone components (`EavFormComponent`, `EavFieldComponent`, `EavCollectionComponent`) and `EavVisibilityDirective`.
 - `provideEavForm()` form-scoped dependency injection factory for multi-form isolation.
 - `EavFieldRegistryService` and `provideEavFieldRenderers()` to register custom Angular components for specific field types without modifying `<eav-field>`.
-- Engine-backed reactive form validators that re-evaluate cross-field dependencies on every engine state emission.
+- Engine-backed Signal Form `validate()`, `hidden()`, `readonly()`, and `disabled()` rules that re-evaluate cross-field dependencies reactively on every engine state emission.
 
 #### `@eav/react`
 - `useEavEngine` and `useEavField` hooks with `<StrictMode>`-safe listener retention and validation state exposure.

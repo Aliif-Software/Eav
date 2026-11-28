@@ -180,9 +180,9 @@ describe('EavFieldComponent', () => {
     harness.hideLabelSignal.set(false);
 
     // Trigger required error
-    const control = harness.formService.getControl('customerName')!;
-    control.setValue('');
-    control.markAsTouched();
+    const field = harness.formService.getField('customerName')!;
+    field().value.set('');
+    field().markAsTouched();
 
     expect(harness.component.hasError()).toBe(true);
     expect(harness.component.getErrorMessage()).toBe('Customer name is required');

@@ -1,28 +1,22 @@
 import { DecimalPipe, NgComponentOutlet } from '@angular/common';
 import { Component, ChangeDetectionStrategy, computed, inject, input } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
+import { FieldTree, FormField } from '@angular/forms/signals';
 import type { EngineValue } from '@eav/core';
 
 import { EavFieldType, EavValidationRule } from '../constants';
 import { NgEavField } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFieldRegistryService } from '../services/eav-field-registry.service';
-import { EavFormService } from '../services/eav-form.service';
-
-interface EavError {
-  message: string;
-  rule?: string;
-}
+import { EavFormService, EavSignalField, EavSignalForm } from '../services/eav-form.service';
 
 @Component({
   selector: 'eav-field',
   standalone: true,
-  imports: [ReactiveFormsModule, DecimalPipe, NgComponentOutlet],
+  imports: [FormField, DecimalPipe, NgComponentOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (field() && activeForm()) {
-      <div [formGroup]="activeForm()!" class="eav-field">
+    @if (field() && (field().type === FieldType.Computed || fieldTree())) {
+      <div class="eav-field">
         @if (customRenderer()) {
           <ng-container *ngComponentOutlet="customRenderer()!; inputs: customRendererInputs()" />
         } @else {
@@ -56,8 +50,7 @@ interface EavError {
             @case (FieldType.Textarea) {
               <textarea
                 [id]="inputId()"
-                [formControlName]="controlName()"
-                [readonly]="isReadonly()"
+                [formField]="stringField()!"
                 [attr.data-cy]="fieldName() + '-input'"
                 class="w-full min-h-[80px] px-3 py-2 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
                 [class.border-danger]="hasError()"
@@ -71,8 +64,7 @@ interface EavError {
             @case (FieldType.Select) {
               <select
                 [id]="inputId()"
-                [formControlName]="controlName()"
-                [disabled]="isReadonly()"
+                [formField]="stringField()!"
                 [attr.data-cy]="fieldName() + '-input'"
                 class="w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
                 [class.border-danger]="hasError()"
@@ -80,7 +72,7 @@ interface EavError {
                 [attr.aria-describedby]="describedBy()"
               >
                 @for (opt of field().ui?.options || []; track opt.value) {
-                  <option [value]="opt.value">{{ opt.label }}</option>
+                  <option [value]="toStringValue(opt.value)">{{ opt.label }}</option>
                 }
               </select>
             }
@@ -89,8 +81,7 @@ interface EavError {
                 <input
                   type="checkbox"
                   [id]="inputId()"
-                  [formControlName]="controlName()"
-                  [disabled]="isReadonly()"
+                  [formField]="booleanField()!"
                   [attr.data-cy]="fieldName() + '-input'"
                   class="h-4 w-4 rounded border-line text-brand focus:ring-brand/20"
                   [attr.aria-invalid]="hasError()"
@@ -116,10 +107,8 @@ interface EavError {
                   <label class="inline-flex items-center gap-2 text-sm text-foreground">
                     <input
                       type="radio"
-                      [name]="controlName()"
-                      [formControlName]="controlName()"
-                      [value]="opt.value"
-                      [disabled]="isReadonly()"
+                      [formField]="stringField()!"
+                      [value]="toStringValue(opt.value)"
                       class="h-4 w-4 border-line text-brand focus:ring-brand/20"
                     />
                     <span>{{ opt.label }}</span>
@@ -130,10 +119,9 @@ interface EavError {
             @default {
               <input
                 [id]="inputId()"
-                [formControlName]="controlName()"
-                [readonly]="isReadonly()"
-                [attr.data-cy]="fieldName() + '-input'"
                 [type]="inputType()"
+                [formField]="scalarField()!"
+                [attr.data-cy]="fieldName() + '-input'"
                 class="w-full h-10 px-3 text-sm text-foreground bg-surface border border-line rounded-md placeholder:text-muted hover:border-line-hover focus:border-brand focus:ring-2 focus:ring-brand/10 transition-all"
                 [class.border-danger]="hasError()"
                 [class.bg-danger-soft]="hasError()"
@@ -164,7 +152,7 @@ interface EavError {
 export class EavFieldComponent {
   readonly fieldName = input.required<string>();
   readonly field = input.required<NgEavField>();
-  readonly form = input<FormGroup | undefined>(undefined);
+  readonly form = input<EavSignalForm | undefined>(undefined);
   readonly hideLabel = input(false);
 
   readonly FieldType = EavFieldType;
@@ -173,10 +161,22 @@ export class EavFieldComponent {
   private readonly engineService = inject(EavEngineService);
   private readonly fieldRegistry = inject(EavFieldRegistryService, { optional: true });
 
-  private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
-
   readonly controlName = computed(() => this.formService.getControlName(this.fieldName()));
   readonly activeForm = computed(() => this.form() ?? this.formService.getForm());
+  readonly fieldTree = computed<EavSignalField | null>(() => {
+    this.engineService.version();
+    return this.formService.getField(this.fieldName());
+  });
+  readonly stringField = computed(
+    () => this.fieldTree() as unknown as FieldTree<string, string> | null,
+  );
+  readonly booleanField = computed(
+    () => this.fieldTree() as unknown as FieldTree<boolean, string> | null,
+  );
+  readonly scalarField = computed(
+    () => this.fieldTree() as unknown as FieldTree<string | number | null, string> | null,
+  );
+
   readonly isReadonly = computed(() => this.formService.isReadonly());
   readonly customRenderer = computed(() =>
     this.fieldRegistry?.get(this.field().ui?.component ?? this.field().type),
@@ -185,6 +185,7 @@ export class EavFieldComponent {
     fieldName: this.fieldName(),
     field: this.field(),
     form: this.activeForm(),
+    fieldTree: this.fieldTree(),
     controlName: this.controlName(),
     readonly: this.isReadonly(),
   }));
@@ -207,7 +208,7 @@ export class EavFieldComponent {
   });
 
   readonly computedValue = computed<EngineValue | undefined>(() => {
-    const snapshot = this.engineState() as Record<string, unknown>;
+    const snapshot = this.engineService.state();
     const node = snapshot[this.fieldName()] as { kind: string; value: EngineValue } | undefined;
     return node?.kind === 'value' ? node.value : undefined;
   });
@@ -218,16 +219,21 @@ export class EavFieldComponent {
     return typeof val === 'number' ? val : null;
   });
 
+  toStringValue(val: unknown): string {
+    return val === null || val === undefined ? '' : String(val);
+  }
+
   hasError(): boolean {
     return this.formService.hasError(this.fieldName());
   }
 
   getErrorMessage(): string {
     const errors = this.formService.getErrors(this.fieldName());
-    if (!errors) return 'Invalid value';
-    if (errors['eav']) return (errors['eav'] as EavError).message;
-    if (errors['required']) return 'Required';
-    if (errors['email']) return 'Invalid email';
+    if (errors.length === 0) return 'Invalid value';
+    const first = errors[0];
+    if (first?.message) return first.message;
+    if (first?.kind === 'required') return 'Required';
+    if (first?.kind === 'email') return 'Invalid email';
     return 'Invalid value';
   }
 

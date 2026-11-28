@@ -1,4 +1,4 @@
-import { Injectable, OnDestroy, Provider } from '@angular/core';
+import { Injectable, OnDestroy, Provider, signal } from '@angular/core';
 import {
   EavEngineWithValidation,
   EavSchema,
@@ -18,8 +18,8 @@ import {
 import { BehaviorSubject, Subject } from 'rxjs';
 
 /**
- * Injectable service wrapping the EAV engine for Angular. Not providedIn root — scope per form host
- * via `providers: [EavEngineService]` or `provideEavEngine()`.
+ * Injectable service wrapping the EAV engine for Angular with Signal and Observable state streams.
+ * Scope per form host via `providers: provideEavForm()` or `provideEavEngine()`.
  */
 @Injectable()
 export class EavEngineService implements OnDestroy {
@@ -28,6 +28,15 @@ export class EavEngineService implements OnDestroy {
   private destroy$ = new Subject<void>();
   private validationSubject = new BehaviorSubject<ValidationResult[]>([]);
   private unsubValidation: (() => void) | null = null;
+
+  /** Signal of the current engine blackboard snapshot */
+  public readonly state = signal<Record<string, unknown>>({});
+
+  /** Signal of the current validation results */
+  public readonly validations = signal<ValidationResult[]>([]);
+
+  /** Monotonically increasing signal version bumped on every state/validation update */
+  public readonly version = signal(0);
 
   /** Observable of the current form state */
   public state$ = this.stateSubject.asObservable();
@@ -79,11 +88,13 @@ export class EavEngineService implements OnDestroy {
     });
 
     this.unsubValidation = this.engine.subscribeToValidations((results) => {
+      this.validations.set(results);
       this.validationSubject.next(results);
     });
 
-    // Initial validation pass
-    this.validationSubject.next(this.engine.validateAll());
+    const initialValidations = this.engine.validateAll();
+    this.validations.set(initialValidations);
+    this.validationSubject.next(initialValidations);
     this.updateState();
   }
 
@@ -226,7 +237,10 @@ export class EavEngineService implements OnDestroy {
   }
 
   private updateState(): void {
-    this.stateSubject.next(this.getState());
+    const nextSnapshot = this.getState();
+    this.state.set(nextSnapshot);
+    this.version.update((v) => v + 1);
+    this.stateSubject.next(nextSnapshot);
   }
 
   ngOnDestroy(): void {

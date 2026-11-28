@@ -1,13 +1,17 @@
-import { Component, effect, inject, input, output, signal, DestroyRef } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
+import { Component, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { FormRoot } from '@angular/forms/signals';
 
 import { NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
-import { EavFormService } from '../services/eav-form.service';
+import {
+  EavFormModel,
+  EavFormService,
+  EavFormStatus,
+  EavSignalForm,
+} from '../services/eav-form.service';
 
 /**
- * Host component for EAV-powered forms.
+ * Host component for EAV-powered Angular Signal Forms (`@angular/forms/signals`).
  *
  * Projected content resolves DI from the declaring parent, so the parent host must provide
  * services: `providers: provideEavForm()`.
@@ -15,12 +19,12 @@ import { EavFormService } from '../services/eav-form.service';
 @Component({
   selector: 'eav-form',
   standalone: true,
-  imports: [ReactiveFormsModule],
+  imports: [FormRoot],
   template: `
     @if (form()) {
       <form
-        [formGroup]="form()!"
-        (ngSubmit)="onSubmit()"
+        [formRoot]="form()!"
+        (submit)="onSubmit()"
         class="eav-form"
         [attr.aria-busy]="disabled() ? 'true' : null"
       >
@@ -50,44 +54,51 @@ export class EavFormComponent {
   readonly disabled = input(false);
   readonly readonly = input(false);
 
-  readonly formReady = output<FormGroup>();
-  readonly valueChange = output<Record<string, unknown>>();
-  readonly statusChange = output<'VALID' | 'INVALID' | 'PENDING' | 'DISABLED'>();
-  readonly submitted = output<Record<string, unknown>>();
+  readonly formReady = output<EavSignalForm>();
+  readonly valueChange = output<EavFormModel>();
+  readonly statusChange = output<EavFormStatus>();
+  readonly submitted = output<EavFormModel>();
 
-  readonly form = signal<FormGroup | null>(null);
+  readonly form = signal<EavSignalForm | null>(null);
 
   private readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
-  private readonly destroyRef = inject(DestroyRef);
 
   constructor() {
     effect(() => {
       this.formService.setReadonly(this.readonly());
     });
 
-    effect((onCleanup) => {
+    effect(() => {
+      this.formService.setDisabled(this.disabled());
+    });
+
+    effect(() => {
       const s = this.schema();
       if (!s) return;
-      const group = this.formService.createForm(s);
-      this.form.set(group);
-      this.formReady.emit(group);
+      const fieldTree = untracked(() => this.formService.createForm(s));
+      this.form.set(fieldTree);
+      this.formReady.emit(fieldTree);
+    });
 
-      const valueSub = group.valueChanges
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe((values) => {
-          this.valueChange.emit(values as Record<string, unknown>);
-        });
-      const statusSub = group.statusChanges
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe((status) => {
-          this.statusChange.emit(status as 'VALID' | 'INVALID' | 'PENDING' | 'DISABLED');
-        });
+    let valueInitialized = false;
+    effect(() => {
+      const val = this.formService.value();
+      if (!this.form()) return;
+      if (valueInitialized) {
+        this.valueChange.emit(val);
+      }
+      valueInitialized = true;
+    });
 
-      onCleanup(() => {
-        valueSub.unsubscribe();
-        statusSub.unsubscribe();
-      });
+    let statusInitialized = false;
+    effect(() => {
+      const currentStatus = this.formService.status();
+      if (!this.form()) return;
+      if (statusInitialized) {
+        this.statusChange.emit(currentStatus);
+      }
+      statusInitialized = true;
     });
   }
 
@@ -101,9 +112,10 @@ export class EavFormComponent {
   }
 
   onSubmit(): void {
-    const group = this.form();
-    if (!group) return;
+    const fieldTree = this.form();
+    if (!fieldTree) return;
     if (this.readonly() || this.disabled()) return;
-    this.submitted.emit(group.value as Record<string, unknown>);
+    fieldTree().markAsTouched();
+    this.submitted.emit(fieldTree().value());
   }
 }
