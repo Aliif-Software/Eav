@@ -7,6 +7,7 @@ import {
   type ValueNode,
 } from '../core/model';
 import type { IFunctionRegistry } from '../core/registry';
+import { Ieee754Adapter, type NumericAdapter } from '../precision';
 import type {
   ASTNode,
   LiteralNode,
@@ -37,7 +38,10 @@ type NodeEvaluatorMap = {
 };
 
 export class Evaluator implements IEvaluator {
-  constructor(private functionRegistry: IFunctionRegistry) {}
+  constructor(
+    private functionRegistry: IFunctionRegistry,
+    private numericAdapter: NumericAdapter = new Ieee754Adapter(),
+  ) {}
 
   evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     return this.evaluateChecked(ast, context);
@@ -193,9 +197,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private readonly numericOperators: Readonly<Record<string, NumericBinaryHandler>> = {
-    '+': (left, right) => ({ ok: true, value: left + right }),
-    '-': (left, right) => ({ ok: true, value: left - right }),
-    '*': (left, right) => ({ ok: true, value: left * right }),
+    '+': (left, right) => ({ ok: true, value: this.numericAdapter.add(left, right) }),
+    '-': (left, right) => ({ ok: true, value: this.numericAdapter.sub(left, right) }),
+    '*': (left, right) => ({ ok: true, value: this.numericAdapter.mul(left, right) }),
     '/': (left, right) => {
       if (right === 0) {
         return {
@@ -206,7 +210,7 @@ export class Evaluator implements IEvaluator {
           },
         };
       }
-      return { ok: true, value: left / right };
+      return { ok: true, value: this.numericAdapter.div(left, right) };
     },
     '>': (left, right) => ({ ok: true, value: left > right }),
     '<': (left, right) => ({ ok: true, value: left < right }),
@@ -333,6 +337,25 @@ export class Evaluator implements IEvaluator {
       const wildcardPath = this.getPathFromNode(node.object);
       const fullWildcardPath = `${wildcardPath}.${node.property}`;
       return this.evaluateWildcardPath(fullWildcardPath, context);
+    }
+
+    if (node.object.type === AstNodeType.Identifier && node.object.name.startsWith('$')) {
+      const flatKey = `${node.object.name}.${node.property}`;
+      if (Object.hasOwn(context, flatKey)) {
+        const valueNode = context[flatKey];
+        if (valueNode === undefined) {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalUndefinedRuntimeValue,
+              message: `Property "${flatKey}" is undefined`,
+              path: flatKey,
+            },
+          };
+        }
+        if (valueNode.kind === 'error') return { ok: false, error: valueNode.error };
+        return { ok: true, value: valueNode.value };
+      }
     }
 
     const objectResult = this.evaluateChecked(node.object, context);
@@ -505,6 +528,7 @@ export class Evaluator implements IEvaluator {
       return func.evaluate(node.args, {
         scope: context,
         evaluate: (arg) => this.evaluateChecked(arg, context),
+        evaluateIn: (arg, scope) => this.evaluateChecked(arg, scope),
       });
     }
 

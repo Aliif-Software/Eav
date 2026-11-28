@@ -234,7 +234,7 @@ export class Parser {
   private parsePrimary(): ASTNode {
     this.skipWhitespace();
 
-    if (this.isAlpha(this.peek())) {
+    if (this.isIdentifierStart(this.peek())) {
       return this.parseIdentifierLike();
     }
 
@@ -385,7 +385,7 @@ export class Parser {
 
     while (this.position < this.input.length) {
       const char = this.peek();
-      if (this.isAlpha(char) || this.isDigit(char) || char === '_') {
+      if (this.isIdentifierStart(char) || this.isDigit(char)) {
         result += char;
         this.position++;
       } else {
@@ -519,6 +519,10 @@ export class Parser {
 
   private isAlpha(char: string): boolean {
     return /[a-zA-Z]/.test(char);
+  }
+
+  private isIdentifierStart(char: string): boolean {
+    return /[a-zA-Z_$]/.test(char);
   }
 
   private isDigit(char: string): boolean {

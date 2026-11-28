@@ -2,7 +2,7 @@ import { CommandType, ErrorCode } from '../constants';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
-import { PrecisionPolicy, PrecisionEvaluator } from '../precision';
+import { PrecisionPolicy, PrecisionEvaluator, ScaledBigIntDecimalAdapter } from '../precision';
 import {
   type AuthoringSchema,
   type SchemaTransformOptions,
@@ -34,6 +34,7 @@ import {
   ExportedEngineState,
   HiddenValueBehavior,
   IBlackboard,
+  PrecisionMode,
 } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import {
@@ -85,6 +86,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected compiledFields: Map<string, CompiledField> = new Map();
   protected precisionPolicy: PrecisionPolicy | null = null;
   protected precisionEvaluator: PrecisionEvaluator | null = null;
+  protected decimalEvaluator: Evaluator | null = null;
 
   protected pendingContext: Record<string, ValueNode> = {};
   protected pendingDeletedPaths = new Set<string>();
@@ -141,8 +143,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       );
     }
 
-    this.initializeComputedValues();
     this.initializePrecision();
+    this.initializeComputedValues();
     this.compiled = true;
     this.lastVisibility = this.captureVisibility();
     this.applyCompileHiddenResets();
@@ -359,6 +361,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         (path) => this.compiledFields.get(path)?.field.precision,
       );
     }
+    const hasDecimal = Array.from(this.compiledFields.values()).some(
+      (f) => f.field.precision === PrecisionMode.Decimal,
+    );
+    if (hasDecimal) {
+      this.decimalEvaluator = new Evaluator(
+        this.functionRegistry,
+        new ScaledBigIntDecimalAdapter(),
+      );
+    }
   }
 
   protected applyCommandWithRecomputation(command: ActionCommand): void {
@@ -496,9 +507,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!compiled?.ruleAST?.ok) return;
 
     const context = this.buildEvaluationContext(path);
-    const result = this.precisionEvaluator
-      ? this.precisionEvaluator.evaluateWithPrecision(compiled.ruleAST.node, context)
-      : this.evaluator.evaluate(compiled.ruleAST.node, context);
+    const result =
+      compiled.field.precision === PrecisionMode.Decimal && this.decimalEvaluator
+        ? this.decimalEvaluator.evaluate(compiled.ruleAST.node, context)
+        : this.precisionEvaluator
+          ? this.precisionEvaluator.evaluateWithPrecision(compiled.ruleAST.node, context)
+          : this.evaluator.evaluate(compiled.ruleAST.node, context);
 
     const node: ValueNode = result.ok
       ? { kind: 'value', value: result.value }

@@ -468,7 +468,7 @@ describe('Parser', () => {
     });
 
     it('should reject unexpected token', () => {
-      const result = parser.parse('1 + $');
+      const result = parser.parse('1 + @');
       expect(result.ok).toBe(false);
     });
 

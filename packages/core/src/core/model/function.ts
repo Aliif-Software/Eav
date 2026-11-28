@@ -32,6 +32,15 @@ export const FunctionName = {
   Floor: 'FLOOR',
   Concat: 'CONCAT',
   Contains: 'CONTAINS',
+  SumIf: 'SUM_IF',
+  CountIf: 'COUNT_IF',
+  Any: 'ANY',
+  All: 'ALL',
+  Len: 'LEN',
+  Trim: 'TRIM',
+  Match: 'MATCH',
+  DateDiff: 'DATE_DIFF',
+  Today: 'TODAY',
 } as const;
 export type FunctionName = (typeof FunctionName)[keyof typeof FunctionName];
 
@@ -43,6 +52,7 @@ export type FunctionArity =
 export interface LazyEvalContext {
   readonly scope: Readonly<Record<string, ValueNode>>;
   evaluate(node: ASTNode): EvalResult<EngineValue>;
+  evaluateIn(node: ASTNode, scope: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
 }
 
 interface BaseFunctionDefinition {

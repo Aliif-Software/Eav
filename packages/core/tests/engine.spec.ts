@@ -6,6 +6,7 @@ import { HiddenValueBehavior } from '../src/core/model';
 import {
   ArityKind,
   EavSchema,
+  PrecisionMode,
   SetValueCommand,
   DeleteCommand,
   ResetCommand,
@@ -768,5 +769,15 @@ describe('EavEngine', () => {
 
       expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: null });
     });
+  });
+
+  it('uses scaled decimal arithmetic for precision decimal fields', () => {
+    engine.compile({
+      a: { value: 0.1, precision: PrecisionMode.Decimal },
+      b: { value: 0.2, precision: PrecisionMode.Decimal },
+      sum: { rule: 'a + b', precision: PrecisionMode.Decimal },
+    });
+
+    expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 0.3 });
   });
 });

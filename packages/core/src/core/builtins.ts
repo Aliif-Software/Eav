@@ -366,6 +366,175 @@ export const containsDefinition: FunctionDefinition = {
   },
 };
 
+export const sumIfDefinition: FunctionDefinition = {
+  name: FunctionName.SumIf,
+  mode: 'lazy',
+  arity: { kind: ArityKind.Range, min: 2, max: 3 },
+  evaluate: (args, ctx) => {
+    const source = ctx.evaluate(nodeAt(args, 0));
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.SumIf, source.value);
+    let total = 0;
+    for (const item of source.value) {
+      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (predicate.value !== true) continue;
+      const selected =
+        args.length === 3
+          ? ctx.evaluateIn(nodeAt(args, 2), scope)
+          : ({ ok: true, value: item } as EvalResult<EngineValue>);
+      if (!selected.ok) return selected;
+      if (typeof selected.value !== 'number')
+        return typeMismatch(FunctionName.SumIf, selected.value);
+      total += selected.value;
+    }
+    return numericResult(total);
+  },
+};
+
+export const countIfDefinition: FunctionDefinition = {
+  name: FunctionName.CountIf,
+  mode: 'lazy',
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args, ctx) => {
+    const source = ctx.evaluate(nodeAt(args, 0));
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.CountIf, source.value);
+    let count = 0;
+    for (const item of source.value) {
+      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (predicate.value === true) count++;
+    }
+    return numericResult(count);
+  },
+};
+
+export const anyDefinition: FunctionDefinition = {
+  name: FunctionName.Any,
+  mode: 'lazy',
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args, ctx) => {
+    const source = ctx.evaluate(nodeAt(args, 0));
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value);
+    for (const item of source.value) {
+      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (predicate.value === true) return { ok: true, value: true };
+    }
+    return { ok: true, value: false };
+  },
+};
+
+export const allDefinition: FunctionDefinition = {
+  name: FunctionName.All,
+  mode: 'lazy',
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args, ctx) => {
+    const source = ctx.evaluate(nodeAt(args, 0));
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value);
+    for (const item of source.value) {
+      const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
+      const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (predicate.value !== true) return { ok: true, value: false };
+    }
+    return { ok: true, value: true };
+  },
+};
+
+export const lenDefinition: FunctionDefinition = {
+  name: FunctionName.Len,
+  mode: 'eager',
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const value = valueAt(args, 0);
+    if (typeof value === 'string' || Array.isArray(value)) return numericResult(value.length);
+    return {
+      ok: false,
+      error: { code: ErrorCode.EvalTypeMismatch, message: 'LEN expected a string or array' },
+    };
+  },
+};
+
+export const trimDefinition: FunctionDefinition = {
+  name: FunctionName.Trim,
+  mode: 'eager',
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const value = valueAt(args, 0);
+    if (typeof value !== 'string') return typeMismatch(FunctionName.Trim, value);
+    return { ok: true, value: value.trim() };
+  },
+};
+
+export const matchDefinition: FunctionDefinition = {
+  name: FunctionName.Match,
+  mode: 'eager',
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const value = valueAt(args, 0);
+    const pattern = valueAt(args, 1);
+    if (typeof value !== 'string' || typeof pattern !== 'string') {
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'MATCH expected two strings' },
+      };
+    }
+    try {
+      return { ok: true, value: new RegExp(pattern).test(value) };
+    } catch {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'MATCH received an invalid pattern',
+        },
+      };
+    }
+  },
+};
+
+export const dateDiffDefinition: FunctionDefinition = {
+  name: FunctionName.DateDiff,
+  mode: 'eager',
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const left = valueAt(args, 0);
+    const right = valueAt(args, 1);
+    if (typeof left !== 'string' || typeof right !== 'string') {
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch, message: 'DATE_DIFF expected two strings' },
+      };
+    }
+    const leftTime = Date.parse(left);
+    const rightTime = Date.parse(right);
+    if (Number.isNaN(leftTime) || Number.isNaN(rightTime)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'DATE_DIFF received an invalid date',
+        },
+      };
+    }
+    return numericResult(Math.round((leftTime - rightTime) / 86_400_000));
+  },
+};
+
+export const todayDefinition: FunctionDefinition = {
+  name: FunctionName.Today,
+  mode: 'eager',
+  arity: { kind: ArityKind.Exact, count: 0 },
+  evaluate: () => ({ ok: true, value: new Date().toISOString().slice(0, 10) }),
+};
+
 export const allBuiltins: readonly FunctionDefinition[] = [
   absDefinition,
   minDefinition,
@@ -384,4 +553,13 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   floorDefinition,
   concatDefinition,
   containsDefinition,
+  sumIfDefinition,
+  countIfDefinition,
+  anyDefinition,
+  allDefinition,
+  lenDefinition,
+  trimDefinition,
+  matchDefinition,
+  dateDiffDefinition,
+  todayDefinition,
 ];

@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 
-import { PrecisionPolicy, PrecisionEvaluator } from '../src/precision';
+import {
+  Ieee754Adapter,
+  NumericMode,
+  PrecisionEvaluator,
+  PrecisionPolicy,
+  ScaledBigIntDecimalAdapter,
+} from '../src/precision';
 
 describe('PrecisionPolicy', () => {
   it('should enforce precision without promotion', () => {
@@ -29,5 +35,20 @@ describe('PrecisionEvaluator', () => {
     if (result.ok) {
       expect(result.value).toBe(42);
     }
+  });
+});
+
+describe('NumericAdapter', () => {
+  it('keeps IEEE 754 behavior for the default adapter', () => {
+    const adapter = new Ieee754Adapter();
+    expect(adapter.mode).toBe(NumericMode.Ieee754);
+    expect(adapter.add(0.1, 0.2)).toBe(0.30000000000000004);
+  });
+
+  it('uses scaled integers for decimal arithmetic', () => {
+    const adapter = new ScaledBigIntDecimalAdapter();
+    expect(adapter.mode).toBe(NumericMode.FixedDecimal);
+    expect(adapter.add(0.1, 0.2)).toBe(0.3);
+    expect(adapter.mul(1.1, 3)).toBe(3.3);
   });
 });

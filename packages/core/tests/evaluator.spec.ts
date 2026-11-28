@@ -736,10 +736,10 @@ describe('Evaluator', () => {
   });
 
   describe('strict evaluation contracts', () => {
-    const evaluateExpression = (expression: string) => {
+    const evaluateExpression = (expression: string, context: Record<string, ValueNode> = {}) => {
       const parsed = parser.parse(expression);
       if (!parsed.ok) throw new Error(parsed.error.message);
-      return evaluator.evaluate(parsed.node, {});
+      return evaluator.evaluate(parsed.node, context);
     };
 
     it('fails closed on Object.prototype identifiers', () => {
@@ -779,6 +779,39 @@ describe('Evaluator', () => {
       const result = evaluateExpression('ROUND(1.5)');
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
+    });
+
+    it('evaluates filtered aggregates with an item binding', () => {
+      const context = { values: { kind: 'value', value: [1, 2, 3] } } as Record<string, ValueNode>;
+      expect(evaluateExpression('SUM_IF(values, $item > 1, $item * 2)', context)).toEqual({
+        ok: true,
+        value: 10,
+      });
+      expect(evaluateExpression('COUNT_IF(values, $item > 1)', context)).toEqual({
+        ok: true,
+        value: 2,
+      });
+      expect(evaluateExpression('ANY(values, $item > 2)', context)).toEqual({
+        ok: true,
+        value: true,
+      });
+      expect(evaluateExpression('ALL(values, $item > 0)', context)).toEqual({
+        ok: true,
+        value: true,
+      });
+    });
+
+    it('evaluates string and date helpers', () => {
+      expect(evaluateExpression("LEN('abc')")).toEqual({ ok: true, value: 3 });
+      expect(evaluateExpression("TRIM('  a  ')")).toEqual({ ok: true, value: 'a' });
+      expect(evaluateExpression("MATCH('abc', 'b+')")).toEqual({ ok: true, value: true });
+      expect(evaluateExpression("DATE_DIFF('2024-01-02', '2024-01-01')")).toEqual({
+        ok: true,
+        value: 1,
+      });
+      const today = evaluateExpression('TODAY()');
+      expect(today.ok).toBe(true);
+      if (today.ok) expect(String(today.value)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
   });
 });

@@ -31,17 +31,38 @@ export function buildEvaluationContextForPath(
     Object.assign(context, pendingContext);
   }
 
-  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  if (itemMatch) {
-    const siblingPrefix = `${itemMatch[1]!}.`;
-    for (const [fullPath, node] of Object.entries(context)) {
-      if (fullPath.startsWith(siblingPrefix)) {
-        const shortName = fullPath.slice(siblingPrefix.length);
-        if (!context[shortName]) {
-          context[shortName] = node;
+  const indexMatches = [...path.matchAll(/\[(\d+)\]/g)];
+  if (indexMatches.length > 0) {
+    const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+    if (itemMatch) {
+      const siblingPrefix = `${itemMatch[1]!}.`;
+      for (const [fullPath, node] of Object.entries(context)) {
+        if (fullPath.startsWith(siblingPrefix)) {
+          const shortName = fullPath.slice(siblingPrefix.length);
+          if (!context[shortName]) {
+            context[shortName] = node;
+          }
         }
       }
     }
+
+    for (let level = indexMatches.length - 2; level >= 0; level--) {
+      const match = indexMatches[level]!;
+      const rowPrefix = `${path.slice(0, match.index + match[0].length)}.`;
+      const alias =
+        level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
+      for (const [fullPath, node] of Object.entries(context)) {
+        if (fullPath.startsWith(rowPrefix)) {
+          const shortName = fullPath.slice(rowPrefix.length);
+          context[`${alias}.${shortName}`] = node;
+        }
+      }
+      context[`${alias}.index`] = { kind: 'value', value: Number(match[1]) };
+    }
+
+    const innermost = indexMatches[indexMatches.length - 1]!;
+    context['$index'] = { kind: 'value', value: Number(innermost[1]) };
+    context['$item.index'] = { kind: 'value', value: Number(innermost[1]) };
   }
 
   return context;
