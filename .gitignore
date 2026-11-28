@@ -36,9 +36,10 @@ coverage/
 .env.test
 .env.production
 
-# AI Agents, skills (downloaded tooling - install via `npx skills add`)
+# Local editor and tooling state
 .claude/
 .agents/
+skills-lock.json
 
 # IDE - VSCode
 .vscode/*
@@ -173,7 +174,7 @@ docs/.vuepress/dist
 docs/_site/
 site/
 
-# Temporary spec/draft files (keep final versions only)
+# Local drafts
 *.draft.md
 *.wip.md
 .temp/

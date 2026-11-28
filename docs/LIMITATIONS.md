@@ -1,50 +1,34 @@
-# Known limitations (v0.1.0)
+# Known Limitations
 
-This release is **experimental**. The core engine is the most mature surface; adapters and history are useful but not “finance-grade” yet.
+This document outlines the technical scope and runtime constraints of the `0.1.x` release series.
 
-## Stability
+## Expression Language
 
-| Surface | Maturity | Notes |
-|---------|----------|--------|
-| `@eav/core` compile / dispatch / batch / rules | **Alpha → Beta** | Strong tests; expect occasional API polish |
-| Validation (`EavEngineWithValidation`, async) | **Alpha** | Expression + required/email solid; async needs real remote usage |
-| Collections / wildcards | **Alpha** | Works for invoice-style forms; sparse indices edge cases exist |
-| `EngineHistory` undo/redo | **Experimental** | Snapshot-based; best for value edits; structural undo is best-effort |
-| Schema migrations | **Experimental** | Helpers only — you author the migration functions |
-| `@eav/angular` | **Alpha** | Demo-proven; DI host requirements are strict |
-| `@eav/react` | **Prototype** | Hooks solid; UI kit is minimal unstyled |
+- **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
+- **Negative Indices:** Negative array indices are not supported.
+- **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
+- **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
 
-## Language / rules
+## State Export, Import, and History
 
-- No dynamic array indices in rules (use wildcards `items[*].x` for aggregates).
-- No negative indices.
-- Custom functions must be registered **before** `compile()` (registry freezes).
-- Comparison chains like `a > b > c` are rejected (non-associative).
+- **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
+- **Collection Rehydration:** Importing state expands collection items up to the highest index present in the snapshot and prunes indices absent from the snapshot, preserving sparse collection indices when needed.
+- **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs.
+- **Long-Term Persistence:** Persist the schema version alongside `exportState()`. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 
-## Engine / state
+## Numeric Precision
 
-- `importState` writes **non-rule** (editable) paths and restores or deletes unpopulated scalar fields; computed fields recompute.
-- Collection rehydrate grows indices up to the max present in state and prunes absent indices so sparse indices are preserved.
-- Full schema+graph snapshot is not versioned for long-term persistence — persist **schema version + `exportState()`**, migrate, recompile, import.
+- Arithmetic evaluation runs on JavaScript IEEE-754 double-precision numbers, post-processed by the field or engine `PrecisionPolicy` (`STANDARD`, `DECIMAL`, or `SCIENTIFIC` rounding). For exact integer currency math, store monetary values in minor units (cents) or apply explicit `ROUND(expr, 2)` rules.
 
-## Angular adapter
+## Angular Adapter (`@eav/angular`)
 
-- Projected `eav-field` / directives resolve DI from the **declaring parent**. Always `providers: provideEavForm()` on that host.
-- Two provider scopes ⇒ two engines (silent wrong totals). Prefer one host per form.
-- Field UI types beyond text/number/email/date/textarea/select/checkbox need custom components.
+- **Host Dependency Injection:** Projected `<eav-field>` and `<eav-collection>` elements resolve `EavEngineService` and `EavFormService` from their declaring parent component's injector. Always add `providers: provideEavForm()` to the host component that declares `<eav-form>`.
+- **Provider Scoping:** `EavEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<eav-form>` instances can coexist on the same page. Providing `provideEavForm()` at multiple nested levels inside the same form will create separate engine instances.
 
-## React adapter
+## React Adapter (`@eav/react`)
 
-- No design-system styling; bring your own CSS.
-- No collection table component yet — use core `appendItem` / `removeItem` + your UI.
+- **Unstyled Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup without a bundled CSS framework. Supply custom components via the `<EavForm renderers={...}>` prop or build custom inputs directly with `useEavEngine` and `useEavField`.
 
-## What we will not claim in 0.1
+## Reporting Issues
 
-- Semver-stable public API forever
-- Multi-user collab / CRDT forms
-- Visual schema builder
-- Certified decimal money arithmetic (precision modes exist; not a bank ledger)
-
-## Reporting issues
-
-https://github.com/abdebek/Eav/issues
+Report bugs or edge cases at [github.com/abdebek/Eav/issues](https://github.com/abdebek/Eav/issues).

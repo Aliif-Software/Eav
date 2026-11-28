@@ -1,7 +1,7 @@
 {
 	"name": "@eav/core",
 	"version": "0.1.0",
-	"description": "Experimental 0.1 — Entity-Attribute-Value computation engine for complex forms with reactive rule evaluation",
+	"description": "Deterministic rule and expression engine for schema-driven forms",
 	"main": "dist/index.js",
 	"module": "dist/index.mjs",
 	"types": "dist/index.d.ts",

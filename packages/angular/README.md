@@ -1,76 +1,75 @@
 # @eav/angular
 
-**Experimental 0.1.0** — Angular schema transform and form adapter for `@eav/core`.
+Angular reactive forms adapter, schema transform bindings, and extensible field registry for `@eav/core`.
 
-[Limitations](../../docs/LIMITATIONS.md) · [Demo](../../apps/angular/invoice-demo)
+[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/angular/invoice-demo)
 
-## Install
+## Installation
 
 ```bash
 pnpm add @eav/angular @eav/core
-# peers: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs
+# peerDependencies: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs
 ```
 
 ## Entrypoints
 
-| Import | Contents |
-|--------|----------|
-| `@eav/angular` | Schema transform re-exports (`SchemaTransform`, `NgEavSchema`) |
-| `@eav/angular/runtime` | Services, pluggable field registry (`provideEavFieldRenderers`), components, directives |
+| Import | Description |
+|--------|-------------|
+| `@eav/angular` | `SchemaTransform` and `NgEavSchema` types |
+| `@eav/angular/runtime` | Form services, `provideEavForm()`, `provideEavFieldRenderers()`, components, and directives |
 
-## Critical: dependency injection
+## Dependency Injection
 
-Projected content (`<eav-field>` inside `<eav-form>`) uses the **declaring parent's** injector — not the form component's providers.
-
-**Always** provide on the host that owns the fields:
+Projected `<eav-field>` and `<eav-collection>` components resolve services from their declaring host component's injector. Always add `provideEavForm()` to the host component's `providers`:
 
 ```typescript
-import { provideEavForm, EavFormComponent, EavFieldComponent } from '@eav/angular/runtime';
+import { Component } from '@angular/core';
+import { EavFieldComponent, EavFormComponent, provideEavForm } from '@eav/angular/runtime';
 
 @Component({
   standalone: true,
   imports: [EavFormComponent, EavFieldComponent],
-  providers: provideEavForm(), // required
+  providers: provideEavForm(),
   template: `
     <eav-form [schema]="schema">
       <eav-field fieldName="price" [field]="schema.fields['price']" />
     </eav-form>
   `,
 })
-export class PricePage {
-  schema = /* NgEavSchema */;
+export class PricePageComponent {
+  schema = {
+    version: '1.0',
+    fields: {
+      price: { value: 100, ui: { label: 'Price', component: 'number' as const } },
+    },
+  };
 }
 ```
 
-`EavEngineService` is **not** `providedIn: 'root'`. Multiple forms ⇒ multiple `provideEavForm()` hosts (or one shared host if intentional).
+`EavEngineService` is form-scoped rather than a root singleton so multiple `<eav-form>` components can render independently on the same page.
 
-## Schema transform
+## Custom Field Renderers
+
+Register custom Angular components for specific field types using `provideEavFieldRenderers`:
 
 ```typescript
-import { SchemaTransform } from '@eav/angular';
-
-const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
-  schemaRegistry: { LineItem: lineItemSchema }, // optional named collection refs
-}).transform(authoringSchema);
+@Component({
+  providers: [
+    ...provideEavForm(),
+    ...provideEavFieldRenderers({
+      currency: CustomCurrencyFieldComponent,
+    }),
+  ],
+  // ...
+})
 ```
 
-Preserves: values, rules, validations, **visibility**, precision, collections.
+## Components & Directives
 
-## Validation
-
-Form controls use **engine-backed** validators (same rules as `@eav/core`).  
-`value > 0` is strict; schema `message` strings surface in the field UI.
-
-## Components
-
-- `eav-form` — outputs `formReady`, `valueChange`, `statusChange`, `submitted`
-- `eav-field` — text / number / email / date / textarea / select / checkbox / computed
-- `eav-collection` — add/remove/paginate rows
-- `[eavVisibility]` — show/hide from engine visibility
-
-## Maturity
-
-Alpha: invoice demo is the reference. Expect API and styling churn before 1.0.
+- `eav-form` — Form host emitting `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-field` — Renders `text`, `number`, `email`, `date`, `textarea`, `select`, `checkbox`, and `computed` controls or delegates to registered custom renderers
+- `eav-collection` — Dynamic collection table with add, remove, clear, and pagination controls
+- `[eavVisibility]` — Toggles element visibility from engine visibility rules
 
 ## License
 

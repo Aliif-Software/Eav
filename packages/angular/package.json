@@ -1,7 +1,7 @@
 {
 	"name": "@eav/angular",
 	"version": "0.1.0",
-	"description": "Experimental 0.1 — Angular schema transform and adapter layer for EAV",
+	"description": "Angular reactive forms adapter and field registry for @eav/core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",

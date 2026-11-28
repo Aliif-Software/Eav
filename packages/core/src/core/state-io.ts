@@ -9,7 +9,7 @@ import type {
   ValueNode,
 } from './model';
 
-/** Pure: snapshot blackboard → portable state blob. */
+/** Build a serializable state snapshot from blackboard value and error nodes. */
 export function buildExportedState(
   snapshot: Readonly<Record<string, ValueNode>>,
   schemaVersion?: string,
@@ -30,7 +30,7 @@ export function buildExportedState(
   return state;
 }
 
-/** Pure: max collection index required per collection path from state keys. */
+/** Compute the maximum collection index referenced per collection path in an exported state. */
 export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string, number> {
   const needed = new Map<string, number>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
@@ -45,7 +45,7 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   return needed;
 }
 
-/** Pure: set of present indices per collection from state keys. */
+/** Collect the set of present indices per collection path from an exported state. */
 export function presentCollectionIndices(state: ExportedEngineState): Map<string, Set<number>> {
   const present = new Map<string, Set<number>>();
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
@@ -60,7 +60,7 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
   return present;
 }
 
-/** Pure: concrete indices currently materialised under a collection in schema. */
+/** List sorted concrete item indices currently materialized for a collection in the schema. */
 export function existingCollectionIndices(schema: EavSchema, collectionPath: string): number[] {
   const prefix = `${collectionPath}[`;
   const existing: number[] = [];
@@ -81,7 +81,7 @@ export interface ExplainInput {
   visible: boolean;
 }
 
-/** Pure: assemble a FieldExplanation from precomputed pieces. */
+/** Assemble a FieldExplanation object from field metadata, dependencies, and current state. */
 export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
   const { path, field, dependencies, dependents, node, visible } = input;
   const validations: FieldValidationRule[] = field?.validations
@@ -105,7 +105,7 @@ export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
   return explanation;
 }
 
-/** Pure: which compiled targets list `path` (or wildcard-equivalent) as a dependency. */
+/** Find compiled field paths that depend directly or via wildcard on the given path. */
 export function findDependents(
   path: string,
   compiled: Iterable<{ path: string; dependencies: string[] }>,
