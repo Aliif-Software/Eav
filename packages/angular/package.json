@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-angular",
-	"version": "0.1.0",
+	"version": "0.1.0-beta.0",
 	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
@@ -51,12 +51,12 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/abdebek/Eav.git"
+		"url": "https://github.com/aliif-software/Eav.git"
 	},
 	"bugs": {
-		"url": "https://github.com/abdebek/Eav/issues"
+		"url": "https://github.com/aliif-software/Eav/issues"
 	},
-	"homepage": "https://github.com/abdebek/Eav#readme",
+	"homepage": "https://github.com/aliif-software/Eav#readme",
 	"engines": {
 		"node": ">=20.0.0"
 	},

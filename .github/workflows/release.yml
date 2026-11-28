@@ -1,8 +1,9 @@
 name: Release
 
 # Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-beta.0).
-# Prerelease versions publish under the "next" dist-tag; stable versions under "latest".
+# Prerelease versions are staged under the "next" dist-tag; stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
+# Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
 
 on:
   push:
@@ -53,5 +54,5 @@ jobs:
             pnpm --filter "@aliifsoftware/eav-$package" pack --pack-destination "$RUNNER_TEMP/eav-pack" >/dev/null
           done
           for tarball in "$RUNNER_TEMP"/eav-pack/*.tgz; do
-            npm publish "$tarball" --access public --tag "$NPM_DIST_TAG"
+            npm stage publish "$tarball" --access public --tag "$NPM_DIST_TAG"
           done

@@ -32,4 +32,4 @@ This document outlines the technical scope and runtime constraints of the `0.1.x
 
 ## Reporting Issues
 
-Report bugs or edge cases at [github.com/abdebek/Eav/issues](https://github.com/abdebek/Eav/issues).
+Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).

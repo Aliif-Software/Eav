@@ -2,7 +2,7 @@
 
 Entity-Attribute-Value rule and computation engine for schema-driven forms.
 
-[![CI](https://github.com/abdebek/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/abdebek/Eav/actions/workflows/ci.yml)
+[![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
 
 EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through a deterministic dependency graph and an AST expression parser (no `eval` or `Function` constructor).
 

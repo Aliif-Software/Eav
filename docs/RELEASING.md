@@ -56,7 +56,9 @@ git push origin v0.1.0
 Pushing a `v*` tag triggers the GitHub Actions **Release** workflow, which:
 
 1. Runs `pnpm run check`
-2. Publishes `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react` to npm
+2. Stages `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react` on npm
+
+Each staged release is reviewed and approved by a maintainer on npmjs.com before it becomes public.
 
 ## Post-Release
 
