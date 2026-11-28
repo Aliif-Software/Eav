@@ -11,11 +11,8 @@ export interface EngineHistoryOptions {
 }
 
 /**
- * Undo/redo stack over `exportState` / `importState`. Attach after `compile()`; call `detach()` on
- * destroy.
- *
- * Limitations (v0.1): best for editable value changes. Structural collection undo is best-effort
- * via import rehydrate/prune — not a full audit log.
+ * Snapshot-based undo/redo stack over `exportState()` and `importState()`. Attach after calling
+ * `compile()`, and call `detach()` when disposing the form.
  */
 export class EngineHistory {
   private undoStack: ExportedEngineState[] = [];

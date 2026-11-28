@@ -7,141 +7,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- (none yet)
-
 ---
 
 ## [0.1.0] - 2026-07-30
 
-Release posture: **experimental**. See `docs/LIMITATIONS.md` and `docs/RELEASING.md`.
-
 ### Added
 
-#### Core Engine
-- **Ternary operator** (`?:`) support in rules and expressions
-- **Unary operators** `-` (negation) and `!` (logical NOT)
-- **Logical operators** `&&` and `||` with full precedence support
-- **Comparison operators** `>`, `<`, `>=`, `<=`, `==`, `!=` with non-associative guard
-- **Built-in functions**: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`, variadic `MIN`/`MAX`
-- **`explain(path)`** diagnostic API
-- **`exportState` / `importState`** (rehydrates collection structure for undo/history)
-- **`EngineHistory`** undo/redo stack
-- **`applyMigrations` / `renamePath` / `ensureDefault`** schema migration helpers
-- **`lintSchema`** static schema linter
-- **`collection-runtime`** / **`state-io`** helpers extracted from the engine
-- Compiled **visibility ASTs**; validation **`value` alias** and `email` rule
-- Honest release docs: `docs/LIMITATIONS.md`, `docs/RELEASING.md`, package maturity notes
+#### `@eav/core`
+- Ternary (`?:`), unary (`-`, `!`), logical (`&&`, `||`), and non-associative comparison (`>`, `<`, `>=`, `<=`, `==`, `!=`) operators in the expression parser and evaluator.
+- Built-in functions: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`, and variadic `MIN` / `MAX`.
+- `SchemaTransform` and `AuthoringSchema` in `@eav/core` so versioned authoring schemas (`{ version, fields }` with `ui` metadata and collection `schemaRef` entries) work across all framework adapters.
+- `EavPlugin` lifecycle hooks (`onCompile`, `beforeCommand`, `afterTransaction`) for middleware, logging, and command interception.
+- Pluggable named validators on `EavEngineWithValidation` via `registerValidator(name, fn)` alongside built-in `required` and `email` validators and the `value` expression alias.
+- Compiled visibility AST evaluation (`evaluateVisibility()`, `isFieldVisible(path)`).
+- `explain(path)` diagnostic inspection for field values, rules, dependencies, dependents, visibility, and validations.
+- `exportState()` and `importState()` with `schemaVersion` stamping and automatic collection index rehydration.
+- `EngineHistory` undo/redo snapshot manager.
+- `applyMigrations`, `renamePath`, and `ensureDefault` schema state migration helpers with automatic schema `defaultValue` seeding for newly added fields.
+- `lintSchema` static schema analysis.
 
-#### Angular (`@eav/angular`)
-- Form/field/collection components, visibility directive, Signals + OnPush
-- **`provideEavForm()`** form-scoped DI (not root singleton)
-- Engine-backed validators; schema transform preserves visibility + named collection refs
+#### `@eav/angular`
+- Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`) with standalone components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`) and declarative `EavVisibilityDirective`.
+- Recursive `<eav-node>` renderer and automatic full-schema rendering on `<eav-form [schema]="schema" />` based on node nesting `level`, `type` (`object`, `collection`, leaf controls, `computed`), and visibility rules.
+- `EavControlBase` and strongly typed default control components pre-seeded in `EavFieldRegistryService`, extensible or overridable via `provideEavFieldRenderers()`.
+- Reactive signal selectors and collection helpers on `EavEngineService` (`selectValue`, `selectNumber`, `selectString`, `collectionIndices`, `clearCollection`, `onStateChange`) and optional `[field]` schema auto-resolution on `<eav-field>` and `<eav-collection>`.
+- `provideEavForm()` form-scoped dependency injection factory for multi-form isolation.
+- Engine-backed Signal Form `validate()`, `hidden()`, `readonly()`, and `disabled()` rules that re-evaluate cross-field dependencies reactively on every engine state emission.
 
-#### React (`@eav/react`)
-- **`useEavEngine` / `useEavField`** hooks
-- Minimal UI kit: **`EavForm`**, **`EavField`**
+#### `@eav/react`
+- `useEavEngine` and `useEavField` hooks with `<StrictMode>`-safe listener retention and validation state exposure.
+- `<EavForm>` context provider supporting both flat `EavSchema` and versioned `AuthoringSchema` inputs.
+- Pluggable `renderers` map on `<EavForm>` and headless `<EavCollection>` render-prop component.
+- React 19 invoice demo application (`apps/react/invoice-demo`) sharing the same authoring schema as the Angular invoice demo (`apps/angular/invoice-demo`).
 
-#### Tooling
-- CI: typecheck, lint, format, tests, benchmarks, build, **Cypress e2e**
-- Release workflow on `v*` tags (npm publish when `NPM_TOKEN` is set)
-- Repository metadata → `https://github.com/abdebek/Eav`
+#### Tooling & CI
+- Dual CJS (`.js`) and ESM (`.mjs`) bundle output across `@eav/core`, `@eav/angular`, and `@eav/react`, verified by `scripts/verify-pack.mjs`.
+- GitHub Actions CI workflow enforcing typecheck, lint, formatting, unit tests, benchmarks, package builds, tarball verification, and Cypress E2E tests.
+- Tag-triggered release workflow for automated npm publishing.
 
 ### Fixed
-- Schema transform dropped visibility; Angular `value > N` used inclusive min
-- Angular package tests resolve `@eav/core` without pre-build
-- Form host no longer logs every state update
+- Preserved field `visibility` rules and named collection `schemaRef` definitions during `SchemaTransform`.
+- Removed unused inclusive-min fallback in Angular validation in favor of direct engine validation evaluation.
+- Removed orphaned collection item validation states when items are removed via `removeItem`.
+- Ensured `EavEngineWithValidation` updates validation state before notifying state subscribers.
 
 ---
 
 ## [0.0.1] - 2026-04-12
 
 ### Added
-
-#### Core Engine (M1)
-- `EavEngine` - Main computation engine with rule evaluation
-- `InMemoryBlackboard` - Immutable state storage with snapshots
-- `TransactionCoordinator` - ACID transaction semantics with rollback
-- `FunctionRegistry` - Built-in functions (ABS, MIN, MAX, ROUND)
-- Support for SET_VALUE, DELETE, RESET, PATCH_METADATA commands
-- Plugin architecture with lifecycle hooks
-
-#### Parser & Evaluator (M2)
-- Recursive descent parser with operator precedence
-- Full AST support for literals, identifiers, binary expressions, member access, function calls
-- Strict type checking with no implicit coercion
-- Comprehensive error codes for runtime errors
-
-#### Dependency Graph (M3)
-- Directed Acyclic Graph (DAG) for dependency tracking
-- Tarjan SCC algorithm for cycle detection
-- Topological sort for deterministic execution order
-- Wildcard expansion support for array operations
-
-#### Engine API & Precision (M4)
-- `dispatch()` - Single command execution
-- `batch()` - Atomic multi-command transactions
-- `subscribe()` - Reactive change notifications
-- `execute()` - Programmatic command batching
-- Precision policy with STANDARD/DECIMAL/SCIENTIFIC modes
-
-#### Angular Transform (M5)
-- `NgEavSchema` to `CoreEavSchema` transformation
-- Bidirectional path mapping (toCanonical, toAuthoring)
-- UI metadata separation
-
-#### Validation & Async Safety (M6)
-- `EavEngineWithValidation` - Extended engine with validation support
-- `AsyncValidationService` - Async validation with debounce and cancellation
-- AbortController integration for race condition prevention
-- Validation result channel separation
-
-#### E2E & Release Readiness (M7)
-- Comprehensive benchmark suite (14 performance tests)
-- Memory leak tests for subscription cleanup
-- Complex form scenarios with cascading calculations
-- Async validation end-to-end tests
-- Concurrent transaction handling tests
-
-### Technical Details
-
-- **TypeScript**: Strict mode with full type safety
-- **Testing**: 246 tests passing (100% coverage of implemented features)
-- **Performance**: Handles 1000+ field schemas within 500ms budget
-- **Security**: No eval() or Function constructor - pure AST-based parsing
-- **Transactions**: Atomic batch operations with full rollback support
-- **Async Safety**: Debounced validation with request cancellation
-
-### Architecture Principles
-
-1. **Framework-agnostic core** - No Angular/React dependencies in core
-2. **Deterministic execution** - Transaction-based with immutable snapshots
-3. **Type safety** - Full TypeScript strict mode compliance
-4. **Performance** - Static graph memoization, incremental edge updates
-5. **Extensibility** - Plugin architecture, function registry
-
-### Known Limitations (v0.1)
-
-- No ternary operator (`? :`) support
-- No comparison operators (`>`, `<`, `>=`, `<=`) in rules
-- No dynamic array indices in rules
-- No negative array indices
-- Wildcard expansion requires explicit array item paths
-
-### Migration Notes
-
-For users upgrading from earlier versions:
-- Schema format has stabilized - no breaking changes expected
-- Plugin API is now finalized
-- Async validation requires using `AsyncValidationService`
-
----
-
-## [0.1.0-alpha] - 2026-04-01
-
-### Added
-- Initial implementation of core engine
-- Basic parser and evaluator
-- Transaction support
-- Initial test suite
-
+- Initial `@eav/core` computation engine (`EavEngine`), `InMemoryBlackboard`, `TransactionCoordinator`, and `FunctionRegistry` (`ABS`, `MIN`, `MAX`, `ROUND`, `SUM`, `COUNT`, `AVG`, `IF`).
+- Recursive descent expression parser and AST evaluator with strict runtime type checking.
+- Dependency graph compiler with Tarjan strongly connected components cycle detection, topological execution ordering, and collection wildcard (`[*]`) expansion.
+- Transactional command execution (`dispatch`, `batch`, `execute`, `subscribe`) with `STANDARD`, `DECIMAL`, and `SCIENTIFIC` precision modes.
+- `EavEngineWithValidation` and `AsyncValidationService` with `AbortController` cancellation and debounce support.
+- Initial `@eav/angular` schema transformation and path mapping helpers.
+- Core unit test and 1,000-field benchmark suite.

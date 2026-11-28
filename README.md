@@ -1,37 +1,20 @@
 # EAV
 
-**Experimental 0.1.0** — Entity–Attribute–Value rule engine for complex forms.
-
-Framework-agnostic core with Angular and React adapters. Built for cascading calculations, collections, visibility, and validation without `eval`.
+Entity-Attribute-Value rule and computation engine for schema-driven forms.
 
 [![CI](https://github.com/abdebek/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/abdebek/Eav/actions/workflows/ci.yml)
 
-> **Not a 1.0.** Core is the product; adapters are evolving. Read [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) before production use.
-
-## Why this exists
-
-Dynamic forms usually grow into spaghetti: ad-hoc formulas, partial recompute, framework lock-in. EAV keeps:
-
-- **Deterministic recompute** via a dependency graph + transactions
-- **Portable rules** as a small expression language (AST, not `eval`)
-- **Adapters** that do not pollute the core
+EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through a deterministic dependency graph and an AST expression parser (no `eval` or `Function` constructor).
 
 ## Packages
 
-| Package | Role | Maturity |
-|---------|------|----------|
-| [`@eav/core`](./packages/core) | Engine, parser, graph, validation, history, migrations | Alpha / strongest |
-| [`@eav/angular`](./packages/angular) | Schema transform + form components | Alpha |
-| [`@eav/react`](./packages/react) | Hooks + minimal UI | Prototype |
+| Package | Description |
+|---------|-------------|
+| [`@eav/core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
+| [`@eav/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
+| [`@eav/react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`), `<EavForm>` context, pluggable field `renderers`, and headless `<EavCollection>` |
 
-**Repo:** [github.com/abdebek/Eav](https://github.com/abdebek/Eav) · **Version:** `0.1.0`
-
-## Quick start (core)
-
-```bash
-pnpm install
-pnpm --filter @eav/core test
-```
+## Quick Start (`@eav/core`)
 
 ```typescript
 import { EavEngine } from '@eav/core';
@@ -45,29 +28,53 @@ engine.compile({
 
 engine.subscribe((cs) => console.log(cs.changes));
 engine.dispatch({ type: 'SET_VALUE', path: 'qty', payload: 5, origin: 'USER' });
-// total → 500
+// cs.changes.total === 500
 ```
 
-Custom functions must be registered **before** `compile()`.
+Custom functions must be registered before calling `compile()`.
 
-## Angular demo
+## Angular Usage & Demo
 
 ```bash
 pnpm run demo:angular
 # http://localhost:4200
 ```
 
-Shows collections, computed totals, conditional discount visibility, validation, finalize history.
-
-**DI:** projected fields need the host to provide services:
+`<eav-form [schema]="schema" />` automatically renders the entire schema hierarchy (nested object sections by depth level, collection tables, computed displays, conditional visibility, and validation errors). For custom page layouts, project `<eav-node path="..." />` or `<eav-field fieldName="..." />` inside `<eav-form>` and provide `provideEavForm()` on the host component:
 
 ```typescript
-providers: provideEavForm()
+import { Component } from '@angular/core';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@eav/angular/runtime';
+
+@Component({
+  standalone: true,
+  imports: [EavFormComponent, EavNodeComponent],
+  providers: provideEavForm(),
+  template: `
+    <!-- Auto-render the full schema tree: -->
+    <eav-form [schema]="schema" />
+
+    <!-- Or arrange specific schema nodes in a custom layout: -->
+    <eav-form [schema]="schema">
+      <eav-node path="price" />
+      <eav-node path="total" />
+    </eav-form>
+  `,
+})
+export class InvoiceComponent {
+  schema = {
+    version: '1.0',
+    fields: {
+      price: { type: 'number' as const, value: 100, ui: { label: 'Price' } },
+      total: { type: 'computed' as const, rule: 'price * 2', ui: { label: 'Total' } },
+    },
+  };
+}
 ```
 
-See [`packages/angular/README.md`](./packages/angular/README.md).
+See [`packages/angular/README.md`](./packages/angular/README.md) for `EavEngineService` signal selectors (`selectNumber`, `selectString`, `selectValue`) and custom renderer registration via `provideEavFieldRenderers()`.
 
-## React demo & minimal usage
+## React Usage & Demo
 
 ```bash
 pnpm run demo:react
@@ -75,58 +82,49 @@ pnpm run demo:react
 ```
 
 ```tsx
-import { EavForm, EavField } from '@eav/react';
+import { EavField, EavForm } from '@eav/react';
 
-<EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
-  <EavField path="price" type="number" label="Price" />
-  <EavField path="total" type="computed" label="Total" />
-</EavForm>
+export function PriceForm() {
+  return (
+    <EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
+      <EavField path="price" type="number" label="Price" />
+      <EavField path="total" type="computed" label="Total" />
+    </EavForm>
+  );
+}
 ```
 
-## Monorepo commands
+See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, and custom `renderers`.
+
+## Workspace Scripts
 
 ```bash
-pnpm run demo:angular # start Angular 22 invoice demo on :4200
-pnpm run demo:react   # start React 19 invoice demo on :4201
-pnpm run check        # typecheck + lint + format + test + benchmark + build + verify:pack
-pnpm run test
-pnpm run benchmark    # latency budgets — fail on regression
-pnpm run build
+pnpm run demo:angular # Start Angular invoice demo on :4200
+pnpm run demo:react   # Start React invoice demo on :4201
+pnpm run check        # Run typecheck, lint, format:check, tests, benchmarks, build, and verify:pack
+pnpm run test         # Run unit tests across all packages
+pnpm run benchmark    # Run @eav/core performance benchmarks
+pnpm run build        # Build all packages and demo apps
 ```
 
-## Architecture
+## Repository Layout
 
 ```
-apps/angular/invoice-demo     Angular 22 invoice demo
-apps/react/invoice-demo       React 19 invoice demo (with EngineHistory undo/redo)
-packages/angular              Angular reactive form adapter & field registry
-packages/react                React hooks, form context, renderer registry & UI
-packages/core                 Framework-agnostic rule engine & schema transform
+apps/angular/invoice-demo     Angular invoice demo application
+apps/react/invoice-demo       React invoice demo application
+packages/core                 Framework-agnostic rule engine and schema transform
+packages/angular              Angular Signal Forms adapter and field registry
+packages/react                React hooks, form context, and headless primitives
 ```
 
-## Docs
+## Documentation
 
-| Doc | Contents |
-|-----|----------|
-| [API.md](./API.md) | Public API reference |
-| [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) | What 0.1 does *not* promise |
-| [docs/RELEASING.md](./docs/RELEASING.md) | Tag + npm publish |
-| [CHANGELOG.md](./CHANGELOG.md) | Version history |
-| [STYLE_GUIDE.md](./STYLE_GUIDE.md) | Contribution style |
-
-## Status of this release
-
-**Ship as experimental 0.1.0** for early adopters and feedback.
-
-Do **not** treat as a certified ledger, multiplayer CRDT form, or stable forever API.
-
-The bar we *do* meet:
-
-- Strong automated tests and CI (unit + benchmarks + build; e2e on PR)
-- No `eval` / `Function` constructor for rules
-- Clear monorepo boundaries
-- Documented limitations
+- [API Reference](./API.md)
+- [Known Limitations](./docs/LIMITATIONS.md)
+- [Release Guide](./docs/RELEASING.md)
+- [Changelog](./CHANGELOG.md)
+- [Style Guide](./STYLE_GUIDE.md)
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT - see [LICENSE](./LICENSE).

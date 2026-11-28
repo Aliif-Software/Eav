@@ -1,22 +1,22 @@
 # @eav/react
 
-**Experimental 0.1.0** — React hooks and a minimal UI kit for `@eav/core`.
+React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@eav/core`.
 
-[Limitations](../../docs/LIMITATIONS.md)
+[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/react/invoice-demo)
 
-## Install
+## Installation
 
 ```bash
 pnpm add @eav/react @eav/core
-# peer: react >= 18
+# peerDependencies: react (^18.0.0 || ^19.0.0)
 ```
 
-## Hooks
+## Hooks (`useEavEngine` & `useEavField`)
 
 ```tsx
 import { useEavEngine, useEavField } from '@eav/react';
 
-function Form() {
+export function PriceCalculator() {
   const eav = useEavEngine({
     price: { value: 100 },
     qty: { value: 1 },
@@ -34,12 +34,12 @@ function Form() {
 }
 ```
 
-## Minimal UI & Pluggable Renderers
+## Components & Pluggable Renderers
 
 ```tsx
-import { EavForm, EavField, EavCollection } from '@eav/react';
+import { EavCollection, EavField, EavForm } from '@eav/react';
 
-function App() {
+export function App() {
   return (
     <EavForm
       schema={{ price: { value: 10 }, qty: { value: 1 }, total: { rule: 'price * qty' } }}
@@ -54,11 +54,9 @@ function App() {
 }
 ```
 
-`<EavForm>` accepts either a flat `EavSchema` or a versioned `AuthoringSchema`, provides context so `<EavField>` and `<EavCollection>` do not require prop-drilling `engine={eav}`, and accepts a `renderers` map to plug in custom design-system components by field type or `ui.component`.
-
-## Maturity
-
-**Prototype.** Prefer `@eav/core` + your own components for serious apps; use this package to spike.
+- `<EavForm>` accepts either a flat `EavSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
+- `<EavField>` and `<EavCollection>` automatically consume the nearest `<EavForm>` context (or an explicit `engine` prop).
+- Pass `renderers={{ number: MyNumberInput }}` to `<EavForm>` to override built-in field inputs with your own design-system components.
 
 ## License
 

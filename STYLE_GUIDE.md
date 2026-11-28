@@ -1,8 +1,8 @@
 # Style Guide
 
-This guide captures the project-level style for contributors who do not need the
-full `.agents/skills` context. Formatting rules live in `FORMATTING.md`; this
-document focuses on readable, maintainable TypeScript.
+This guide outlines the TypeScript conventions used across the EAV monorepo.
+Formatting rules are configured in `.oxfmtrc.json` and documented in
+`FORMATTING.md`.
 
 ## Core Principles
 

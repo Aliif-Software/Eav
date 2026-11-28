@@ -1,12 +1,10 @@
 import { Component, ChangeDetectionStrategy, computed, inject, input, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { ReactiveFormsModule, FormGroup } from '@angular/forms';
 import type { EngineValue } from '@eav/core';
 
-import { ARRAY_INDEX_REGEX } from '../constants';
+import { EavFieldType } from '../constants';
 import { NgEavField, NgEavSchema } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
-import { EavFormService } from '../services/eav-form.service';
+import { EavFormService, EavSignalForm } from '../services/eav-form.service';
 import { EavFieldComponent } from './eav-field.component';
 
 interface CollectionItem {
@@ -16,10 +14,10 @@ interface CollectionItem {
 @Component({
   selector: 'eav-collection',
   standalone: true,
-  imports: [ReactiveFormsModule, EavFieldComponent],
+  imports: [EavFieldComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (field() && collectionPath()) {
+    @if (resolvedField()) {
       <div>
         <div class="flex items-center justify-between mb-4">
           <ng-content select="[slot='title']"></ng-content>
@@ -70,7 +68,6 @@ interface CollectionItem {
                       <td class="px-3 py-2 align-middle min-w-[140px]">
                         <eav-field
                           [fieldName]="getItemFieldPath(item.engineIndex, key)"
-                          [field]="getItemField(key)!"
                           [hideLabel]="true"
                         />
                       </td>
@@ -162,34 +159,26 @@ interface CollectionItem {
   `,
 })
 export class EavCollectionComponent {
-  readonly field = input.required<NgEavField>();
+  readonly field = input<NgEavField | undefined>(undefined);
   readonly collectionPath = input.required<string>();
-  readonly form = input<FormGroup | undefined>(undefined);
+  readonly form = input<EavSignalForm | undefined>(undefined);
 
   private readonly engineService = inject(EavEngineService);
   private readonly formService = inject(EavFormService);
 
-  private readonly engineState = toSignal(this.engineService.state$, { initialValue: {} });
-
   readonly pageSize = 5;
   readonly currentPage = signal(0);
 
-  readonly items = computed<CollectionItem[]>(() => {
-    const state = this.engineState();
-    const prefix = this.collectionPath();
-    const indices = new Set<number>();
+  /** Explicit input wins; otherwise resolve the collection from the authoring schema. */
+  readonly resolvedField = computed(
+    () => this.field() ?? this.formService.resolveField(this.collectionPath()),
+  );
 
-    Object.keys(state).forEach((path) => {
-      if (path.startsWith(`${prefix}[`)) {
-        const match = path.match(ARRAY_INDEX_REGEX);
-        if (match?.[1]) indices.add(parseInt(match[1], 10));
-      }
-    });
-
-    return Array.from(indices)
-      .sort((a, b) => b - a)
-      .map((idx) => ({ engineIndex: idx }));
-  });
+  readonly items = computed<CollectionItem[]>(() =>
+    this.engineService
+      .collectionIndices(this.collectionPath())
+      .map((engineIndex) => ({ engineIndex })),
+  );
 
   readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
 
@@ -214,31 +203,9 @@ export class EavCollectionComponent {
   });
 
   private resolveItemSchema(): NgEavSchema | undefined {
-    const direct = this.field().collection?.itemSchema;
-    if (direct && typeof direct === 'object') {
-      return direct;
-    }
-
-    const uiSchema = this.formService.getUiSchema();
-    if (!uiSchema) return undefined;
-
-    const normalizedPath = this.collectionPath().replace(/\[\d+\]/g, '');
-    const parts = normalizedPath.split('.');
-    let current: NgEavField | undefined;
-    let currentFields: Record<string, NgEavField> | undefined = uiSchema.fields;
-
-    for (const part of parts) {
-      if (!currentFields) return undefined;
-      current = currentFields[part];
-      if (!current) return undefined;
-      if (current.collection?.itemSchema && typeof current.collection.itemSchema === 'object') {
-        currentFields = current.collection.itemSchema.fields;
-      } else {
-        currentFields = current.fields;
-      }
-    }
-
-    const resolved = current?.collection?.itemSchema;
+    const direct = this.resolvedField()?.collection?.itemSchema;
+    if (direct && typeof direct === 'object') return direct;
+    const resolved = this.formService.resolveField(this.collectionPath())?.collection?.itemSchema;
     return resolved && typeof resolved === 'object' ? resolved : undefined;
   }
 
@@ -246,11 +213,19 @@ export class EavCollectionComponent {
     const schema = this.resolveItemSchema();
     const defaults: Record<string, EngineValue> = {};
     if (schema) {
-      Object.entries(schema.fields).forEach(([key, f]) => {
-        defaults[key] = (f.value ?? '') as EngineValue;
-      });
+      for (const [key, field] of Object.entries(schema.fields)) {
+        if (field.rule) continue;
+        defaults[key] = this.defaultItemValue(field);
+      }
     }
     this.engineService.appendItem(this.collectionPath(), defaults);
+  }
+
+  private defaultItemValue(field: NgEavField): EngineValue {
+    if (field.value !== undefined) return field.value as EngineValue;
+    if (field.type === EavFieldType.Number) return null;
+    if (field.type === EavFieldType.Checkbox) return false;
+    return '';
   }
 
   removeItem(index: number): void {
@@ -259,12 +234,7 @@ export class EavCollectionComponent {
   }
 
   clearAll(): void {
-    const indices = this.items()
-      .map((item) => item.engineIndex)
-      .sort((a, b) => b - a);
-    for (const index of indices) {
-      this.engineService.removeItem(this.collectionPath(), index);
-    }
+    this.engineService.clearCollection(this.collectionPath());
     this.clampCurrentPage();
   }
 

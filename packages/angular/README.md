@@ -1,76 +1,99 @@
 # @eav/angular
 
-**Experimental 0.1.0** — Angular schema transform and form adapter for `@eav/core`.
+Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@eav/core`.
 
-[Limitations](../../docs/LIMITATIONS.md) · [Demo](../../apps/angular/invoice-demo)
+[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/angular/invoice-demo)
 
-## Install
+## Installation
 
 ```bash
 pnpm add @eav/angular @eav/core
-# peers: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs
+# peerDependencies: @angular/core @angular/common @angular/forms @angular/platform-browser rxjs (^22.0.0)
 ```
 
 ## Entrypoints
 
-| Import | Contents |
-|--------|----------|
-| `@eav/angular` | Schema transform re-exports (`SchemaTransform`, `NgEavSchema`) |
-| `@eav/angular/runtime` | Services, pluggable field registry (`provideEavFieldRenderers`), components, directives |
+| Import | Description |
+|--------|-------------|
+| `@eav/angular` | `SchemaTransform` and `NgEavSchema` types |
+| `@eav/angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
 
-## Critical: dependency injection
+## Automatic & Custom Layout Rendering
 
-Projected content (`<eav-field>` inside `<eav-form>`) uses the **declaring parent's** injector — not the form component's providers.
+Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
-**Always** provide on the host that owns the fields:
+- **Automatic full-tree rendering:** `<eav-form [schema]="schema" />` automatically renders every root field, nested `object` group, dynamic `collection` table, and `computed` field via `<eav-node>`.
+- **Custom layout projection:** Project `<eav-node path="..." />`, `<eav-field fieldName="..." />`, or `<eav-collection collectionPath="..." />` inside `<eav-form [schema]="schema">...</eav-form>`. The `[field]` input is optional — when omitted, it is resolved automatically from the schema.
 
 ```typescript
-import { provideEavForm, EavFormComponent, EavFieldComponent } from '@eav/angular/runtime';
+import { Component } from '@angular/core';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@eav/angular/runtime';
 
 @Component({
   standalone: true,
-  imports: [EavFormComponent, EavFieldComponent],
-  providers: provideEavForm(), // required
+  imports: [EavFormComponent, EavNodeComponent],
+  providers: provideEavForm(),
   template: `
     <eav-form [schema]="schema">
-      <eav-field fieldName="price" [field]="schema.fields['price']" />
+      <div class="grid grid-cols-2 gap-4">
+        <eav-node path="price" />
+        <eav-node path="total" />
+      </div>
     </eav-form>
   `,
 })
-export class PricePage {
-  schema = /* NgEavSchema */;
+export class PricePageComponent {
+  schema = {
+    version: '1.0',
+    fields: {
+      price: { type: 'number' as const, value: 100, ui: { label: 'Price' } },
+      total: { type: 'computed' as const, rule: 'price * 2', ui: { label: 'Total' } },
+    },
+  };
 }
 ```
 
-`EavEngineService` is **not** `providedIn: 'root'`. Multiple forms ⇒ multiple `provideEavForm()` hosts (or one shared host if intentional).
+`EavEngineService` and `EavFormService` are form-scoped rather than root singletons so multiple `<eav-form>` components can render independently on the same page.
 
-## Schema transform
+## Engine Selectors
+
+`EavEngineService` exposes reactive signal selectors and collection helpers so components do not need to inspect blackboard nodes or parse paths manually:
 
 ```typescript
-import { SchemaTransform } from '@eav/angular';
+readonly subtotal = this.engineService.selectNumber('subtotal');
+readonly customer = this.engineService.selectString('customerName');
+readonly discount = this.engineService.selectValue('discountAmount');
+readonly items = computed(() => this.engineService.collectionIndices('items'));
 
-const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
-  schemaRegistry: { LineItem: lineItemSchema }, // optional named collection refs
-}).transform(authoringSchema);
+this.engineService.clearCollection('items');
 ```
 
-Preserves: values, rules, validations, **visibility**, precision, collections.
+`selectValue`, `selectNumber`, and `selectString` accept a path string, a `Signal<string>`, or a lazy getter `() => string`. Use `onStateChange(fn)` for lightweight imperative notifications (returns an unsubscribe function).
 
-## Validation
+## Custom Field Renderers
 
-Form controls use **engine-backed** validators (same rules as `@eav/core`).  
-`value > 0` is strict; schema `message` strings surface in the field UI.
+`EavFieldRegistryService` comes pre-seeded with built-in strongly-typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`). Override any built-in type or register custom control components (extending `EavControlBase`) via `provideEavFieldRenderers`:
 
-## Components
+```typescript
+@Component({
+  providers: [
+    ...provideEavForm(),
+    ...provideEavFieldRenderers({
+      currency: CustomCurrencyFieldComponent,
+    }),
+  ],
+  // ...
+})
+```
 
-- `eav-form` — outputs `formReady`, `valueChange`, `statusChange`, `submitted`
-- `eav-field` — text / number / email / date / textarea / select / checkbox / computed
-- `eav-collection` — add/remove/paginate rows
-- `[eavVisibility]` — show/hide from engine visibility
+## Components & Directives
 
-## Maturity
-
-Alpha: invoice demo is the reference. Expect API and styling churn before 1.0.
+- `eav-form` — Signal Form host (`FormRoot`); auto-renders the schema tree by default and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node` — Recursive schema node renderer that dispatches by depth `level`, `type` (`object`, `collection`, leaf field), and engine `visibility` rule
+- `eav-field` — Resolves the field control from `EavFieldRegistryService` and wraps it in `<eav-field-shell>`
+- `eav-field-shell` — Shared field presentation wrapper handling labels, required indicators, hints, and validation error alerts
+- `eav-collection` — Dynamic collection table with add, remove, batched clear, and pagination controls
+- `[eavVisibility]` — Declarative host-binding visibility directive for arbitrary DOM elements
 
 ## License
 

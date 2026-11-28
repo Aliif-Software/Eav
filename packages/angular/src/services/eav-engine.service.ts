@@ -1,46 +1,59 @@
-import { Injectable, OnDestroy, Provider } from '@angular/core';
+import { Injectable, OnDestroy, Provider, Signal, computed, signal } from '@angular/core';
 import {
-  EavEngineWithValidation,
-  EavSchema,
-  AuthoringSchema,
-  CompileOptions,
-  SchemaTransformOptions,
-  CustomValidatorFn,
-  EavPlugin,
-  ChangeSet,
   ActionCommand,
-  IBlackboard,
+  AuthoringSchema,
+  ChangeSet,
+  CommandType,
+  CompileOptions,
+  CustomValidatorFn,
+  EavEngineWithValidation,
+  EavPlugin,
+  EavSchema,
   EngineValue,
-  ValidationResult,
   ExportedEngineState,
   FieldExplanation,
+  IBlackboard,
+  SchemaTransformOptions,
+  ValidationResult,
 } from '@eav/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 
+/** A literal engine path, a path signal, or a lazy path getter. */
+export type EavPathSource = string | Signal<string> | (() => string);
+
 /**
- * Injectable service wrapping the EAV engine for Angular. Not providedIn root — scope per form host
- * via `providers: [EavEngineService]` or `provideEavEngine()`.
+ * Injectable service wrapping the EAV engine for Angular with Signal and Observable state streams.
+ * Scope per form host via `providers: provideEavForm()` or `provideEavEngine()`.
  */
 @Injectable()
 export class EavEngineService implements OnDestroy {
   private engine: EavEngineWithValidation | null = null;
-  private stateSubject = new BehaviorSubject<Record<string, unknown>>({});
-  private destroy$ = new Subject<void>();
-  private validationSubject = new BehaviorSubject<ValidationResult[]>([]);
+  private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
+  private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
+  private readonly changeSubject = new Subject<ChangeSet>();
+  private readonly stateListeners = new Set<() => void>();
   private unsubValidation: (() => void) | null = null;
 
+  /** Signal of the current engine blackboard snapshot */
+  public readonly state = signal<Record<string, unknown>>({});
+
+  /** Signal of the current validation results */
+  public readonly validations = signal<ValidationResult[]>([]);
+
+  /** Monotonically increasing signal version bumped on every state/validation update */
+  public readonly version = signal(0);
+
   /** Observable of the current form state */
-  public state$ = this.stateSubject.asObservable();
+  public readonly state$ = this.stateSubject.asObservable();
 
   /** Observable of change sets from the engine */
-  private changeSubject = new Subject<ChangeSet>();
-  public changes$ = this.changeSubject.asObservable();
+  public readonly changes$ = this.changeSubject.asObservable();
 
   /** Observable of validation results after each mutation */
-  public validations$ = this.validationSubject.asObservable();
+  public readonly validations$ = this.validationSubject.asObservable();
 
-  private pendingValidators = new Map<string, CustomValidatorFn>();
-  private pendingPlugins: EavPlugin[] = [];
+  private readonly pendingValidators = new Map<string, CustomValidatorFn>();
+  private readonly pendingPlugins: EavPlugin[] = [];
 
   /** Register a named custom validator (can be called before or after compile). */
   public registerValidator(name: string, validate: CustomValidatorFn): void {
@@ -59,53 +72,45 @@ export class EavEngineService implements OnDestroy {
     schema: EavSchema | AuthoringSchema,
     options?: CompileOptions & SchemaTransformOptions,
   ): void {
-    if (this.engine) {
-      this.unsubValidation?.();
-      this.engine.destroy();
-    }
+    this.disposeCurrentEngine();
 
-    this.engine = new EavEngineWithValidation();
+    const engine = new EavEngineWithValidation();
     for (const [name, fn] of this.pendingValidators) {
-      this.engine.registerValidator(name, fn);
+      engine.registerValidator(name, fn);
     }
     for (const plugin of this.pendingPlugins) {
-      this.engine.registerPlugin(plugin);
+      engine.registerPlugin(plugin);
     }
-    this.engine.compile(schema, options);
+    engine.compile(schema, options);
 
-    this.engine.subscribe((changeSet: ChangeSet) => {
+    engine.subscribe((changeSet: ChangeSet) => {
       this.changeSubject.next(changeSet);
       this.updateState();
     });
 
-    this.unsubValidation = this.engine.subscribeToValidations((results) => {
+    this.unsubValidation = engine.subscribeToValidations((results) => {
+      this.validations.set(results);
       this.validationSubject.next(results);
     });
 
-    // Initial validation pass
-    this.validationSubject.next(this.engine.validateAll());
+    this.engine = engine;
+
+    const initialValidations = engine.validateAll();
+    this.validations.set(initialValidations);
+    this.validationSubject.next(initialValidations);
     this.updateState();
   }
 
   public getBlackboard(): IBlackboard | null {
-    if (!this.engine) {
-      return null;
-    }
-    return this.engine.getBlackboard();
+    return this.engine?.getBlackboard() ?? null;
   }
 
   public getState(): Record<string, unknown> {
-    if (!this.engine) {
-      return {};
-    }
-    return this.engine.getBlackboard().snapshot();
+    return this.engine?.getBlackboard().snapshot() ?? {};
   }
 
   public getSchema(): EavSchema {
-    if (!this.engine) {
-      return {};
-    }
-    return this.engine.getSchema();
+    return this.engine?.getSchema() ?? {};
   }
 
   public getSchemaVersion(): string | undefined {
@@ -113,22 +118,66 @@ export class EavEngineService implements OnDestroy {
   }
 
   public getValue(path: string): unknown {
-    const state = this.getState();
-    const node = state[path];
-    if (node && typeof node === 'object' && 'kind' in node) {
-      const nodeObj = node as { kind: string; value?: unknown };
-      if (nodeObj.kind === 'value') {
-        return nodeObj.value;
-      }
+    const node = this.state()[path] as { kind?: string; value?: unknown } | undefined;
+    if (node?.kind !== 'value') return undefined;
+    return node.value;
+  }
+
+  /** Reactive selector for a raw engine value. */
+  public selectValue(path: EavPathSource): Signal<EngineValue | undefined> {
+    return computed(() => this.getValue(this.readPath(path)) as EngineValue | undefined);
+  }
+
+  /** Reactive selector for a numeric engine value with a fallback. */
+  public selectNumber(path: EavPathSource, fallback = 0): Signal<number> {
+    return computed(() => {
+      const value = this.getValue(this.readPath(path));
+      return typeof value === 'number' ? value : fallback;
+    });
+  }
+
+  /** Reactive selector for a string engine value with a fallback. */
+  public selectString(path: EavPathSource, fallback = ''): Signal<string> {
+    return computed(() => {
+      const value = this.getValue(this.readPath(path));
+      return value === undefined || value === null ? fallback : String(value);
+    });
+  }
+
+  /**
+   * Indices present in a collection, highest first (matching engine removal order). Reads the
+   * reactive state snapshot, so callers can wrap it in `computed()`.
+   */
+  public collectionIndices(collectionPath: string): number[] {
+    const prefix = `${collectionPath}[`;
+    const indices = new Set<number>();
+    for (const path of Object.keys(this.state())) {
+      if (!path.startsWith(prefix)) continue;
+      const match = path.slice(prefix.length).match(/^(\d+)\]/);
+      if (match?.[1]) indices.add(Number(match[1]));
     }
-    return undefined;
+    return Array.from(indices).sort((a, b) => b - a);
+  }
+
+  /** Remove every item of a collection in one engine transaction. */
+  public clearCollection(collectionPath: string): void {
+    const indices = this.collectionIndices(collectionPath);
+    if (indices.length === 0) return;
+    this.batch((dispatch) => {
+      for (const index of indices) {
+        dispatch({ type: CommandType.RemoveItem, path: collectionPath, index });
+      }
+    });
+  }
+
+  /** Register a lightweight state-change callback and return its unsubscribe function. */
+  public onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
   }
 
   public dispatch(command: ActionCommand): void {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    this.engine.dispatch(command);
+    this.requireEngine().dispatch(command);
   }
 
   public setValue(path: string, value: EngineValue): void {
@@ -141,55 +190,37 @@ export class EavEngineService implements OnDestroy {
   }
 
   public batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): void {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    this.engine.batch(fn);
+    this.requireEngine().batch(fn);
   }
 
   public isCompiled(): boolean {
-    return this.engine !== null && this.engine.isCompiled();
+    return Boolean(this.engine?.isCompiled());
   }
 
   public appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): void {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    this.engine.appendItem(collectionPath, overrides);
+    this.requireEngine().appendItem(collectionPath, overrides);
   }
 
   public removeItem(collectionPath: string, index: number): void {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    this.engine.removeItem(collectionPath, index);
+    this.requireEngine().removeItem(collectionPath, index);
   }
 
   public evaluateVisibility(): Record<string, boolean> {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    return this.engine.evaluateVisibility();
+    return this.requireEngine().evaluateVisibility();
   }
 
   public isFieldVisible(path: string): boolean {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    const engineWithVis = this.engine as EavEngineWithValidation & {
+    const engine = this.requireEngine() as EavEngineWithValidation & {
       isFieldVisible?: (fieldPath: string) => boolean;
     };
-    if (typeof engineWithVis.isFieldVisible === 'function') {
-      return engineWithVis.isFieldVisible(path);
+    if (typeof engine.isFieldVisible === 'function') {
+      return engine.isFieldVisible(path);
     }
-    return this.engine.evaluateVisibility()[path] !== false;
+    return engine.evaluateVisibility()[path] !== false;
   }
 
   public validateAll(): ValidationResult[] {
-    if (!this.engine) {
-      return [];
-    }
-    return this.engine.validateAll();
+    return this.engine?.validateAll() ?? [];
   }
 
   public validateField(path: string): ValidationResult | undefined {
@@ -204,20 +235,15 @@ export class EavEngineService implements OnDestroy {
   }
 
   public explain(path: string): FieldExplanation | null {
-    if (!this.engine) return null;
-    return this.engine.explain(path);
+    return this.engine?.explain(path) ?? null;
   }
 
   public exportState(): ExportedEngineState | null {
-    if (!this.engine) return null;
-    return this.engine.exportState();
+    return this.engine?.exportState() ?? null;
   }
 
   public importState(state: ExportedEngineState): void {
-    if (!this.engine) {
-      throw new Error('Engine not compiled. Call compile() first.');
-    }
-    this.engine.importState(state);
+    this.requireEngine().importState(state);
   }
 
   /** Underlying engine for advanced integrations (read-only access preferred). */
@@ -225,17 +251,38 @@ export class EavEngineService implements OnDestroy {
     return this.engine;
   }
 
+  private readPath(path: EavPathSource): string {
+    return typeof path === 'string' ? path : path();
+  }
+
+  private requireEngine(): EavEngineWithValidation {
+    if (!this.engine) {
+      throw new Error('Engine not compiled. Call compile() first.');
+    }
+    return this.engine;
+  }
+
+  private disposeCurrentEngine(): void {
+    if (!this.engine) return;
+    this.unsubValidation?.();
+    this.unsubValidation = null;
+    this.engine.destroy();
+    this.engine = null;
+  }
+
   private updateState(): void {
-    this.stateSubject.next(this.getState());
+    const nextSnapshot = this.getState();
+    this.state.set(nextSnapshot);
+    this.version.update((v) => v + 1);
+    this.stateSubject.next(nextSnapshot);
+    for (const listener of this.stateListeners) {
+      listener();
+    }
   }
 
   ngOnDestroy(): void {
-    this.unsubValidation?.();
-    this.destroy$.next();
-    this.destroy$.complete();
-    if (this.engine) {
-      this.engine.destroy();
-    }
+    this.stateListeners.clear();
+    this.disposeCurrentEngine();
   }
 }
 

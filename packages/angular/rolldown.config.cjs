@@ -27,6 +27,7 @@ module.exports = {
     '@angular/core/rxjs-interop',
     '@angular/common',
     '@angular/forms',
+    '@angular/forms/signals',
     '@angular/platform-browser',
     'rxjs',
     'rxjs/operators',

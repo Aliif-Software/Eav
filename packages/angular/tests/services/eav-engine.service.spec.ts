@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { signal } from '@angular/core';
 import { ChangeSet, EavSchema, ExportedEngineState, ValidationResult } from '@eav/core';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
@@ -216,6 +217,57 @@ describe('EavEngineService', () => {
 
     formA.ngOnDestroy();
     formB.ngOnDestroy();
+  });
+
+  it('should expose reactive selectValue/selectNumber/selectString selectors', () => {
+    service.compile({ count: { value: 2 }, label: { value: 'Acme' } });
+
+    const count = service.selectNumber('count', -1);
+    const label = service.selectString('label', 'fallback');
+    const raw = service.selectValue('count');
+
+    expect(count()).toBe(2);
+    expect(label()).toBe('Acme');
+    expect(raw()).toBe(2);
+
+    service.setValue('count', 7);
+    service.setValue('label', 'New');
+
+    expect(count()).toBe(7);
+    expect(label()).toBe('New');
+    expect(raw()).toBe(7);
+    expect(service.selectNumber('absent', 3)()).toBe(3);
+    expect(service.selectString('absent', 'fallback')()).toBe('fallback');
+
+    const path = signal('count');
+    expect(service.selectNumber(path)()).toBe(7);
+    path.set('absent');
+    expect(service.selectNumber(path)()).toBe(0);
+  });
+
+  it('should list collection indices and clear a collection', () => {
+    service.compile({ items: { collection: { itemSchema: { name: { value: '' } } } } });
+    for (let i = 0; i < 3; i++) {
+      service.appendItem('items', { name: `Item ${i}` });
+    }
+
+    expect(service.collectionIndices('items')).toEqual([2, 1, 0]);
+    service.clearCollection('items');
+    expect(service.collectionIndices('items')).toEqual([]);
+    expect(service.getValue('items[0].name')).toBeUndefined();
+  });
+
+  it('should notify state-change callbacks and support unsubscribe', () => {
+    let calls = 0;
+    const unsubscribe = service.onStateChange(() => calls++);
+
+    service.compile({ a: { value: 1 } });
+    service.setValue('a', 2);
+    expect(calls).toBe(2);
+
+    unsubscribe();
+    service.setValue('a', 3);
+    expect(calls).toBe(2);
   });
 
   it('should return provider definitions from provideEavEngine', () => {

@@ -1,27 +1,32 @@
 # Releasing
 
-## Version policy (0.x)
+## Version Policy (`0.x`)
 
-- **0.1.x** — experimental. Breaking changes allowed with changelog notes.
-- Prefer patch bumps for fixes; minor for features until 1.0.
+Packages in this monorepo are versioned together:
 
-Packages are versioned together today: `@eav/core`, `@eav/angular`, `@eav/react`.
+- `@eav/core`
+- `@eav/angular`
+- `@eav/react`
 
-## Pre-flight
+During `0.x` development, use patch increments for bug fixes and minor increments for new features or breaking changes documented in `CHANGELOG.md`.
+
+## Pre-Release Checklist
+
+Run the full verification suite from the workspace root:
 
 ```bash
 pnpm install
 pnpm run check
 ```
 
-Confirm:
+Verify that:
 
-- [ ] `CHANGELOG.md` has the release section filled
-- [ ] package versions match (e.g. `0.1.0`)
-- [ ] `docs/LIMITATIONS.md` still honest
-- [ ] CI green on the merge commit
+- [ ] `CHANGELOG.md` includes an entry for the target version
+- [ ] `version` fields match across `packages/core/package.json`, `packages/angular/package.json`, and `packages/react/package.json`
+- [ ] `docs/LIMITATIONS.md` and `API.md` reflect any public API changes
+- [ ] CI passes on the target commit
 
-## Tag + publish
+## Tagging and Publishing
 
 ```bash
 git checkout main
@@ -30,24 +35,12 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-GitHub Actions **Release** workflow:
+Pushing a `v*` tag triggers the GitHub Actions **Release** workflow, which:
 
-1. Runs full `pnpm check`
-2. Publishes to npm **only if** repository secret `NPM_TOKEN` is set
+1. Runs `pnpm run check`
+2. Publishes `@eav/core`, `@eav/angular`, and `@eav/react` to npm if the repository secret `NPM_TOKEN` is configured
 
-Without `NPM_TOKEN`, the tag still marks the release; publish is skipped.
+## Post-Release
 
-## npm org
-
-Packages publish as public scopes:
-
-- `@eav/core`
-- `@eav/angular`
-- `@eav/react`
-
-Ensure the npm account can publish the `@eav` scope (or rename scope before first publish if the org is unavailable).
-
-## After release
-
-1. Create a GitHub Release from the tag; paste changelog section.
-2. Open `## [Unreleased]` again in `CHANGELOG.md` on `main`.
+1. Create a GitHub Release from the pushed tag using the corresponding section from `CHANGELOG.md`.
+2. Ensure an empty `## [Unreleased]` section remains at the top of `CHANGELOG.md`.

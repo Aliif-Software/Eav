@@ -1,28 +1,28 @@
 # @eav/core
 
-**Experimental 0.1.0** — Framework-agnostic EAV computation engine for reactive forms.
+Framework-agnostic EAV rule and expression engine for schema-driven forms.
 
-[Limitations](../../docs/LIMITATIONS.md) · [API](../../API.md) · [Releasing](../../docs/RELEASING.md)
+[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Release Guide](../../docs/RELEASING.md)
 
-## Install
+## Installation
 
 ```bash
 pnpm add @eav/core
 ```
 
-## What you get
+## Features
 
-- Schema compile with cycle detection (Tarjan)
-- Expression language: arithmetic, comparisons, logical, ternary, functions
-- Transactional `dispatch` / `batch` / `execute` with rollback
-- Dependency graph + incremental recompute
-- Collections with wildcard aggregates (`SUM(items[*].lineTotal)`)
-- Validation (`EavEngineWithValidation`, async helpers)
-- `explain`, `exportState` / `importState`
-- `EngineHistory` (undo/redo), `applyMigrations` helpers
-- `lintSchema` static analysis
+- Deterministic schema compilation with Tarjan cycle detection
+- AST expression parser and evaluator (arithmetic, comparisons, logical, ternary, and custom functions without `eval`)
+- Transactional `dispatch`, `batch`, and `execute` commands with rollback on error
+- Incremental dependency-graph recomputation and wildcard collection aggregates (`SUM(items[*].lineTotal)`)
+- Versioned `AuthoringSchema` transformation via `SchemaTransform`
+- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`)
+- `explain(path)` introspection, `exportState()` / `importState()`, `EngineHistory` undo/redo, and `applyMigrations` state migration helpers
+- `EavPlugin` lifecycle hooks (`init`, `onCompile`, `beforeCommand`, `afterTransaction`, `onDestroy`)
+- `lintSchema` static schema linter
 
-## Minimal example
+## Quick Start
 
 ```typescript
 import { EavEngine, EngineHistory } from '@eav/core';
@@ -38,41 +38,38 @@ const history = new EngineHistory(engine);
 history.attach();
 
 engine.dispatch({ type: 'SET_VALUE', path: 'n', payload: 10, origin: 'USER' });
-history.undo(); // n back to 21
+history.undo(); // restores n to 21 and out to 42
 ```
 
 ## Validation
 
-Prefer `EavEngineWithValidation` when schema carries `validations`:
+Use `EavEngineWithValidation` when your schema includes `validations`:
 
 ```typescript
 import { EavEngineWithValidation } from '@eav/core';
 
 const engine = new EavEngineWithValidation();
+engine.registerValidator('even', (val) => typeof val === 'number' && val % 2 === 0);
+
 engine.compile({
   qty: {
-    value: 0,
-    validations: [{ rule: 'value > 0', message: 'Must be greater than zero' }],
+    value: 3,
+    validations: [
+      { rule: 'value > 0', message: 'Must be greater than zero' },
+      { rule: 'even', message: 'Must be an even number' },
+    ],
   },
 });
-engine.validateField('qty'); // invalid at 0
+
+const result = engine.validateField('qty');
 ```
 
-Rules may use the field path or the `value` alias. Built-ins: `required`, `email`.
+Validation rules can reference the field's path, the `value` alias, built-in validators (`required`, `email`), or custom validators registered via `registerValidator()`.
 
-## Persistence pattern
+## State Persistence & Migrations
 
-1. Persist your **schema version** + authoring schema.
-2. Persist `engine.exportState()`.
-3. On load: compile current schema → `applyMigrations(...)` if needed → `importState`.
-
-## Custom functions
-
-Register **before** `compile()`. Registry freezes at compile time.
-
-## Maturity
-
-This package is the strongest part of the monorepo. Still **0.x**: APIs may change with changelog entries. See limitations doc before critical production use.
+1. Persist your schema version alongside `engine.exportState()`.
+2. On load, compile the target schema, run `applyMigrations(savedState, steps, targetVersion, targetSchema)` if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
 
 ## License
 

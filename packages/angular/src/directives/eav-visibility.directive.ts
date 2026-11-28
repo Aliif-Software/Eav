@@ -1,45 +1,37 @@
-import { Directive, input, inject, DestroyRef, effect, ElementRef, Renderer2 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Directive, computed, inject, input } from '@angular/core';
 
 import { EavEngineService } from '../services/eav-engine.service';
 
 /**
- * Attribute directive that conditionally shows/hides elements based on EAV engine visibility rules.
- * Usage: <div [eavVisibility]="'Discount'">...</div>
+ * Attribute directive that conditionally shows/hides elements based on EAV engine visibility rules
+ * using declarative host bindings and computed signals (no imperative effect() or Renderer2).
+ *
+ * Usage: `<div [eavVisibility]="'discountRate'">...</div>`
  */
 @Directive({
   selector: '[eavVisibility]',
   standalone: true,
+  host: {
+    '[style.display]': 'displayStyle()',
+    '[attr.aria-hidden]': 'ariaHidden()',
+  },
 })
 export class EavVisibilityDirective {
   readonly fieldPath = input.required<string>({ alias: 'eavVisibility' });
 
-  private readonly el = inject(ElementRef);
-  private readonly renderer = inject(Renderer2);
   private readonly engineService = inject(EavEngineService);
-  private readonly destroyRef = inject(DestroyRef);
 
-  constructor() {
-    let currentPath: string | undefined;
-
-    effect(() => {
-      currentPath = this.fieldPath();
-      this.updateVisibility(currentPath);
-    });
-
-    this.engineService.state$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      if (currentPath !== undefined) {
-        this.updateVisibility(currentPath);
-      }
-    });
-  }
-
-  private updateVisibility(path: string): void {
+  readonly isVisible = computed<boolean>(() => {
+    const path = this.fieldPath();
+    this.engineService.version();
+    if (!this.engineService.isCompiled()) return true;
     try {
-      const shouldShow = this.engineService.isFieldVisible(path);
-      this.renderer.setStyle(this.el.nativeElement, 'display', shouldShow ? '' : 'none');
+      return this.engineService.isFieldVisible(path);
     } catch {
-      this.renderer.setStyle(this.el.nativeElement, 'display', '');
+      return true;
     }
-  }
+  });
+
+  readonly displayStyle = computed<string | null>(() => (this.isVisible() ? null : 'none'));
+  readonly ariaHidden = computed<string | null>(() => (this.isVisible() ? null : 'true'));
 }

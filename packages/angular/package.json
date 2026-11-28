@@ -1,7 +1,7 @@
 {
 	"name": "@eav/angular",
 	"version": "0.1.0",
-	"description": "Experimental 0.1 — Angular schema transform and adapter layer for EAV",
+	"description": "Angular Signal Forms adapter and field registry for @eav/core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -41,6 +41,8 @@
 	"keywords": [
 		"eav",
 		"angular",
+		"signals",
+		"signal-forms",
 		"forms",
 		"schema-transform",
 		"adapter"
@@ -62,10 +64,10 @@
 		"@eav/core": "workspace:*"
 	},
 	"peerDependencies": {
-		"@angular/common": "^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
-		"@angular/core": "^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
-		"@angular/forms": "^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
-		"@angular/platform-browser": "^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0",
+		"@angular/common": "^22.0.0",
+		"@angular/core": "^22.0.0",
+		"@angular/forms": "^22.0.0",
+		"@angular/platform-browser": "^22.0.0",
 		"rxjs": "^7.8.0"
 	},
 	"devDependencies": {

@@ -1,7 +1,7 @@
 {
 	"name": "@eav/react",
 	"version": "0.1.0",
-	"description": "Experimental 0.1 — React hooks and minimal UI components for @eav/core",
+	"description": "React hooks, form context, and headless field primitives for @eav/core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -34,6 +34,7 @@
 		"forms",
 		"rules-engine"
 	],
+	"author": "EAV-Engine Contributors",
 	"license": "MIT",
 	"dependencies": {
 		"@eav/core": "workspace:*"

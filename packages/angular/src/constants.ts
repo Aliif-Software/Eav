@@ -11,6 +11,8 @@ export enum EavFieldType {
   Textarea = 'textarea',
   Checkbox = 'checkbox',
   Radio = 'radio',
+  Object = 'object',
+  Collection = 'collection',
 }
 
 export enum EavValidationRule {
