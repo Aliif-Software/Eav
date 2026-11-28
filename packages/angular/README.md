@@ -70,6 +70,8 @@ this.engineService.clearCollection('items');
 
 `selectValue`, `selectNumber`, and `selectString` accept a path string, a `Signal<string>`, or a lazy getter `() => string`. Use `onStateChange(fn)` for lightweight imperative notifications (returns an unsubscribe function).
 
+Visibility rules require an explicit `onHide` policy. Hidden paths are skipped by validation in both Core and the Signal Forms adapter. Use `requiredTrue` for consent checkboxes because `required` accepts `false`.
+
 ## Custom Field Renderers
 
 `EavFieldRegistryService` comes pre-seeded with built-in strongly-typed Signal Form controls (`text`, `email`, `date`, `number`, `textarea`, `select`, `checkbox`, `radio`, `computed`). Override any built-in type or register custom control components (extending `EavControlBase`) via `provideEavFieldRenderers`:

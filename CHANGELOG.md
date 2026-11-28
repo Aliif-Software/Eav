@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Packages now publish under the `@aliifsoftware` scope as `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react`.
 
+### Added
+
+- Discriminated `FunctionArity` and `FunctionDefinition` types with exported const objects for names, modes, and arity kinds.
+- Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`. String and date helpers `LEN`, `TRIM`, `MATCH`, `DATE_DIFF`, and `TODAY`.
+- Fixed point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter`.
+- Explicit `onHide` policies, hidden field validation skip, and visibility dependencies in the engine graph.
+- `getValidationSummary()` with async validation support, and `onValidSubmit` and `onInvalidSubmit` on `<EavForm>`.
+- Ancestor row scopes with `$parent` and `$index` bindings.
+- Exported `@aliifsoftware/eav-react/styles.css` with `--eav-*` design tokens.
+
+### Breaking
+
+- `registerFunction` now takes `(name, arity, evaluate)` only.
+- `ROUND` requires two arguments.
+- `EavPlugin` uses `ReadonlyEngineView`, `deriveCommands`, and a required `name`. `beforeCommand` and `EngineContext` are removed.
+- `<EavForm>` no longer accepts `onSubmit`. Use `onValidSubmit` and optional `onInvalidSubmit`.
+- `visibility` rules require `onHide`.
+- Numeric inputs commit `null` when cleared. Arithmetic on `null` uses `EVAL_NULL_OPERAND` instead of implicit conversion.
+
 ---
 
 ## [0.1.0] - 2026-07-30

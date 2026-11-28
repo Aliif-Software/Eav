@@ -86,7 +86,10 @@ import { EavField, EavForm } from '@aliifsoftware/eav-react';
 
 export function PriceForm() {
   return (
-    <EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
+    <EavForm
+      schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}
+      onValidSubmit={(eav) => console.log(eav.exportState())}
+    >
       <EavField path="price" type="number" label="Price" />
       <EavField path="total" type="computed" label="Total" />
     </EavForm>
@@ -94,7 +97,9 @@ export function PriceForm() {
 }
 ```
 
-See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, and custom `renderers`.
+See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and the optional `@aliifsoftware/eav-react/styles.css` export.
+
+Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 
 ## Workspace Scripts
 

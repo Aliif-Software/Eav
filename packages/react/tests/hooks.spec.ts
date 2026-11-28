@@ -670,4 +670,33 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
     harness.unmount();
   });
+
+  it('lists collection items appended after mount', () => {
+    const harness = mountHook(() => {
+      const eav = useEavEngine({
+        items: {
+          collection: {
+            itemSchema: {
+              name: { value: '' },
+            },
+          },
+        },
+      });
+      const tree = EavCollection({
+        engine: eav,
+        path: 'items',
+        children: (api) => ({ type: 'section', props: { indices: api.indices } }) as never,
+      });
+      return { eav, tree };
+    });
+
+    harness.result.eav.appendItem('items', { name: 'A' });
+    harness.result.eav.appendItem('items', { name: 'B' });
+    harness.rerender();
+
+    const section = findVNode(harness.result.tree, (node) => node.type === 'section');
+    expect(section?.props.indices).toEqual([0, 1]);
+
+    harness.unmount();
+  });
 });

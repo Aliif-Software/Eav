@@ -89,6 +89,7 @@ export function useEavEngine(
   const lastOptionsRef = useRef<(CompileOptions & SchemaTransformOptions) | undefined>(options);
   const uiSchemaRef = useRef<AuthoringSchema | undefined>(undefined);
   const snapshotRef = useRef<EngineSnapshot | null>(null);
+  const lastPublishedChangeSetRef = useRef<ChangeSet | null>(null);
 
   if (!engineRef.current) {
     const engine = new EavEngineWithValidation();
@@ -121,18 +122,27 @@ export function useEavEngine(
       : { ...EMPTY_SNAPSHOT };
   }
 
+  const publishSnapshot = useCallback(
+    (changeSet: ChangeSet) => {
+      if (changeSet === lastPublishedChangeSetRef.current) return;
+      lastPublishedChangeSetRef.current = changeSet;
+      bumpEngineVersion(engine, changeSet);
+      snapshotRef.current = {
+        version: getEngineSnapshot(engine),
+        changeSet,
+        validations: engine.validateAll(),
+      };
+    },
+    [engine],
+  );
+
   const subscribe = useCallback(
     (onStoreChange: () => void) =>
       engine.subscribe((changeSet) => {
-        bumpEngineVersion(engine, changeSet);
-        snapshotRef.current = {
-          version: getEngineSnapshot(engine),
-          changeSet,
-          validations: engine.validateAll(),
-        };
+        publishSnapshot(changeSet);
         onStoreChange();
       }),
-    [engine],
+    [engine, publishSnapshot],
   );
 
   const getSnapshot = useCallback(() => snapshotRef.current as EngineSnapshot, [engine]);
@@ -205,33 +215,62 @@ export function useEavEngine(
     [],
   );
 
-  const dispatch = useCallback((command: ActionCommand) => engine.dispatch(command), [engine]);
+  const dispatch = useCallback(
+    (command: ActionCommand) => {
+      const changeSet = engine.dispatch(command);
+      publishSnapshot(changeSet);
+      return changeSet;
+    },
+    [engine, publishSnapshot],
+  );
 
   const setValue = useCallback(
     (path: string, value: EngineValue) => {
-      engine.dispatch({ type: 'SET_VALUE', path, payload: value, origin: 'USER' });
+      const changeSet = engine.dispatch({
+        type: 'SET_VALUE',
+        path,
+        payload: value,
+        origin: 'USER',
+      });
+      publishSnapshot(changeSet);
     },
-    [engine],
+    [engine, publishSnapshot],
   );
 
   const batch = useCallback(
-    (fn: (dispatch: (cmd: ActionCommand) => void) => void) => engine.batch(fn),
-    [engine],
+    (fn: (dispatch: (cmd: ActionCommand) => void) => void) => {
+      const changeSet = engine.batch(fn);
+      publishSnapshot(changeSet);
+      return changeSet;
+    },
+    [engine, publishSnapshot],
   );
 
   const appendItem = useCallback(
-    (path: string, overrides?: Record<string, EngineValue>) => engine.appendItem(path, overrides),
-    [engine],
+    (path: string, overrides?: Record<string, EngineValue>) => {
+      const changeSet = engine.appendItem(path, overrides);
+      publishSnapshot(changeSet);
+      return changeSet;
+    },
+    [engine, publishSnapshot],
   );
 
   const removeItem = useCallback(
-    (path: string, index: number) => engine.removeItem(path, index),
-    [engine],
+    (path: string, index: number) => {
+      const changeSet = engine.removeItem(path, index);
+      publishSnapshot(changeSet);
+      return changeSet;
+    },
+    [engine, publishSnapshot],
   );
 
   const importState = useCallback(
-    (state: ExportedEngineState) => engine.importState(state),
-    [engine],
+    (state: ExportedEngineState) => {
+      const changeSet = engine.importState(state);
+      publishSnapshot(changeSet);
+      return changeSet;
+    },
+    [engine, publishSnapshot],
   );
 
   const getValue = useCallback(

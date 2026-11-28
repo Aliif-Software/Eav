@@ -238,10 +238,10 @@ pnpm run demo:react   # http://localhost:4201`,
           'lintSchema(schema): static checks for empty rules, syntax errors, and unknown dependencies.',
           'getSchema() and getSchemaVersion(): inspect what was compiled.',
         ],
-        code: `import { EavEngine, lintSchema } from '@aliifsoftware/eav-core';
+        code: `import { ArityKind, EavEngine, lintSchema } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
-engine.registerFunction('DOUBLE', (value) => Number(value) * 2);
+engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([value]) => Number(value) * 2);
 engine.compile(schema, { schemaVersion: '1.0' });
 
 lintSchema(schema); // { ok: boolean, issues: [...] }`,
@@ -511,17 +511,17 @@ yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next`,
       {
         title: 'Form setup',
         paragraphs: [
-          'EavForm compiles the schema, creates one engine, and shares it through context. Use the render-prop form when the layout needs engine state, or pass children when it does not.',
+          'EavForm compiles the schema, creates one engine, and shares it through context. It renders the form element and calls onValidSubmit only after validation succeeds. Use onInvalidSubmit to inspect field errors.',
         ],
         code: `import { EavField, EavForm } from '@aliifsoftware/eav-react';
 
-<EavForm schema={invoiceSchema}>
-  {(eav) => (
-    <form onSubmit={eav.validations.every((v) => v.valid) ? save : undefined}>
-      <EavField path="customerName" />
-      <button type="submit">Save</button>
-    </form>
-  )}
+<EavForm
+  schema={invoiceSchema}
+  onValidSubmit={(eav) => save(eav.exportState())}
+  onInvalidSubmit={(_eav, summary) => console.log(summary.errorsByPath)}
+>
+  <EavField path="customerName" />
+  <button type="submit">Save</button>
 </EavForm>`,
       },
       {

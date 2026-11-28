@@ -8,17 +8,24 @@ This document outlines the technical scope and runtime constraints of the `0.1.x
 - **Negative Indices:** Negative array indices are not supported.
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
+- **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
+- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
 
 ## State Export, Import, and History
 
 - **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
 - **Collection Rehydration:** Importing state expands collection items up to the highest index present in the snapshot and prunes indices absent from the snapshot, preserving sparse collection indices when needed.
-- **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs.
+- **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs. After a schema version change, call `history.migrate()` with an explicit policy. Undo and redo reject snapshots whose version differs from the compiled schema.
 - **Long-Term Persistence:** Persist the schema version alongside `exportState()`. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
 
 ## Numeric Precision
 
-- Arithmetic evaluation runs on JavaScript IEEE-754 double-precision numbers, post-processed by the field or engine `PrecisionPolicy` (`STANDARD`, `DECIMAL`, or `SCIENTIFIC` rounding). For exact integer currency math, store monetary values in minor units (cents) or apply explicit `ROUND(expr, 2)` rules.
+- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+
+## Plugins
+
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+- `deriveCommands` runs inside the transaction and stops after 10 passes with `MAX_DERIVATION_PASSES_EXCEEDED`.
 
 ## Angular Adapter (`@aliifsoftware/eav-angular`)
 
@@ -28,7 +35,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.x
 
 ## React Adapter (`@aliifsoftware/eav-react`)
 
-- **Unstyled Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup without a bundled CSS framework. Supply custom components via the `<EavForm renderers={...}>` prop or build custom inputs directly with `useEavEngine` and `useEavField`.
+- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code does not ship inline color literals.
 
 ## Reporting Issues
 

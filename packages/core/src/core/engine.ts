@@ -420,9 +420,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   protected recomputeCollectionDependents(collectionPath: string): void {
     const prefix = `${collectionPath}[`;
+    const wildcardPrefix = `${collectionPath.replace(/\[\d+\]/g, '[*]')}[*].`;
     const affectedPaths: string[] = [];
     for (const [targetPath, compiled] of this.compiledFields) {
-      if (compiled.ruleAST?.ok && compiled.dependencies.some((dep) => dep.startsWith(prefix))) {
+      if (
+        compiled.ruleAST?.ok &&
+        compiled.dependencies.some(
+          (dep) => dep.startsWith(prefix) || dep.startsWith(wildcardPrefix),
+        )
+      ) {
         affectedPaths.push(targetPath);
       }
     }
