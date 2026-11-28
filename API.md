@@ -199,12 +199,12 @@ interface EavPlugin {
 
 ## `@aliifsoftware/eav-angular`
 
-Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`).
+Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`).
 
 ### Entrypoints
 
-- `@aliifsoftware/eav-angular` — Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -270,12 +270,12 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
 ### Components & Directives
 
-- `eav-form` — Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
-- `eav-node` — Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
-- `eav-field` — Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
-- `eav-field-shell` — Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
-- `eav-collection` — Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
-- `[eavVisibility]` — Declarative host-binding visibility directive driven by engine visibility rules
+- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
+- `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
+- `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
+- `eav-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `[eavVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
 
 ---
 

@@ -1,10 +1,10 @@
 /**
- * Invoice Demo — Visual Regression Tests
+ * Invoice Demo: Visual Regression Tests
  *
  * Verifies UI structure, styling, and content without image snapshots. Tests check CSS classes,
  * computed styles, DOM structure, and text content.
  */
-describe('Invoice Demo — Visual', () => {
+describe('Invoice Demo: Visual', () => {
   beforeEach(() => {
     cy.visit('/');
   });
@@ -168,7 +168,7 @@ describe('Invoice Demo — Visual', () => {
       cy.contains('button', 'Finalize Invoice').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
-      // Delete the invalid item — error should disappear automatically.
+      // Delete the invalid item: error should disappear automatically.
       cy.get('tbody tr').first().find('button[title="Remove"]').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });
@@ -178,7 +178,7 @@ describe('Invoice Demo — Visual', () => {
       cy.contains('button', 'Finalize Invoice').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
-      // Fix the field — error should disappear without clicking Finalize again.
+      // Fix the field: error should disappear without clicking Finalize again.
       cy.get('[data-cy="customerName-input"]').type('Fixed').blur();
       cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });

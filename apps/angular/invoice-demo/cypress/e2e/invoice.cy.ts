@@ -1,5 +1,5 @@
 /**
- * Invoice Demo — E2E Tests
+ * Invoice Demo: E2E Tests
  *
  * Runs against a live dev server at http://localhost:4200. All selectors use [data-cy] attributes
  * for resilience to style/class changes.

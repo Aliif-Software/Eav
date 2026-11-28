@@ -73,7 +73,7 @@ function lookupUiField(
 
 /**
  * Thin React hook around EavEngineWithValidation. Supports both flat EavSchema and versioned
- * AuthoringSchema. One engine instance per hook call — place at form root.
+ * AuthoringSchema. One engine instance per hook call: place at form root.
  */
 export function useEavEngine(
   initialSchema?: EavSchema | AuthoringSchema,
