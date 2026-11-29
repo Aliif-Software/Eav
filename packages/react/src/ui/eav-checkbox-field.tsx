@@ -59,7 +59,7 @@ export function EavCheckboxField({
         {required ? <RequiredMark /> : null}
       </span>
       {hasError && error ? (
-        <span id={errorId} role="alert" style={{ color: 'var(--color-danger)', fontSize: 12 }}>
+        <span id={errorId} role="alert" style={{ color: 'var(--eav-color-danger)', fontSize: 12 }}>
           {error}
         </span>
       ) : null}

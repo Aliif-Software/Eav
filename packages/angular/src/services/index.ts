@@ -1,4 +1,5 @@
 export { EavEngineService, provideEavEngine } from './eav-engine.service';
+export { EavHistoryService } from './eav-history.service';
 export type { EavPathSource } from './eav-engine.service';
 export { EavFormService, provideEavForm } from './eav-form.service';
 export {

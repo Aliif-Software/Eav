@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
-import { AstNodeType } from '../src/constants';
+import { AstNodeType, ErrorCode } from '../src/constants';
 import { ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
@@ -253,7 +253,7 @@ describe('Evaluator', () => {
     });
 
     it('should call ROUND', () => {
-      const parseResult = parser.parse('ROUND(3.7)');
+      const parseResult = parser.parse('ROUND(3.7, 0)');
 
       if (parseResult.ok) {
         const evalResult = evaluator.evaluate(parseResult.node, {});
@@ -601,7 +601,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENT');
         }
       }
     });
@@ -732,6 +732,94 @@ describe('Evaluator', () => {
         expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
         expect(result.error.message).toBe('Unknown operator: ^^');
       }
+    });
+  });
+
+  describe('strict evaluation contracts', () => {
+    const evaluateExpression = (expression: string, context: Record<string, ValueNode> = {}) => {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, context);
+    };
+
+    it('fails closed on Object.prototype identifiers', () => {
+      for (const name of ['toString', 'constructor', '__proto__']) {
+        const result = evaluator.evaluate({ type: AstNodeType.Identifier, name }, {});
+        expect(result.ok).toBe(false);
+      }
+    });
+
+    it('evaluates IF lazily', () => {
+      expect(evaluateExpression('IF(false, 1 / 0, 0)')).toEqual({ ok: true, value: 0 });
+    });
+
+    it('evaluates COALESCE lazily and skips null', () => {
+      expect(evaluateExpression('COALESCE(null, 2, 1 / 0)')).toEqual({ ok: true, value: 2 });
+      expect(evaluateExpression('IS_NULL(null)')).toEqual({ ok: true, value: true });
+    });
+
+    it('reports null operands with a distinct error code', () => {
+      const result = evaluateExpression('1 + null');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalNullOperand);
+    });
+
+    it('fails on non-finite results at every node boundary', () => {
+      const result = evaluateExpression('POWER(10, 1000)');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalNumericOverflow);
+    });
+
+    it('defines empty aggregate results', () => {
+      expect(evaluateExpression('SUM(null)')).toEqual({ ok: true, value: 0 });
+      expect(evaluateExpression('AVG(null)')).toEqual({ ok: true, value: null });
+    });
+
+    it('rejects arguments that do not match arity', () => {
+      const result = evaluateExpression('ROUND(1.5)');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
+    });
+
+    it('normalizes negative zero from ROUND', () => {
+      const result = evaluateExpression('ROUND(-0.1, 0)');
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(Object.is(result.value, 0)).toBe(true);
+    });
+
+    it('evaluates filtered aggregates with an item binding', () => {
+      const context = { values: { kind: 'value', value: [1, 2, 3] } } as Record<string, ValueNode>;
+      expect(evaluateExpression('SUM_IF(values, $item > 1, $item * 2)', context)).toEqual({
+        ok: true,
+        value: 10,
+      });
+      expect(evaluateExpression('COUNT_IF(values, $item > 1)', context)).toEqual({
+        ok: true,
+        value: 2,
+      });
+      expect(evaluateExpression('ANY(values, $item > 2)', context)).toEqual({
+        ok: true,
+        value: true,
+      });
+      expect(evaluateExpression('ALL(values, $item > 0)', context)).toEqual({
+        ok: true,
+        value: true,
+      });
+    });
+
+    it('evaluates string and date helpers', () => {
+      expect(evaluateExpression("LEN('abc')")).toEqual({ ok: true, value: 3 });
+      expect(evaluateExpression("TRIM('  a  ')")).toEqual({ ok: true, value: 'a' });
+      expect(evaluateExpression("MATCH('abc', 'b+')")).toEqual({ ok: true, value: true });
+      expect(evaluateExpression("DATE_DIFF('2024-01-02', '2024-01-01')")).toEqual({
+        ok: true,
+        value: 1,
+      });
+      expect(evaluateExpression("DATE_DIFF('2024-01-02garbage', '2024-01-01')").ok).toBe(false);
+      expect(evaluateExpression("DATE_DIFF('2024-02-31', '2024-01-01')").ok).toBe(false);
+      const today = evaluateExpression('TODAY()');
+      expect(today.ok).toBe(true);
+      if (today.ok) expect(String(today.value)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
   });
 });

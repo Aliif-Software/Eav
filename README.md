@@ -12,7 +12,7 @@ EAV evaluates cascading calculations, collection aggregates, conditional visibil
 |---------|-------------|
 | [`@aliifsoftware/eav-core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
 | [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
-| [`@aliifsoftware/eav-react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`), `<EavForm>` context, pluggable field `renderers`, and headless `<EavCollection>` |
+| [`@aliifsoftware/eav-react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`, `useEavHistory`), `<EavForm>` context, recursive `<EavNode>`, pluggable field `renderers`, and headless `<EavCollection>` |
 
 ## Quick Start (`@aliifsoftware/eav-core`)
 
@@ -86,7 +86,10 @@ import { EavField, EavForm } from '@aliifsoftware/eav-react';
 
 export function PriceForm() {
   return (
-    <EavForm schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}>
+    <EavForm
+      schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}
+      onValidSubmit={(eav) => console.log(eav.exportState())}
+    >
       <EavField path="price" type="number" label="Price" />
       <EavField path="total" type="computed" label="Total" />
     </EavForm>
@@ -94,7 +97,9 @@ export function PriceForm() {
 }
 ```
 
-See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, and custom `renderers`.
+See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and the optional `@aliifsoftware/eav-react/styles.css` export.
+
+Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 
 ## Workspace Scripts
 

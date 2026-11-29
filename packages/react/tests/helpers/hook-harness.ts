@@ -194,8 +194,20 @@ export function findVNode(
   if (!isVNode(root)) return null;
   if (predicate(root)) return root;
   if (typeof root.type === 'function') {
-    const rendered = (root.type as (props: Record<string, unknown>) => unknown)(root.props);
-    return findVNode(rendered, predicate);
+    const previousContext = activeContext;
+    activeContext = {
+      slots: [],
+      cursor: 0,
+      isRendering: true,
+      dirtyRender: false,
+      triggerRender: () => {},
+    };
+    try {
+      const rendered = (root.type as (props: Record<string, unknown>) => unknown)(root.props);
+      return findVNode(rendered, predicate);
+    } finally {
+      activeContext = previousContext;
+    }
   }
   return findVNode(root.props.children, predicate);
 }

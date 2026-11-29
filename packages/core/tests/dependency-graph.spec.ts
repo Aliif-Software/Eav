@@ -144,7 +144,7 @@ describe('DependencyGraph', () => {
     it('should expand wildcards', () => {
       graph.register('Total', ['Items[*].Price']);
 
-      graph.expandWildcard('Items[*].Price', [
+      graph.replaceWildcardEdges('Items[*].Price', [
         'Items[0].Price',
         'Items[1].Price',
         'Items[2].Price',
@@ -156,7 +156,7 @@ describe('DependencyGraph', () => {
 
     it('should reset dynamic edges', () => {
       graph.register('Total', ['Items[*].Price']);
-      graph.expandWildcard('Items[*].Price', ['Items[0].Price']);
+      graph.replaceWildcardEdges('Items[*].Price', ['Items[0].Price']);
 
       // Verify it works before reset
       let plan = graph.getExecutionPlan(['Items[0].Price']);
@@ -170,7 +170,7 @@ describe('DependencyGraph', () => {
       expect(plan).not.toContain('Total');
 
       // But if we re-expand the wildcard, it should work again
-      graph.expandWildcard('Items[*].Price', ['Items[0].Price']);
+      graph.replaceWildcardEdges('Items[*].Price', ['Items[0].Price']);
       plan = graph.getExecutionPlan(['Items[0].Price']);
       expect(plan).toContain('Total');
     });
@@ -179,7 +179,7 @@ describe('DependencyGraph', () => {
   describe('reset', () => {
     it('should clear dynamic edges on reset', () => {
       graph.register('A', ['B']);
-      graph.expandWildcard('B', ['B1', 'B2']);
+      graph.replaceWildcardEdges('B', ['B1', 'B2']);
 
       graph.resetDynamic();
 

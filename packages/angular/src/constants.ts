@@ -17,5 +17,6 @@ export enum EavFieldType {
 
 export enum EavValidationRule {
   Required = 'required',
+  RequiredTrue = 'requiredTrue',
   Email = 'email',
 }

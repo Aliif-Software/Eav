@@ -50,6 +50,7 @@ export class PrecisionEvaluator {
     context: Readonly<Record<string, ValueNode>>,
     leftPath?: string,
     rightPath?: string,
+    evaluator: IBaseEvaluator = this.baseEvaluator,
   ): EvalResult<EngineValue> {
     if (leftPath && rightPath) {
       const leftPrecision = this.getFieldPrecision(leftPath) || 'STANDARD';
@@ -72,6 +73,6 @@ export class PrecisionEvaluator {
       }
     }
 
-    return this.baseEvaluator.evaluate(ast, context);
+    return evaluator.evaluate(ast, context);
   }
 }

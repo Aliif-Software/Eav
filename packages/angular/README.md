@@ -23,7 +23,7 @@ pnpm add @aliifsoftware/eav-angular @aliifsoftware/eav-core
 Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
 - **Automatic full-tree rendering:** `<eav-form [schema]="schema" />` automatically renders every root field, nested `object` group, dynamic `collection` table, and `computed` field via `<eav-node>`.
-- **Custom layout projection:** Project `<eav-node path="..." />`, `<eav-field fieldName="..." />`, or `<eav-collection collectionPath="..." />` inside `<eav-form [schema]="schema">...</eav-form>`. The `[field]` input is optional — when omitted, it is resolved automatically from the schema.
+- **Custom layout projection:** Project `<eav-node path="..." />`, `<eav-field fieldName="..." />`, or `<eav-collection collectionPath="..." />` inside `<eav-form [schema]="schema">...</eav-form>`. The `[field]` input is optional: when omitted, it is resolved automatically from the schema.
 
 ```typescript
 import { Component } from '@angular/core';
@@ -53,7 +53,7 @@ export class PricePageComponent {
 }
 ```
 
-`EavEngineService` and `EavFormService` are form-scoped rather than root singletons so multiple `<eav-form>` components can render independently on the same page.
+`EavEngineService`, `EavFormService`, and `EavHistoryService` are form-scoped rather than root singletons so multiple `<eav-form>` components can render independently on the same page. `EavHistoryService` wraps `EngineHistory` with undo, redo, clear, and migrate.
 
 ## Engine Selectors
 
@@ -69,6 +69,8 @@ this.engineService.clearCollection('items');
 ```
 
 `selectValue`, `selectNumber`, and `selectString` accept a path string, a `Signal<string>`, or a lazy getter `() => string`. Use `onStateChange(fn)` for lightweight imperative notifications (returns an unsubscribe function).
+
+Visibility rules require an explicit `onHide` policy. Hidden paths are skipped by validation in both Core and the Signal Forms adapter. Use `requiredTrue` for consent checkboxes because `required` accepts `false`.
 
 ## Custom Field Renderers
 
@@ -88,12 +90,12 @@ this.engineService.clearCollection('items');
 
 ## Components & Directives
 
-- `eav-form` — Signal Form host (`FormRoot`); auto-renders the schema tree by default and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
-- `eav-node` — Recursive schema node renderer that dispatches by depth `level`, `type` (`object`, `collection`, leaf field), and engine `visibility` rule
-- `eav-field` — Resolves the field control from `EavFieldRegistryService` and wraps it in `<eav-field-shell>`
-- `eav-field-shell` — Shared field presentation wrapper handling labels, required indicators, hints, and validation error alerts
-- `eav-collection` — Dynamic collection table with add, remove, batched clear, and pagination controls
-- `[eavVisibility]` — Declarative host-binding visibility directive for arbitrary DOM elements
+- `eav-form`: Signal Form host (`FormRoot`); auto-renders the schema tree by default and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node`: Recursive schema node renderer that dispatches by depth `level`, `type` (`object`, `collection`, leaf field), and engine `visibility` rule
+- `eav-field`: Resolves the field control from `EavFieldRegistryService` and wraps it in `<eav-field-shell>`
+- `eav-field-shell`: Shared field presentation wrapper handling labels, required indicators, hints, and validation error alerts
+- `eav-collection`: Dynamic collection table with add, remove, batched clear, and pagination controls
+- `[eavVisibility]`: Declarative host-binding visibility directive for arbitrary DOM elements
 
 ## License
 

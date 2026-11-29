@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
+import { HiddenValueBehavior } from '../src/core/model';
 import { lintSchema } from '../src/validation/schema-linter';
 
 describe('lintSchema', () => {
@@ -32,7 +33,7 @@ describe('lintSchema', () => {
 
   it('flags invalid visibility syntax', () => {
     const result = lintSchema({
-      a: { value: 1, visibility: { rule: 'a >>>' } },
+      a: { value: 1, visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'a >>>' } },
     });
     expect(result.ok).toBe(false);
     expect(result.issues.some((i) => i.code === 'INVALID_VISIBILITY_SYNTAX')).toBe(true);
@@ -40,7 +41,7 @@ describe('lintSchema', () => {
 
   it('flags empty string visibility rules', () => {
     const result = lintSchema({
-      a: { value: 1, visibility: { rule: '' } },
+      a: { value: 1, visibility: { onHide: HiddenValueBehavior.Preserve, rule: '' } },
     });
     expect(result.ok).toBe(false);
     expect(result.issues.some((i) => i.code === 'EMPTY_VISIBILITY')).toBe(true);
@@ -62,8 +63,11 @@ describe('lintSchema', () => {
           itemSchema: {
             emptyRule: { rule: '' },
             badRule: { rule: '1 +' },
-            emptyVis: { value: 1, visibility: { rule: '' } },
-            badVis: { value: 1, visibility: { rule: 'x >>>' } },
+            emptyVis: { value: 1, visibility: { onHide: HiddenValueBehavior.Preserve, rule: '' } },
+            badVis: {
+              value: 1,
+              visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'x >>>' },
+            },
             badVal: {
               value: 1,
               validations: [
@@ -83,5 +87,26 @@ describe('lintSchema', () => {
     expect(codes).toContain('INVALID_VISIBILITY_SYNTAX');
     expect(codes).toContain('EMPTY_VALIDATION');
     expect(codes).toContain('INVALID_VALIDATION_SYNTAX');
+  });
+
+  it('rejects visibility and value feedback cycles', () => {
+    const result = lintSchema({
+      a: {
+        value: true,
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'b > 0' },
+      },
+      b: { rule: 'a ? 1 : 0' },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.issues.some((issue) => issue.code === 'CYCLE_DETECTED')).toBe(true);
+  });
+
+  it('allows scoped identifiers in lazy and parent rules', () => {
+    const result = lintSchema({
+      values: { value: [1, 2, 3] },
+      a: { value: 1, rule: 'SUM_IF(values, $item > 0)' },
+      b: { rule: '$parent.name' },
+    });
+    expect(result.issues.some((issue) => issue.code === 'UNDEFINED_DEPENDENCY')).toBe(false);
   });
 });

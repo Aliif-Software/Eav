@@ -1,0 +1,30 @@
+# EAV Engine
+
+Deterministic rule and computation engine for schema driven forms. Core is framework agnostic.
+Adapters exist for Angular Signal Forms and React. The engine evaluates expressions with an AST, a
+dependency graph, transactional state updates, validation, collections, and undo and redo history.
+
+## Start here
+
+- [README](README.md): packages, quick start, demo commands, repository layout.
+- [Design contract](DESIGN.md): permanent rules, settled contracts, verified invariants, error codes.
+- [API reference](API.md): public types, methods, built in functions, adapters.
+- [Known limitations](docs/LIMITATIONS.md): expression scope, precision scope, adapter constraints.
+
+## Project records
+
+- [Release guide](docs/RELEASING.md): release process.
+- [Changelog](CHANGELOG.md): notable changes and breaking changes.
+- [Contributing](CONTRIBUTING.md): development workflow and checks.
+- [Security](SECURITY.md): reporting policy.
+
+## Package entry points
+
+- `@aliifsoftware/eav-core`: engine, parser, schema transform, validation, history, migrations.
+- `@aliifsoftware/eav-angular`: Angular runtime services, components, directives, form bridge.
+- `@aliifsoftware/eav-react`: hooks, form context, headless fields, recursive node renderer.
+
+## Verification
+
+Run `pnpm run check` from the repository root. It runs typecheck, lint, format check, unit tests,
+benchmarks, builds, and package verification.

@@ -46,6 +46,30 @@ async function main() {
     }
   }
 
+  // React styles are self-contained and exported for isolated consumers.
+  const reactPkg = JSON.parse(
+    fs.readFileSync(path.resolve(rootDir, 'packages/react/package.json'), 'utf8'),
+  );
+  if (!reactPkg.exports?.['./styles.css']) {
+    throw new Error('[verify-pack] @aliifsoftware/eav-react does not export ./styles.css');
+  }
+  const stylesPath = path.resolve(rootDir, 'packages/react/styles.css');
+  if (!fs.existsSync(stylesPath)) {
+    throw new Error('[verify-pack] @aliifsoftware/eav-react styles.css is missing');
+  }
+  const styles = fs.readFileSync(stylesPath, 'utf8');
+  if (!styles.includes('--eav-color-danger')) {
+    throw new Error('[verify-pack] styles.css does not define --eav-* tokens');
+  }
+  const reactUiDir = path.resolve(rootDir, 'packages/react/src/ui');
+  for (const file of fs.readdirSync(reactUiDir)) {
+    if (!file.endsWith('.tsx')) continue;
+    const source = fs.readFileSync(path.join(reactUiDir, file), 'utf8');
+    if (source.includes('var(--color-')) {
+      throw new Error(`[verify-pack] ${file} references unshipped --color-* tokens`);
+    }
+  }
+
   // Smoke check @aliifsoftware/eav-core CJS + ESM
   const coreCjs = require(path.resolve(rootDir, 'packages/core/dist/index.js'));
   const coreEsm = await import(

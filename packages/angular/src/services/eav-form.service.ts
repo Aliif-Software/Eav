@@ -1,3 +1,4 @@
+import { CommandType } from '@aliifsoftware/eav-core';
 import {
   Injectable,
   Injector,
@@ -42,6 +43,7 @@ import type {
   EavSignalField,
   EavSignalForm,
 } from './eav-form.types';
+import { EavHistoryService } from './eav-history.service';
 
 export type {
   EavFormModel,
@@ -59,7 +61,7 @@ const READONLY_DISABLED_TYPES = new Set<string>([
 
 /** Form-scoped providers. Provide on the host component that declares `<eav-form>`. */
 export function provideEavForm(): Provider[] {
-  return [EavEngineService, EavFormService];
+  return [EavEngineService, EavFormService, EavHistoryService];
 }
 
 /**
@@ -356,7 +358,7 @@ export class EavFormService implements OnDestroy {
           if (Object.is(currentEffective, nextEffective)) continue;
 
           dispatch({
-            type: 'SET_VALUE',
+            type: CommandType.SetValue,
             path,
             payload: this.validation.coerceEngineValue(path, value),
           });

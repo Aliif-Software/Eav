@@ -22,18 +22,30 @@ interface PendingValidation {
   timer: ReturnType<typeof setTimeout>;
   resolve: (result: ValidationResult) => void;
   reject: (error: unknown) => void;
+  promise: Promise<ValidationResult>;
 }
 
 export class AsyncValidationService {
   private engine: EavEngineWithValidation;
   private asyncValidators: Map<string, AsyncValidator[]> = new Map();
   private pendingValidations: Map<string, PendingValidation> = new Map();
+  private resolvedResults: Map<string, ValidationResult> = new Map();
+  private latestRequestByPath: Map<string, number> = new Map();
+  private unsubEngine: (() => void) | null = null;
   private debounceMs: number;
   private requestCounter = 0;
 
   constructor(engine: EavEngineWithValidation, options: { debounceMs?: number } = {}) {
     this.engine = engine;
     this.debounceMs = options.debounceMs ?? 300;
+    this.unsubEngine = engine.subscribe((changeSet) => {
+      for (const path of Object.keys(changeSet.changes)) {
+        this.resolvedResults.delete(path);
+      }
+      for (const path of changeSet.deletedPaths) {
+        this.resolvedResults.delete(path);
+      }
+    });
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
@@ -45,40 +57,72 @@ export class AsyncValidationService {
   async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
     // Cancel any pending validation for this path (clears timer + aborts)
     this.cancelPendingValidation(path);
+    this.resolvedResults.delete(path);
 
     // Create new abort controller
     const abortController = new AbortController();
     const requestId = ++this.requestCounter;
+    this.latestRequestByPath.set(path, requestId);
 
-    return new Promise<ValidationResult>((resolve, reject) => {
-      // Store pending with timer
-      const timer = setTimeout(() => {
-        // Timer fired - run validation
+    const pendingState: {
+      timer?: ReturnType<typeof setTimeout>;
+      resolve?: (result: ValidationResult) => void;
+      reject?: (error: unknown) => void;
+    } = {};
+
+    const promise = new Promise<ValidationResult>((resolve, reject) => {
+      pendingState.resolve = resolve;
+      pendingState.reject = reject;
+      pendingState.timer = setTimeout(() => {
         this.runValidation(path, value, abortController, requestId)
-          .then(resolve)
+          .then((result) => {
+            if (this.latestRequestByPath.get(path) === requestId) {
+              this.resolvedResults.set(path, result);
+            }
+            resolve(result);
+          })
           .catch((error) => {
             if (this.isCancellationError(error)) {
               resolve(this.createNeutralResult(path));
             } else {
               const message = error instanceof Error ? error.message : String(error);
-              resolve({
+              const result: ValidationResult = {
                 path,
                 valid: false,
                 errors: [{ message: `Async validation error: ${message}`, rule: 'async' }],
                 warnings: [],
-              });
+              };
+              if (this.latestRequestByPath.get(path) === requestId) {
+                this.resolvedResults.set(path, result);
+              }
+              resolve(result);
             }
           });
       }, this.debounceMs);
-
-      this.pendingValidations.set(path, {
-        abortController,
-        requestId,
-        timer,
-        resolve,
-        reject,
-      });
     });
+
+    const timer = pendingState.timer;
+    const resolve = pendingState.resolve;
+    const reject = pendingState.reject;
+    if (timer === undefined || resolve === undefined || reject === undefined) {
+      throw new Error('Async validation promise was not initialized');
+    }
+
+    this.pendingValidations.set(path, {
+      abortController,
+      requestId,
+      timer,
+      resolve,
+      reject,
+      promise,
+    });
+    return promise;
+  }
+
+  async waitForPending(): Promise<ValidationResult[]> {
+    const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
+    await Promise.all(pending);
+    return [...this.resolvedResults.values()];
   }
 
   private async runValidation(
@@ -160,6 +204,8 @@ export class AsyncValidationService {
   }
 
   cancelPendingValidation(path: string): void {
+    this.resolvedResults.delete(path);
+    this.latestRequestByPath.delete(path);
     const pending = this.pendingValidations.get(path);
     if (pending) {
       // Clear the debounce timer so validation never fires
@@ -176,6 +222,7 @@ export class AsyncValidationService {
       clearTimeout(pending.timer);
       pending.abortController.abort();
       pending.resolve(this.createNeutralResult(path));
+      this.latestRequestByPath.delete(path);
     }
     this.pendingValidations.clear();
   }
@@ -220,7 +267,11 @@ export class AsyncValidationService {
 
   destroy(): void {
     this.cancelAllPending();
+    this.resolvedResults.clear();
+    this.latestRequestByPath.clear();
     this.asyncValidators.clear();
+    this.unsubEngine?.();
+    this.unsubEngine = null;
   }
 }
 

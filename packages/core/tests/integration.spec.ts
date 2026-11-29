@@ -9,6 +9,7 @@ import {
   PrecisionPolicy,
   EavSchema,
 } from '../src';
+import { HiddenValueBehavior } from '../src/core/model';
 
 describe('E2E Integration', () => {
   let engine: EavEngine;
@@ -454,11 +455,11 @@ describe('E2E Integration', () => {
         Price: { value: 100 },
         Discount: {
           value: 0,
-          visibility: { rule: 'Price > 50' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'Price > 50' },
         },
         PremiumFeature: {
           value: 0,
-          visibility: { rule: 'Price > 500' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'Price > 500' },
         },
       };
 
@@ -475,7 +476,7 @@ describe('E2E Integration', () => {
         Price: { value: 100 },
         Discount: {
           value: 0,
-          visibility: { rule: 'Price > 150' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'Price > 150' },
         },
       };
 

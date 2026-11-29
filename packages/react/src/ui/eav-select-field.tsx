@@ -1,4 +1,5 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
+import type { FocusEventHandler } from 'react';
 
 import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
 import type { EavSelectOption } from './eav-field.types';
@@ -15,6 +16,8 @@ export interface EavSelectFieldProps {
   options?: EavSelectOption[] | undefined;
   disabled?: boolean | undefined;
   onValueChange: (value: EngineValue) => void;
+  onInteract: () => void;
+  onBlur?: FocusEventHandler<HTMLElement> | undefined;
 }
 
 export function EavSelectField({
@@ -29,6 +32,8 @@ export function EavSelectField({
   options,
   disabled,
   onValueChange,
+  onInteract,
+  onBlur,
 }: EavSelectFieldProps) {
   const displayValue = value === null || value === undefined ? '' : String(value);
   return (
@@ -39,9 +44,14 @@ export function EavSelectField({
         style={inputStyle}
         value={displayValue}
         onChange={(event) => {
+          onInteract();
           const raw = event.target.value;
-          const matched = (options ?? []).find((opt) => String(opt.value) === raw);
+          const matched = (options ?? []).find((option) => String(option.value) === raw);
           onValueChange(matched ? matched.value : raw);
+        }}
+        onBlur={(event) => {
+          onInteract();
+          onBlur?.(event);
         }}
         aria-invalid={hasError}
         aria-describedby={describedBy}
@@ -49,9 +59,9 @@ export function EavSelectField({
         required={required}
         aria-required={required}
       >
-        {(options ?? []).map((opt) => (
-          <option key={String(opt.value)} value={opt.value}>
-            {opt.label}
+        {(options ?? []).map((option) => (
+          <option key={String(option.value)} value={option.value}>
+            {option.label}
           </option>
         ))}
       </select>

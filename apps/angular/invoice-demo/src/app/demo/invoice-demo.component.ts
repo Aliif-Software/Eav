@@ -252,12 +252,16 @@ export class InvoiceDemoComponent implements OnDestroy {
     this.isFinalized() ? (this.snapshot()?.discountAmount ?? 0) > 0 : this.discountVisible(),
   );
 
-  readonly engineRows = computed(() =>
-    Object.keys(this.engineState()).map((key) => ({
+  readonly engineRows = computed(() => {
+    const captured = this.isFinalized() ? this.snapshot() : null;
+    if (captured) {
+      return Object.entries(captured).map(([key, value]) => ({ key, value }));
+    }
+    return Object.keys(this.engineState()).map((key) => ({
       key,
       value: this.engineService.getValue(key) ?? '-',
-    })),
-  );
+    }));
+  });
 
   finalize(): void {
     this.finalizeAttempted.set(true);

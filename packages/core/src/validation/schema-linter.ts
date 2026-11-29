@@ -1,3 +1,4 @@
+import { ValidationRuleName } from '../constants';
 import type { EavField, EavSchema } from '../core/model';
 import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
 import { Parser } from '../parser/parser';
@@ -70,6 +71,8 @@ function lintField(
   issues: SchemaLintIssue[],
   schema: EavSchema,
 ): void {
+  const allDeps: string[] = [];
+
   if (field.rule !== undefined) {
     if (field.rule.trim() === '') {
       issues.push({
@@ -89,11 +92,11 @@ function lintField(
         });
       } else {
         const deps = extractDependencies(parseResult.node);
-        dependencyGraph.register(path, deps);
+        allDeps.push(...deps);
         for (const dep of deps) {
           referenced.add(dep);
           referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
-          if (!resolvesDependency(dep, schema, fieldPaths)) {
+          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
             issues.push({
               severity: 'error',
               code: 'UNDEFINED_DEPENDENCY',
@@ -124,13 +127,25 @@ function lintField(
           message: `Invalid visibility at "${path}": ${parseResult.error.message}`,
         });
       } else {
-        for (const dep of extractDependencies(parseResult.node)) {
+        const deps = extractDependencies(parseResult.node);
+        allDeps.push(...deps);
+        for (const dep of deps) {
           referenced.add(dep);
+          referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
+          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
+            issues.push({
+              severity: 'error',
+              code: 'UNDEFINED_DEPENDENCY',
+              path,
+              message: `Visibility rule at "${path}" references undefined identifier "${dep}"`,
+            });
+          }
         }
       }
     }
   }
 
+  dependencyGraph.register(path, allDeps);
   lintValidations(path, field, parser, issues);
 
   if (field.collection?.itemSchema) {
@@ -192,7 +207,13 @@ function lintValidations(
 ): void {
   if (!field.validations) return;
   for (const v of field.validations) {
-    if (v.rule === 'required' || v.rule === 'email') continue;
+    if (
+      v.rule === ValidationRuleName.Required ||
+      v.rule === ValidationRuleName.RequiredTrue ||
+      v.rule === ValidationRuleName.Email
+    ) {
+      continue;
+    }
     if (v.rule.trim() === '') {
       issues.push({
         severity: 'error',

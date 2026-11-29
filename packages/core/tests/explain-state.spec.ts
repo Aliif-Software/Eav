@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
+import { HiddenValueBehavior } from '../src/core/model';
 
 describe('EavEngine explain / export / import', () => {
   let engine: EavEngine;
@@ -13,7 +14,7 @@ describe('EavEngine explain / export / import', () => {
       total: { rule: 'price * qty' },
       discount: {
         value: 0,
-        visibility: { rule: 'total > 150' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'total > 150' },
       },
     });
   });
@@ -66,7 +67,7 @@ describe('EavEngine explain / export / import', () => {
             unitPrice: { value: 100 },
             lineTotal: {
               rule: 'qty * unitPrice',
-              visibility: { rule: 'unitPrice > 50' },
+              visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'unitPrice > 50' },
             },
           },
         },

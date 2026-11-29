@@ -112,7 +112,9 @@ export function App() {
           <Route
             path="/"
             element={
-              <EavForm schema={invoiceSchema}>{(eav) => <InvoiceWorkspace eav={eav} />}</EavForm>
+              <EavForm schema={invoiceSchema} onValidSubmit={() => {}}>
+                {(eav) => <InvoiceWorkspace eav={eav} />}
+              </EavForm>
             }
           />
           <Route path="/docs" element={<DocsPanel />} />

@@ -46,6 +46,12 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
     total: Number(eav.getValue('total') ?? 0),
   };
   const summary = isFinalized && snapshot ? snapshot : values;
+  const displayedEngineState: Record<string, unknown> =
+    isFinalized && snapshot
+      ? Object.fromEntries(
+          Object.entries(snapshot).map(([key, value]) => [key, { kind: 'value', value }]),
+        )
+      : eav.snapshot;
   const discountVisible = eav.visibility['discountRate'] !== false;
   const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
 
@@ -175,7 +181,7 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
               validationError={validationError}
               onFinalize={finalize}
             />
-            <EngineStatePanel state={eav.snapshot} version={eav.schemaVersion} />
+            <EngineStatePanel state={displayedEngineState} version={eav.schemaVersion} />
           </div>
         </aside>
       </div>

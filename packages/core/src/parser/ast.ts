@@ -1,5 +1,7 @@
 // AST Node types as defined in final-draft.md Section 5
 
+import type { ErrorCode } from '../constants';
+
 export interface LiteralNode {
   type: 'Literal';
   value: number | string | boolean | null;
@@ -69,6 +71,7 @@ export type ASTNode =
 export interface ParseError {
   message: string;
   position: number;
+  code?: ErrorCode;
 }
 
 export type ParseResult = { ok: true; node: ASTNode } | { ok: false; error: ParseError };

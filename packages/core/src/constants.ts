@@ -28,9 +28,51 @@ export const ErrorCode = {
   EvalUnknownFunction: 'EVAL_UNKNOWN_FUNCTION',
   EvalInvalidArguments: 'EVAL_INVALID_ARGUMENTS',
   EvalDynamicCycleDetected: 'EVAL_DYNAMIC_CYCLE_DETECTED',
+  EvalInvalidArgument: 'EVAL_INVALID_ARGUMENT',
+  EvalNullOperand: 'EVAL_NULL_OPERAND',
+  EvalNumericOverflow: 'EVAL_NUMERIC_OVERFLOW',
+  ParseMaxDepthExceeded: 'PARSE_MAX_DEPTH_EXCEEDED',
+  MaxDerivationPassesExceeded: 'MAX_DERIVATION_PASSES_EXCEEDED',
+  ReentrantTransaction: 'REENTRANT_TRANSACTION',
+  HistorySchemaVersionMismatch: 'HISTORY_SCHEMA_VERSION_MISMATCH',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+export const ValidationRuleName = {
+  Required: 'required',
+  RequiredTrue: 'requiredTrue',
+  Email: 'email',
+} as const;
+export type ValidationRuleName = (typeof ValidationRuleName)[keyof typeof ValidationRuleName];
+
+export const ResetMode = {
+  ToSchemaDefault: 'TO_SCHEMA_DEFAULT',
+  Delete: 'DELETE',
+} as const;
+export type ResetMode = (typeof ResetMode)[keyof typeof ResetMode];
+
+export const ResetScope = {
+  Path: 'PATH',
+  Subtree: 'SUBTREE',
+} as const;
+export type ResetScope = (typeof ResetScope)[keyof typeof ResetScope];
+
+export const CommandOrigin = {
+  User: 'USER',
+  System: 'SYSTEM',
+  Ai: 'AI',
+} as const;
+export type CommandOrigin = (typeof CommandOrigin)[keyof typeof CommandOrigin];
+
+export const FieldMetadataKey = {
+  Value: 'value',
+  Rule: 'rule',
+  Precision: 'precision',
+  Validations: 'validations',
+  Visibility: 'visibility',
+} as const;
+export type FieldMetadataKey = (typeof FieldMetadataKey)[keyof typeof FieldMetadataKey];
 
 // Commands
 export const CommandType = {

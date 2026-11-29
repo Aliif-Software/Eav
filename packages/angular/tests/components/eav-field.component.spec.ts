@@ -1,4 +1,5 @@
 import '@angular/compiler';
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
   Injector,
@@ -220,7 +221,7 @@ describe('EavFieldComponent', () => {
         secretCode: {
           type: EavFieldType.Text,
           value: 'hidden',
-          visibility: { rule: 'qty > 10' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'qty > 10' },
         },
       },
     };

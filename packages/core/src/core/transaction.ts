@@ -1,4 +1,4 @@
-import { CommandType } from '../constants';
+import { CommandType, ResetMode, ResetScope, type ResetMode as ResetModeType } from '../constants';
 import {
   IBlackboard,
   ValueNode,
@@ -154,11 +154,11 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     this.pendingChanges.delete(path);
   }
 
-  private handleReset(command: ActionCommand & { type: 'RESET' }): void {
-    const scope = command.payload?.scope ?? 'PATH';
-    const mode = command.payload?.mode ?? 'TO_SCHEMA_DEFAULT';
+  private handleReset(command: Extract<ActionCommand, { type: typeof CommandType.Reset }>): void {
+    const scope = command.payload?.scope ?? ResetScope.Path;
+    const mode = command.payload?.mode ?? ResetMode.ToSchemaDefault;
 
-    if (scope === 'PATH') {
+    if (scope === ResetScope.Path) {
       this.resetSinglePath(command.path, mode);
     } else {
       // SUBTREE - handle path and all descendants
@@ -202,8 +202,8 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
   }
 
-  private resetSinglePath(path: string, mode: 'TO_SCHEMA_DEFAULT' | 'DELETE'): void {
-    if (mode === 'DELETE') {
+  private resetSinglePath(path: string, mode: ResetModeType): void {
+    if (mode === ResetMode.Delete) {
       this.deletedPaths.add(path);
       this.pendingChanges.delete(path);
       this.resetPaths.delete(path);

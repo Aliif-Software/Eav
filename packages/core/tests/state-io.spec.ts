@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
+import { HiddenValueBehavior } from '../src/core/model';
 import {
   buildExportedState,
   buildFieldExplanation,
@@ -82,7 +83,7 @@ describe('state-io helpers', () => {
       path: 'total',
       field: {
         rule: 'a + b',
-        visibility: { rule: 'a > 0' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'a > 0' },
         validations: [{ rule: 'required', message: 'req' }],
       },
       dependencies: ['a', 'b'],

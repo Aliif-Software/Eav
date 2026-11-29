@@ -43,7 +43,7 @@ export function App() {
   return (
     <EavForm
       schema={{ price: { value: 10 }, qty: { value: 1 }, total: { rule: 'price * qty' } }}
-      onSubmit={(eav) => console.log(eav.exportState())}
+      onValidSubmit={(eav) => console.log(eav.exportState())}
     >
       <EavField path="price" label="Price" type="number" />
       <EavField path="qty" label="Qty" type="number" />
@@ -55,8 +55,15 @@ export function App() {
 ```
 
 - `<EavForm>` accepts either a flat `EavSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
+- `<EavForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, results, errorsByPath }` after a failed submit.
 - `<EavField>` and `<EavCollection>` automatically consume the nearest `<EavForm>` context (or an explicit `engine` prop).
 - Pass `renderers={{ number: MyNumberInput }}` to `<EavForm>` to override built-in field inputs with your own design-system components.
+- Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` design tokens. Component code uses those tokens without inline color literals.
+- Cleared number inputs commit `null`. Add `COALESCE(field, 0)` in formulas that need a numeric fallback.
+
+`<EavForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore`. It does not mutate React context internals during render.
+
+`<EavNode path="group"/>` renders a schema subtree recursively. `useEavHistory()` wraps `EngineHistory` with undo, redo, clear, and migrate. Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
 
 ## License
 

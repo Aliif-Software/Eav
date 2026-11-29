@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
@@ -100,6 +100,62 @@ describe('EngineHistory', () => {
     h.detach();
     e.destroy();
   });
+
+  it('preserves history across recompile until an explicit migration policy', () => {
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+    expect(history.canUndo()).toBe(true);
+
+    engine.compile({ a: { value: 1 } });
+    expect(history.canUndo()).toBe(true);
+
+    history.migrate({ kind: 'clear' });
+    expect(history.canUndo()).toBe(false);
+  });
+
+  it('keeps a manual attach alive after a temporary subscriber unmounts', () => {
+    const unsubscribe = history.subscribe(vi.fn());
+    unsubscribe();
+
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 7, origin: 'USER' });
+    expect(history.canUndo()).toBe(true);
+  });
+
+  it('does not notify a new subscriber synchronously during subscribe', () => {
+    const fresh = new EngineHistory(engine);
+    const listener = vi.fn();
+    const unsubscribe = fresh.subscribe(listener);
+
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it('attaches when compile happens after subscribe', () => {
+    const deferredEngine = new EavEngine();
+    const deferred = new EngineHistory(deferredEngine);
+    const unsubscribe = deferred.subscribe(vi.fn());
+
+    deferredEngine.compile({ a: { value: 1 } });
+    deferredEngine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 2, origin: 'USER' });
+
+    expect(deferred.getSnapshot().canUndo).toBe(true);
+    expect(deferred.undo()).toBe(true);
+    expect(deferredEngine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 1 });
+
+    unsubscribe();
+    deferredEngine.destroy();
+  });
+
+  it('notifies subscribers with a cached history snapshot', () => {
+    const listener = vi.fn();
+    const unsubscribe = history.subscribe(listener);
+
+    expect(history.getSnapshot().canUndo).toBe(false);
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+
+    expect(listener).toHaveBeenCalled();
+    expect(history.getSnapshot().canUndo).toBe(true);
+    unsubscribe();
+  });
 });
 
 describe('applyMigrations', () => {
@@ -186,7 +242,7 @@ describe('applyMigrations', () => {
     engine.destroy();
   });
 
-  it('invokes EavPlugin onCompile, beforeCommand, and afterTransaction hooks', () => {
+  it('invokes EavPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
     const engine = new EavEngine();
     const events: string[] = [];
 
@@ -194,11 +250,12 @@ describe('applyMigrations', () => {
       name: 'audit-plugin',
       init: () => events.push('init'),
       onCompile: () => events.push('onCompile'),
-      beforeCommand: (cmd) => {
-        events.push(`before:${cmd.type}:${cmd.path}`);
-        if (cmd.type === 'SET_VALUE' && typeof cmd.payload === 'number') {
-          return { ...cmd, payload: cmd.payload * 10 };
+      deriveCommands: (cmd) => {
+        events.push(`derive:${cmd.type}:${cmd.path}`);
+        if (cmd.type === 'SET_VALUE' && cmd.path === 'a' && cmd.payload === 3) {
+          return [{ type: 'SET_VALUE', path: 'a', payload: 30, origin: 'SYSTEM' }];
         }
+        return [];
       },
       afterTransaction: (cs) => {
         events.push(`after:${Object.keys(cs.changes).join(',')}`);
@@ -211,6 +268,30 @@ describe('applyMigrations', () => {
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
     engine.destroy();
 
-    expect(events).toEqual(['init', 'onCompile', 'before:SET_VALUE:a', 'after:a', 'onDestroy']);
+    expect(events).toEqual([
+      'init',
+      'onCompile',
+      'derive:SET_VALUE:a',
+      'derive:SET_VALUE:a',
+      'after:a',
+      'onDestroy',
+    ]);
+  });
+
+  it('rejects undo when a snapshot schema version differs from the engine', () => {
+    const e = new EavEngine();
+    e.compile({
+      version: '1.0',
+      fields: { a: { type: 'text', value: 'x' } },
+    });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: 'SET_VALUE', path: 'a', payload: 'y', origin: 'USER' });
+    h.migrate({ kind: 'transform', transform: (state) => ({ ...state, schemaVersion: '2.0' }) });
+
+    expect(() => h.undo()).toThrow('HISTORY_SCHEMA_VERSION_MISMATCH');
+    h.detach();
+    e.destroy();
   });
 });

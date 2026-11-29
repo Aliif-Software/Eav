@@ -1,7 +1,7 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
+import type { FocusEventHandler } from 'react';
 
 import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
-import type { EavSelectOption } from './eav-field.types';
 
 export interface EavTextareaFieldProps {
   id: string;
@@ -12,11 +12,12 @@ export interface EavTextareaFieldProps {
   hasError: boolean;
   error: string | undefined;
   value: EngineValue | undefined;
-  options?: EavSelectOption[] | undefined;
   rows?: number | undefined;
   disabled?: boolean | undefined;
   readOnly?: boolean | undefined;
   onValueChange: (value: EngineValue) => void;
+  onInteract: () => void;
+  onBlur?: FocusEventHandler<HTMLElement> | undefined;
 }
 
 export function EavTextareaField({
@@ -28,11 +29,12 @@ export function EavTextareaField({
   hasError,
   error,
   value,
-  options,
   rows,
   disabled,
   readOnly,
   onValueChange,
+  onInteract,
+  onBlur,
 }: EavTextareaFieldProps) {
   return (
     <label htmlFor={id} style={fieldStyle}>
@@ -42,9 +44,12 @@ export function EavTextareaField({
         style={inputStyle}
         value={value === null || value === undefined ? '' : String(value)}
         onChange={(event) => {
-          const raw = event.target.value;
-          const matched = (options ?? []).find((opt) => String(opt.value) === raw);
-          onValueChange(matched ? matched.value : raw);
+          onInteract();
+          onValueChange(event.target.value);
+        }}
+        onBlur={(event) => {
+          onInteract();
+          onBlur?.(event);
         }}
         aria-invalid={hasError}
         aria-describedby={describedBy}

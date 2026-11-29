@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { EavSchema, SetValueCommand } from '../src/core/model';
+import { ValidationRuleName } from '../src/constants';
+import { EavSchema, HiddenValueBehavior, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
 
@@ -568,5 +569,109 @@ describe('AsyncValidationService', () => {
       // Validation should have been cancelled
       expect(asyncService['pendingValidations'].has('Price')).toBe(false);
     });
+  });
+});
+
+describe('validation and hidden fields', () => {
+  it('skips hidden fields during validation', () => {
+    const engine = new EavEngineWithValidation();
+    engine.compile({
+      flag: { value: false },
+      hiddenRequired: {
+        value: '',
+        visibility: { onHide: HiddenValueBehavior.Omit, rule: 'flag' },
+        validations: [{ rule: ValidationRuleName.Required, message: 'required' }],
+      },
+    });
+
+    expect(engine.isFieldVisible('hiddenRequired')).toBe(false);
+    const results = engine.validateAll();
+    expect(results.find((result) => result.path === 'hiddenRequired')?.valid).toBe(true);
+    engine.destroy();
+  });
+
+  it('does not duplicate errors when submitting during an in-flight check', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    engine.setAsyncValidationSource(service);
+
+    const pending = service.validateAsync('name', 'bad');
+    const summary = await engine.getValidationSummary();
+    expect(summary.errorsByPath['name']).toEqual(['Taken']);
+    await pending;
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('ignores a late stale async response after a newer failure', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'slow' } });
+    service.registerAsyncValidator('name', async ({ value }) => {
+      if (value === 'slow') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { path: 'name', valid: true };
+      }
+      return { path: 'name', valid: false, message: 'Taken' };
+    });
+    engine.setAsyncValidationSource(service);
+
+    const first = service.validateAsync('name', 'slow');
+    const second = service.validateAsync('name', 'fast');
+    await Promise.all([first, second]);
+    const summary = await engine.getValidationSummary();
+    expect(summary.errorsByPath['name']).toContain('Taken');
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('keeps resolved async failures in the submit summary', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    engine.setAsyncValidationSource(service);
+
+    await service.validateAsync('name', 'bad');
+    const summary = await engine.getValidationSummary();
+    expect(summary.valid).toBe(false);
+    expect(summary.errorsByPath['name']).toContain('Taken');
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('aligns required and requiredTrue with explicit semantics', () => {
+    const engine = new EavEngineWithValidation();
+    engine.compile({
+      zero: { value: 0, validations: [{ rule: ValidationRuleName.Required, message: 'required' }] },
+      falsy: {
+        value: false,
+        validations: [{ rule: ValidationRuleName.Required, message: 'required' }],
+      },
+      consent: {
+        value: false,
+        validations: [{ rule: ValidationRuleName.RequiredTrue, message: 'must agree' }],
+      },
+    });
+
+    expect(engine.validateField('zero').valid).toBe(true);
+    expect(engine.validateField('falsy').valid).toBe(true);
+    expect(engine.validateField('consent').valid).toBe(false);
+    engine.dispatch({ type: 'SET_VALUE', path: 'consent', payload: true, origin: 'USER' });
+    expect(engine.validateField('consent').valid).toBe(true);
+    engine.destroy();
   });
 });

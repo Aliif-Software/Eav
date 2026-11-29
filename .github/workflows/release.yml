@@ -36,7 +36,7 @@ jobs:
               exit 0
             fi
             if [ "$result" = "failed" ]; then
-              echo "::error::CI failed for $COMMIT_SHA — refusing to publish"
+              echo "::error::CI failed for $COMMIT_SHA: refusing to publish"
               exit 1
             fi
             sleep 30

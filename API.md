@@ -10,7 +10,6 @@ Computation engine for rule compilation, dependency tracking, and transactional 
 class EavEngine implements IEavEngine, IExecutionEngine {
   constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry)
 
-  registerFunction(name: string, evaluate: FunctionCallback): void
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
   compile(schema: EavSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
@@ -35,7 +34,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
 }
 ```
 
-Custom functions must be registered before calling `compile()`.
+Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, and `FunctionName` constants instead of raw strings.
 
 ### `EavEngineWithValidation`
 
@@ -48,6 +47,8 @@ class EavEngineWithValidation extends EavEngine {
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
   validateAll(): ValidationResult[]
+  setAsyncValidationSource(source: AsyncValidationSource | null): void
+  getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
 }
@@ -57,10 +58,13 @@ Validation rule forms:
 
 | Rule | Behavior |
 |------|----------|
-| `required` | Built-in validator requiring a non-empty value |
+| `required` | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''` |
+| `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
 | `email` | Built-in validator checking email format when non-empty |
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
+
+`validateField()` and `validateAll()` skip hidden paths. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -74,9 +78,11 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 
 `EavEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
 
+Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. `$parent.field` is canonicalized to the enclosing concrete row path, so edits to the parent row recompute child rules. The linter accepts `$parent`, `$index`, and `$item` as scoped identifiers. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
+
 ### `AsyncValidationService`
 
-Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits.
+Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
 ### `lintSchema(schema)`
 
@@ -91,6 +97,11 @@ const history = new EngineHistory(engine);
 history.attach();
 history.undo();
 history.redo();
+
+// After a schema version change, handle recorded snapshots explicitly.
+history.migrate({ kind: 'transform', transform: (state) => applyMigrationToState(state) });
+
+const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
 
 const migrated = applyMigrations(
   state,
@@ -115,10 +126,12 @@ interface EavField {
   rule?: string;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
-  visibility?: { rule: string };
+  visibility?: { rule: string; onHide: HiddenValueBehavior };
   collection?: { itemSchema: Record<string, EavField> };
 }
 ```
+
+`HiddenValueBehavior` is one of `omit`, `preserve`, or `reset`. With `omit`, hidden fields read as `null` in formulas while the raw value stays stored. With `reset`, the visible to hidden transition commits `null`.
 
 ### `ActionCommand`
 
@@ -171,15 +184,24 @@ interface ExportedEngineState {
 ### `EavPlugin`
 
 ```typescript
+interface ReadonlyEngineView {
+  readonly isCompiled: boolean;
+  getValue(path: string): ValueNode | undefined;
+  isFieldVisible(path: string): boolean;
+  explain(path: string): FieldExplanation;
+}
+
 interface EavPlugin {
-  name?: string;
-  init(ctx: EngineContext): void;
-  onCompile?(schema: EavSchema, ctx: EngineContext): void;
-  beforeCommand?(command: ActionCommand, ctx: EngineContext): ActionCommand | void;
-  afterTransaction?(changeSet: ChangeSet, ctx: EngineContext): void;
+  readonly name: string;
+  init(view: ReadonlyEngineView): void;
+  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
+  afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
   onDestroy(): void;
 }
 ```
+
+`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes. `afterTransaction` is read-only and skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
 
 ---
 
@@ -189,22 +211,30 @@ interface EavPlugin {
 |----------|-------|-------------|
 | `ABS` | 1 | Absolute value |
 | `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value (supports collection wildcards) |
-| `ROUND` | 1–2 | Round number to given decimal places (default `0`) |
-| `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards |
-| `IF` | 3 | Conditional branch `IF(condition, whenTrue, whenFalse)` |
-| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1–2 | Standard math operations |
+| `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
+| `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
+| `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
+| `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
+| `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
+| `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
+| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between ISO dates, and today as an ISO date |
+| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
+
+Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Equality works with `null`. Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Expression nesting deeper than `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+
+Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
 
 ---
 
 ## `@aliifsoftware/eav-angular`
 
-Built on Angular 22 Signal Forms (`@angular/forms/signals` — `form()`, `FieldTree`, `FormRoot`, `FormField`).
+Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`).
 
 ### Entrypoints
 
-- `@aliifsoftware/eav-angular` — Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime` — Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -254,6 +284,10 @@ class EavFormService {
 }
 ```
 
+### `EavHistoryService`
+
+`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled.
+
 ### Dependency Injection & Custom Field Renderers
 
 Provide `provideEavForm()` on the host component that declares `<eav-form>`:
@@ -270,12 +304,12 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 
 ### Components & Directives
 
-- `eav-form` — Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
-- `eav-node` — Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
-- `eav-field` — Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
-- `eav-field-shell` — Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
-- `eav-collection` — Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
-- `[eavVisibility]` — Declarative host-binding visibility directive driven by engine visibility rules
+- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
+- `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
+- `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
+- `eav-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `[eavVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
 
 ---
 
@@ -287,7 +321,12 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`:
 import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@aliifsoftware/eav-react';
 
 // Declarative context usage:
-<EavForm schema={authoringSchema} renderers={{ currency: CustomCurrencyInput }}>
+<EavForm
+  schema={authoringSchema}
+  renderers={{ currency: CustomCurrencyInput }}
+  onValidSubmit={(eav) => save(eav.exportState())}
+  onInvalidSubmit={(eav, summary) => console.log(summary.errorsByPath)}
+>
   <EavField path="customerName" />
   <EavCollection path="items">
     {({ indices, itemPath, append, remove }) => (
@@ -296,6 +335,10 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
   </EavCollection>
 </EavForm>
 ```
+
+`<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
+
+`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
@@ -310,4 +353,11 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 | `EVAL_TYPE_MISMATCH` | Operand or argument type mismatch during evaluation |
 | `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero |
 | `EVAL_UNKNOWN_FUNCTION` | Function name not found in registry |
-| `EVAL_INVALID_ARGUMENTS` | Invalid argument count or value passed to function |
+| `EVAL_INVALID_ARGUMENTS` | Invalid argument count passed to a function |
+| `EVAL_INVALID_ARGUMENT` | Built-in received a domain-invalid value |
+| `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison received `null` |
+| `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
+| `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
+| `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
+| `REENTRANT_TRANSACTION` | `runTransaction()` was called during `emit()` |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |

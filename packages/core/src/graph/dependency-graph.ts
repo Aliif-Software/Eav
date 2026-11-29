@@ -14,7 +14,7 @@ export class DependencyGraph implements IDependencyGraph {
   private staticEdges = new Map<string, Set<string>>();
 
   // Dynamic dependencies (runtime-expanded wildcards)
-  private dynamicEdges = new Map<string, Set<string>>();
+  private dynamicEdges = new Map<string, Map<string, Set<string>>>();
 
   // Track which paths have wildcards
   private wildcardPaths = new Set<string>();
@@ -51,25 +51,27 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     // Add dynamic edges
-    for (const [target, deps] of this.dynamicEdges) {
+    for (const [target, buckets] of this.dynamicEdges) {
       if (!allEdges.has(target)) {
         allEdges.set(target, new Set());
       }
-      for (const dep of deps) {
+      for (const dep of this.flattenDynamic(buckets)) {
         allEdges.get(target)!.add(dep);
       }
     }
+
+    const reverseEdges = this.buildReverseEdges(allEdges);
 
     // Find all affected nodes
     const affected = new Set<string>(changedPaths);
     const toProcess = [...changedPaths];
 
     while (toProcess.length > 0) {
-      const current = toProcess.pop()!;
+      const current = toProcess.pop();
+      if (current === undefined) break;
 
-      // Find all nodes that depend on current
-      for (const [target, deps] of allEdges) {
-        if (deps.has(current) && !affected.has(target)) {
+      for (const target of reverseEdges.get(current) ?? []) {
+        if (!affected.has(target)) {
           affected.add(target);
           toProcess.push(target);
         }
@@ -77,11 +79,34 @@ export class DependencyGraph implements IDependencyGraph {
     }
 
     // Topologically sort affected nodes
-    return this.topologicalSort(Array.from(affected), allEdges);
+    return this.topologicalSort(Array.from(affected), allEdges, reverseEdges);
   }
 
   resetDynamic(): void {
     this.dynamicEdges.clear();
+  }
+
+  clearDynamicEdgesForPrefix(prefix: string): void {
+    for (const [target, buckets] of this.dynamicEdges) {
+      for (const wildcardPath of [...buckets.keys()]) {
+        if (wildcardPath.startsWith(prefix)) {
+          buckets.delete(wildcardPath);
+        }
+      }
+      if (buckets.size === 0) {
+        this.dynamicEdges.delete(target);
+      }
+    }
+  }
+
+  private flattenDynamic(buckets: Map<string, Set<string>>): Set<string> {
+    const all = new Set<string>();
+    for (const concretePaths of buckets.values()) {
+      for (const path of concretePaths) {
+        all.add(path);
+      }
+    }
+    return all;
   }
 
   clone(): DependencyGraph {
@@ -91,8 +116,12 @@ export class DependencyGraph implements IDependencyGraph {
       copy.staticEdges.set(target, new Set(deps));
     }
 
-    for (const [target, deps] of this.dynamicEdges) {
-      copy.dynamicEdges.set(target, new Set(deps));
+    for (const [target, buckets] of this.dynamicEdges) {
+      const copied = new Map<string, Set<string>>();
+      for (const [wildcardPath, concretePaths] of buckets) {
+        copied.set(wildcardPath, new Set(concretePaths));
+      }
+      copy.dynamicEdges.set(target, copied);
     }
 
     for (const wildcardPath of this.wildcardPaths) {
@@ -108,36 +137,31 @@ export class DependencyGraph implements IDependencyGraph {
 
   getDependencies(path: string): string[] {
     const staticDeps = this.staticEdges.get(path);
-    const dynamicDeps = this.dynamicEdges.get(path);
+    const dynamicBuckets = this.dynamicEdges.get(path);
 
     const all = new Set<string>();
     if (staticDeps) {
       for (const dep of staticDeps) all.add(dep);
     }
-    if (dynamicDeps) {
-      for (const dep of dynamicDeps) all.add(dep);
+    if (dynamicBuckets) {
+      for (const dep of this.flattenDynamic(dynamicBuckets)) all.add(dep);
     }
 
     return Array.from(all);
   }
 
   // Dynamic expansion for wildcards
-  expandWildcard(wildcardPath: string, concretePaths: string[]): void {
+  replaceWildcardEdges(wildcardPath: string, concretePaths: string[]): void {
     // wildcardPath is like "Items[*].Price"
     // concretePaths are like ["Items[0].Price", "Items[1].Price"]
-
-    // Find all targets that depend on this wildcard
     for (const [target, deps] of this.staticEdges) {
-      if (deps.has(wildcardPath)) {
-        // Replace wildcard with concrete paths
-        if (!this.dynamicEdges.has(target)) {
-          this.dynamicEdges.set(target, new Set());
-        }
-
-        for (const concrete of concretePaths) {
-          this.dynamicEdges.get(target)!.add(concrete);
-        }
+      if (!deps.has(wildcardPath)) continue;
+      let buckets = this.dynamicEdges.get(target);
+      if (!buckets) {
+        buckets = new Map<string, Set<string>>();
+        this.dynamicEdges.set(target, buckets);
       }
+      buckets.set(wildcardPath, new Set(concretePaths));
     }
   }
 
@@ -207,55 +231,59 @@ export class DependencyGraph implements IDependencyGraph {
     return cycles;
   }
 
-  private topologicalSort(nodes: string[], edges: Map<string, Set<string>>): string[] {
+  private buildReverseEdges(edges: Map<string, Set<string>>): Map<string, string[]> {
+    const reverse = new Map<string, string[]>();
+    for (const [target, deps] of edges) {
+      for (const dep of deps) {
+        const targets = reverse.get(dep);
+        if (targets) {
+          targets.push(target);
+        } else {
+          reverse.set(dep, [target]);
+        }
+      }
+    }
+    return reverse;
+  }
+
+  private topologicalSort(
+    nodes: string[],
+    edges: Map<string, Set<string>>,
+    reverseEdges: Map<string, string[]> = this.buildReverseEdges(edges),
+  ): string[] {
+    const nodeSet = new Set(nodes);
     const inDegree = new Map<string, number>();
 
-    // Initialize in-degrees
     for (const node of nodes) {
       inDegree.set(node, 0);
     }
 
-    // Calculate in-degrees
     for (const node of nodes) {
-      const deps = edges.get(node);
-      if (deps) {
-        for (const dep of deps) {
-          if (nodes.includes(dep)) {
-            inDegree.set(node, (inDegree.get(node) || 0) + 1);
-          }
+      for (const dep of edges.get(node) ?? []) {
+        if (nodeSet.has(dep)) {
+          inDegree.set(node, (inDegree.get(node) ?? 0) + 1);
         }
       }
     }
 
-    // Kahn's algorithm
-    const queue: string[] = [];
+    const queue = nodes.filter((node) => inDegree.get(node) === 0);
     const result: string[] = [];
 
-    // Start with nodes that have no dependencies
-    for (const [node, degree] of inDegree) {
-      if (degree === 0) {
-        queue.push(node);
-      }
-    }
-
     while (queue.length > 0) {
-      const current = queue.shift()!;
+      const current = queue.shift();
+      if (current === undefined) break;
       result.push(current);
 
-      // Find nodes that depend on current
-      for (const [target, deps] of edges) {
-        if (deps.has(current) && nodes.includes(target)) {
-          const newDegree = (inDegree.get(target) || 0) - 1;
-          inDegree.set(target, newDegree);
-
-          if (newDegree === 0) {
-            queue.push(target);
-          }
+      for (const target of reverseEdges.get(current) ?? []) {
+        if (!nodeSet.has(target)) continue;
+        const newDegree = (inDegree.get(target) ?? 0) - 1;
+        inDegree.set(target, newDegree);
+        if (newDegree === 0) {
+          queue.push(target);
         }
       }
     }
 
-    // Check for cycles (shouldn't happen if detectCycles was called)
     if (result.length !== nodes.length) {
       throw new Error('Cycle detected in dependency graph');
     }

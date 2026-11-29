@@ -18,7 +18,12 @@
             "browser": "src/main.ts",
             "polyfills": [],
             "tsConfig": "tsconfig.app.json",
-            "assets": ["src/favicon.svg", "src/_redirects"],
+            "assets": [
+              "src/favicon.svg",
+              "src/_redirects",
+              "src/robots.txt",
+              "src/sitemap.xml"
+            ],
             "styles": ["src/styles.css"],
             "scripts": []
           },

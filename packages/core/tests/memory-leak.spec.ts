@@ -389,5 +389,58 @@ describe('memory leak tests', () => {
 
       engine.destroy();
     });
+
+    test('removing a row prunes stale wildcard edges', () => {
+      const engine = new EavEngine();
+
+      engine.compile({
+        items: {
+          collection: {
+            itemSchema: {
+              qty: { value: 1 },
+              lineTotal: { rule: 'qty * 2' },
+            },
+          },
+        },
+        grandTotal: { rule: 'SUM(items[*].lineTotal)' },
+      });
+      engine.appendItem('items', { qty: 1 });
+      engine.appendItem('items', { qty: 2 });
+
+      const graph = (engine as any).dependencyGraph;
+      expect(graph.getDependencies('grandTotal')).toEqual(
+        expect.arrayContaining(['items[0].lineTotal', 'items[1].lineTotal']),
+      );
+
+      engine.removeItem('items', 0);
+      expect(graph.getDependencies('grandTotal')).not.toContain('items[0].lineTotal');
+      expect(graph.getDependencies('grandTotal')).toContain('items[1].lineTotal');
+
+      engine.destroy();
+    });
+
+    test('row churn leaves no stale dynamic edges', () => {
+      const engine = new EavEngine();
+
+      engine.compile({
+        items: {
+          collection: {
+            itemSchema: {
+              qty: { value: 1 },
+            },
+          },
+        },
+        grandTotal: { rule: 'SUM(items[*].qty)' },
+      });
+
+      for (let i = 0; i < 1000; i++) engine.appendItem('items', { qty: 1 });
+      for (let i = 999; i >= 0; i--) engine.removeItem('items', i);
+
+      const edges: string[] = (engine as any).dependencyGraph.getDependencies('grandTotal');
+      expect(edges.filter((path) => /^items\[\d+\]/.test(path))).toEqual([]);
+      expect(engine.getBlackboard().get('grandTotal')).toMatchObject({ kind: 'value', value: 0 });
+
+      engine.destroy();
+    });
   });
 });

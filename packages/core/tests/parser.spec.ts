@@ -468,7 +468,7 @@ describe('Parser', () => {
     });
 
     it('should reject unexpected token', () => {
-      const result = parser.parse('1 + $');
+      const result = parser.parse('1 + @');
       expect(result.ok).toBe(false);
     });
 
@@ -596,5 +596,13 @@ describe('Parser', () => {
       const result = parser.parse('a > 1 ? 2');
       expect(result.ok).toBe(false);
     });
+  });
+
+  it('rejects expressions deeper than the configured limit', () => {
+    const result = parser.parse('('.repeat(200) + '1' + ')'.repeat(200));
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('PARSE_MAX_DEPTH_EXCEEDED');
+    }
   });
 });

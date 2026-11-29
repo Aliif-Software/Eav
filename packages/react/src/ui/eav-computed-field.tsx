@@ -33,7 +33,7 @@ export function EavComputedField({
         data-eav-computed={path}
         aria-invalid={hasError}
         aria-describedby={describedBy}
-        style={{ ...inputStyle, backgroundColor: 'var(--color-surface-hover)' }}
+        style={{ ...inputStyle, backgroundColor: 'var(--eav-color-surface-hover)' }}
       >
         {value === null || value === undefined ? '' : String(value)}
       </output>

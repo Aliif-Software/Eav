@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { EavEngine, EavSchema } from '../src';
+import { HiddenValueBehavior } from '../src/core/model';
 
 describe('Full Feature Integration', () => {
   let engine: EavEngine;
@@ -30,7 +31,7 @@ describe('Full Feature Integration', () => {
       subtotal: { rule: 'SUM(items[*].lineTotal)' },
       discountRate: {
         value: 0,
-        visibility: { rule: 'subtotal > 1000' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
       },
       discountAmount: {
         rule: 'IF(subtotal > 1000, subtotal * discountRate, 0)',
@@ -262,11 +263,11 @@ describe('Full Feature Integration', () => {
         quantity: { value: 5 },
         bulkDiscount: {
           value: 0,
-          visibility: { rule: 'quantity >= 10' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'quantity >= 10' },
         },
         premiumDiscount: {
           value: 0,
-          visibility: { rule: 'price > 500' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'price > 500' },
         },
         total: { rule: 'price * quantity' },
       };
@@ -295,7 +296,10 @@ describe('Full Feature Integration', () => {
         tier: { value: 'basic' },
         advancedFeature: {
           value: false,
-          visibility: { rule: 'tier == "premium" ? true : false' },
+          visibility: {
+            onHide: HiddenValueBehavior.Preserve,
+            rule: 'tier == "premium" ? true : false',
+          },
         },
       };
 

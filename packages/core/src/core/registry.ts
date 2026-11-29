@@ -1,16 +1,16 @@
 import { allBuiltins } from './builtins';
 import {
-  FunctionDefinition,
-  EngineValue,
-  FunctionArity,
-  FunctionCallback,
-  EvalResult,
+  FunctionMode,
+  type FunctionArity,
+  type FunctionCallback,
+  type FunctionDefinition,
+  type EvalResult,
+  type EngineValue,
 } from './model';
 
 export interface IFunctionRegistry {
   get(name: string): FunctionDefinition | undefined;
   register(def: FunctionDefinition): void;
-  registerFunction(name: string, evaluate: FunctionCallback): void;
   registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
   freeze(): void;
   isFrozen(): boolean;
@@ -39,24 +39,12 @@ export class FunctionRegistry implements IFunctionRegistry {
     this.definitions.set(def.name, def);
   }
 
-  registerFunction(name: string, evaluate: FunctionCallback): void;
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
-  registerFunction(
-    name: string,
-    arityOrEvaluate: FunctionArity | FunctionCallback,
-    evaluate?: FunctionCallback,
-  ): void {
-    const arity = typeof arityOrEvaluate === 'function' ? 'variadic' : arityOrEvaluate;
-    const callback = typeof arityOrEvaluate === 'function' ? arityOrEvaluate : evaluate;
-
-    if (callback === undefined) {
-      throw new Error(`Cannot register function "${name}": missing implementation`);
-    }
-
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void {
     this.register({
       name,
       arity,
-      evaluate: (args) => normalizeFunctionResult(callback(args)),
+      mode: FunctionMode.Eager,
+      evaluate: (args) => normalizeFunctionResult(evaluate([...args])),
     });
   }
 
@@ -83,7 +71,6 @@ function normalizeFunctionResult(
   if (isEvalResult(result)) {
     return result;
   }
-
   return { ok: true, value: result };
 }
 

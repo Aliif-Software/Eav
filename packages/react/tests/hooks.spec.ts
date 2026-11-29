@@ -1,4 +1,5 @@
 import type { AuthoringSchema, EavSchema } from '@aliifsoftware/eav-core';
+import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -161,6 +162,7 @@ import {
   useEavEngine,
   useEavField,
   useEngineVersion,
+  useEavHistory,
 } from '../src';
 
 describe('@aliifsoftware/eav-react hooks & UI components', () => {
@@ -174,7 +176,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
       total: { rule: 'price * qty' },
       discountNote: {
         value: 'VIP',
-        visibility: { rule: 'total >= 200' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'total >= 200' },
       },
     };
 
@@ -260,7 +262,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
       },
       voterId: {
         value: '',
-        visibility: { rule: 'age >= 18' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'age >= 18' },
       },
     };
 
@@ -330,7 +332,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
 
     input = findVNode(harness.result.vnode, (n) => n.type === 'input');
     expect(input?.props.value).toBe('');
-    expect(harness.result.eav.getValue('qty')).toBe('');
+    expect(harness.result.eav.getValue('qty')).toBeNull();
 
     // Type '42'
     const onChangeAfterClear = input?.props.onChange as (e: { target: { value: string } }) => void;
@@ -360,7 +362,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
       summary: { rule: 'basePrice * multiplier' },
       secret: {
         value: 'hidden',
-        visibility: { rule: 'agree == true' },
+        visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'agree == true' },
       },
     };
 
@@ -461,16 +463,16 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
-  it('EavForm renders children with live engine API and handles onSubmit with preventDefault', () => {
+  it('EavForm verifies validity before calling onValidSubmit', async () => {
     const schema: EavSchema = {
       name: { value: 'Ada' },
     };
-    const onSubmit = vi.fn();
+    const onValidSubmit = vi.fn();
 
     const harness = mountHook(() =>
       EavForm({
         schema,
-        onSubmit,
+        onValidSubmit,
         className: 'eav-test-form',
         children: (api) => EavField({ engine: api, path: 'name', label: 'Name' }),
       }),
@@ -481,12 +483,14 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     expect(formNode?.props.className).toBe('eav-test-form');
 
     const preventDefault = vi.fn();
-    const handleSubmit = formNode?.props.onSubmit as (e: { preventDefault: () => void }) => void;
-    handleSubmit({ preventDefault });
+    const handleSubmit = formNode?.props.onSubmit as (e: {
+      preventDefault: () => void;
+    }) => Promise<void>;
+    await handleSubmit({ preventDefault });
 
     expect(preventDefault).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0]?.[0]?.getValue('name')).toBe('Ada');
+    expect(onValidSubmit).toHaveBeenCalledTimes(1);
+    expect(onValidSubmit.mock.calls[0]?.[0]?.getValue('name')).toBe('Ada');
 
     harness.unmount();
   });
@@ -574,7 +578,8 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
       const formTree = EavForm({
         schema: authoring,
         renderers: { currency: CustomCurrency as never },
-        children: () => EavField({ path: 'currencyAmount' }),
+        onValidSubmit: () => {},
+        children: () => ({ type: EavField, props: { path: 'currencyAmount' } }) as never,
       });
       return { eav, collectionTree, formTree };
     });
@@ -642,7 +647,7 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
         discountRate: {
           type: 'number',
           value: 0,
-          visibility: { rule: 'subtotal > 1000' },
+          visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
         },
       },
     };
@@ -663,6 +668,65 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     expect(harness.result.getValue('subtotal')).toBe(6000);
     expect(harness.result.visibility['discountRate']).toBe(true);
     expect(Object.keys(harness.result.snapshot)).toContain('items[0].description');
+
+    harness.unmount();
+  });
+
+  it('lists collection items appended after mount', () => {
+    const harness = mountHook(() => {
+      const eav = useEavEngine({
+        items: {
+          collection: {
+            itemSchema: {
+              name: { value: '' },
+            },
+          },
+        },
+      });
+      const tree = EavCollection({
+        engine: eav,
+        path: 'items',
+        children: (api) => ({ type: 'section', props: { indices: api.indices } }) as never,
+      });
+      return { eav, tree };
+    });
+
+    harness.result.eav.appendItem('items', { name: 'A' });
+    harness.result.eav.appendItem('items', { name: 'B' });
+    harness.rerender();
+
+    const section = findVNode(harness.result.tree, (node) => node.type === 'section');
+    expect(section?.props.indices).toEqual([0, 1]);
+
+    harness.unmount();
+  });
+
+  it('notifies the React store when compile is called after mount', () => {
+    const harness = mountHook(() => useEavEngine());
+
+    harness.result.compile({ a: { value: 1 } });
+    harness.rerender();
+
+    expect(harness.result.compiled).toBe(true);
+    expect(harness.result.snapshot).toHaveProperty('a');
+
+    harness.unmount();
+  });
+
+  it('useEavHistory undoes edits through a first-class hook', () => {
+    const harness = mountHook(() => {
+      const eav = useEavEngine({ a: { value: 1 } });
+      const history = useEavHistory(eav.engine);
+      return { eav, history };
+    });
+
+    harness.result.eav.setValue('a', 2);
+    harness.rerender();
+    expect(harness.result.history.canUndo).toBe(true);
+
+    harness.result.history.undo();
+    harness.rerender();
+    expect(harness.result.eav.getValue('a')).toBe(1);
 
     harness.unmount();
   });

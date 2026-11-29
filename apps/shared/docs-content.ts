@@ -233,15 +233,15 @@ pnpm run demo:react   # http://localhost:4201`,
           'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions and validators before compiling; they are resolved by name.',
         ],
         bullets: [
-          'compile(schema, options?) — build the graph; options can stamp schemaVersion.',
-          'isCompiled() — guard code that assumes a schema is present.',
-          'lintSchema(schema) — static checks for empty rules, syntax errors, and unknown dependencies.',
-          'getSchema() and getSchemaVersion() — inspect what was compiled.',
+          'compile(schema, options?): build the graph; options can stamp schemaVersion.',
+          'isCompiled(): guard code that assumes a schema is present.',
+          'lintSchema(schema): static checks for empty rules, syntax errors, and unknown dependencies.',
+          'getSchema() and getSchemaVersion(): inspect what was compiled.',
         ],
-        code: `import { EavEngine, lintSchema } from '@aliifsoftware/eav-core';
+        code: `import { ArityKind, EavEngine, lintSchema } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
-engine.registerFunction('DOUBLE', (value) => Number(value) * 2);
+engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([value]) => Number(value) * 2);
 engine.compile(schema, { schemaVersion: '1.0' });
 
 lintSchema(schema); // { ok: boolean, issues: [...] }`,
@@ -252,11 +252,11 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
           'Mutations go through commands. setValue() is shorthand for a SET_VALUE command; batch() groups commands so subscribers receive one ChangeSet. getValue() returns a value only for paths whose node kind is "value".',
         ],
         bullets: [
-          'dispatch(command) — send a single ActionCommand and receive a ChangeSet.',
-          'execute(commands) — run several commands in one transaction.',
-          'subscribe(listener) — observe ChangeSets; returns an unsubscribe function.',
-          'getBlackboard().snapshot() — inspect raw value and error nodes.',
-          'explain(path) — report value, rule, dependencies, dependents, visibility, and validations.',
+          'dispatch(command): send a single ActionCommand and receive a ChangeSet.',
+          'execute(commands): run several commands in one transaction.',
+          'subscribe(listener): observe ChangeSets; returns an unsubscribe function.',
+          'getBlackboard().snapshot(): inspect raw value and error nodes.',
+          'explain(path): report value, rule, dependencies, dependents, visibility, and validations.',
         ],
         code: `const unsubscribe = engine.subscribe((changeSet) => {
   console.log(changeSet.changes, changeSet.errors);
@@ -300,11 +300,11 @@ unsubscribe();`,
           'EavEngineWithValidation evaluates validation rules and exposes the results. Built-in rules cover required and email; any other expression can reference value to validate the field itself. Custom named validators are registered before compilation.',
         ],
         bullets: [
-          'validateAll() — every ValidationResult in one pass.',
-          'validateField(path) and validateFieldValue(path, value) — check one field.',
-          'getValidationState(path) — last result for a path.',
-          'subscribeToValidations(listener) — react to validation changes.',
-          'AsyncValidationService — debounced async validators with AbortController cancellation.',
+          'validateAll(): every ValidationResult in one pass.',
+          'validateField(path) and validateFieldValue(path, value): check one field.',
+          'getValidationState(path): last result for a path.',
+          'subscribeToValidations(listener): react to validation changes.',
+          'AsyncValidationService: debounced async validators with AbortController cancellation.',
         ],
         code: `import { EavEngineWithValidation } from '@aliifsoftware/eav-core';
 
@@ -483,9 +483,9 @@ export class OrderFormComponent {}`,
       {
         title: 'Entry points',
         bullets: [
-          '@aliifsoftware/eav-angular — schema transform types and SchemaTransform re-exports.',
-          '@aliifsoftware/eav-angular/runtime — services, components, directives, provideEavForm(), and provideEavFieldRenderers().',
-          '@aliifsoftware/eav-angular/schema-transform — the transform entry point on its own.',
+          '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports.',
+          '@aliifsoftware/eav-angular/runtime: services, components, directives, provideEavForm(), and provideEavFieldRenderers().',
+          '@aliifsoftware/eav-angular/schema-transform: the transform entry point on its own.',
         ],
       },
     ],
@@ -511,17 +511,17 @@ yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next`,
       {
         title: 'Form setup',
         paragraphs: [
-          'EavForm compiles the schema, creates one engine, and shares it through context. Use the render-prop form when the layout needs engine state, or pass children when it does not.',
+          'EavForm compiles the schema, creates one engine, and shares it through context. It renders the form element and calls onValidSubmit only after validation succeeds. Use onInvalidSubmit to inspect field errors.',
         ],
         code: `import { EavField, EavForm } from '@aliifsoftware/eav-react';
 
-<EavForm schema={invoiceSchema}>
-  {(eav) => (
-    <form onSubmit={eav.validations.every((v) => v.valid) ? save : undefined}>
-      <EavField path="customerName" />
-      <button type="submit">Save</button>
-    </form>
-  )}
+<EavForm
+  schema={invoiceSchema}
+  onValidSubmit={(eav) => save(eav.exportState())}
+  onInvalidSubmit={(_eav, summary) => console.log(summary.errorsByPath)}
+>
+  <EavField path="customerName" />
+  <button type="submit">Save</button>
 </EavForm>`,
       },
       {

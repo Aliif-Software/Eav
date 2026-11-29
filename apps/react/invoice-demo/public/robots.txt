@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://aliif-software.github.io/Eav/sitemap.xml

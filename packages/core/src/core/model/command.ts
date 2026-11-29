@@ -1,6 +1,11 @@
+import {
+  CommandType,
+  type CommandOrigin,
+  type FieldMetadataKey,
+  type ResetMode,
+  type ResetScope,
+} from '../../constants';
 import type { EngineValue, EavField } from './value';
-
-export type CommandOrigin = 'USER' | 'SYSTEM' | 'AI';
 
 export interface BaseCommand {
   path: string;
@@ -8,34 +13,34 @@ export interface BaseCommand {
 }
 
 export interface SetValueCommand extends BaseCommand {
-  type: 'SET_VALUE';
+  type: typeof CommandType.SetValue;
   payload: EngineValue;
 }
 
 export interface DeleteCommand extends BaseCommand {
-  type: 'DELETE';
+  type: typeof CommandType.Delete;
 }
 
 export interface ResetCommand extends BaseCommand {
-  type: 'RESET';
+  type: typeof CommandType.Reset;
   payload?: {
-    scope?: 'PATH' | 'SUBTREE';
-    mode?: 'TO_SCHEMA_DEFAULT' | 'DELETE';
+    scope?: ResetScope;
+    mode?: ResetMode;
   };
 }
 
 export interface PatchMetadataCommand extends BaseCommand {
-  type: 'PATCH_METADATA';
-  payload: Partial<Pick<EavField, 'value' | 'rule' | 'precision' | 'validations' | 'visibility'>>;
+  type: typeof CommandType.PatchMetadata;
+  payload: Partial<Pick<EavField, FieldMetadataKey>>;
 }
 
 export interface AppendItemCommand extends BaseCommand {
-  type: 'APPEND_ITEM';
+  type: typeof CommandType.AppendItem;
   payload?: Record<string, EngineValue>;
 }
 
 export interface RemoveItemCommand extends BaseCommand {
-  type: 'REMOVE_ITEM';
+  type: typeof CommandType.RemoveItem;
   index: number;
 }
 

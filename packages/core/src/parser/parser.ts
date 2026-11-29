@@ -1,4 +1,4 @@
-import { AstNodeType } from '../constants';
+import { AstNodeType, ErrorCode } from '../constants';
 import type {
   ASTNode,
   BinaryExpressionNode,
@@ -6,6 +6,8 @@ import type {
   LiteralNode,
   ParseResult,
 } from './ast';
+
+export const MAX_EXPRESSION_DEPTH = 100;
 
 export type ParserBinaryOperator = BinaryExpressionNode['operator'];
 
@@ -20,6 +22,7 @@ export interface ParserOptions {
   keywordLiterals?: Readonly<Record<string, LiteralNode['value']>>;
   stringEscapes?: Readonly<Record<string, string>>;
   operators?: Partial<Record<ParserBinaryOperator, BinaryOperatorConfig>>;
+  maxDepth?: number;
 }
 
 type BinaryOperator = ParserBinaryOperator;
@@ -61,6 +64,8 @@ export class Parser {
   private readonly operatorTokens: readonly BinaryOperator[];
   private readonly keywordLiterals: Readonly<Record<string, LiteralNode['value']>>;
   private readonly stringEscapes: Readonly<Record<string, string>>;
+  private readonly maxDepth: number;
+  private depth = 0;
 
   private readonly accessParsers: Readonly<Record<string, (node: ASTNode) => ASTNode>> = {
     '.': (node) => this.parseMemberAccess(node),
@@ -77,11 +82,13 @@ export class Parser {
     this.operatorTokens = sortOperatorTokens(Object.keys(this.binaryOperators) as BinaryOperator[]);
     this.keywordLiterals = { ...DEFAULT_KEYWORD_LITERALS, ...options.keywordLiterals };
     this.stringEscapes = { ...DEFAULT_STRING_ESCAPES, ...options.stringEscapes };
+    this.maxDepth = options.maxDepth ?? MAX_EXPRESSION_DEPTH;
   }
 
   parse(input: string): ParseResult {
     this.input = input.trim();
     this.position = 0;
+    this.depth = 0;
 
     if (this.input === '') {
       return {
@@ -109,34 +116,52 @@ export class Parser {
       if (error instanceof ParseErrorException) {
         return {
           ok: false,
-          error: { message: error.message, position: error.position },
+          error: {
+            message: error.message,
+            position: error.position,
+            ...(error.code ? { code: error.code } : {}),
+          },
         };
       }
       throw error;
     }
   }
 
+  private withDepth<T>(fn: () => T): T {
+    if (++this.depth > this.maxDepth) {
+      this.depth--;
+      this.error('Expression nesting exceeds maximum depth', ErrorCode.ParseMaxDepthExceeded);
+    }
+    try {
+      return fn();
+    } finally {
+      this.depth--;
+    }
+  }
+
   // Expression parsing with operator precedence
   // Lowest: ternary, then binary operators by precedence table.
   private parseExpression(): ASTNode {
-    return this.parseConditional();
+    return this.withDepth(() => this.parseConditional());
   }
 
   private parseConditional(): ASTNode {
-    const test = this.parseBinaryExpression(0);
+    return this.withDepth(() => {
+      const test = this.parseBinaryExpression(0);
 
-    this.skipWhitespace();
-    if (this.match('?')) {
-      const consequent = this.parseConditional();
       this.skipWhitespace();
-      if (!this.match(':')) {
-        this.error('Expected ":" in ternary expression');
+      if (this.match('?')) {
+        const consequent = this.parseConditional();
+        this.skipWhitespace();
+        if (!this.match(':')) {
+          this.error('Expected ":" in ternary expression');
+        }
+        const alternate = this.parseConditional();
+        return { type: AstNodeType.ConditionalExpression, test, consequent, alternate };
       }
-      const alternate = this.parseConditional();
-      return { type: AstNodeType.ConditionalExpression, test, consequent, alternate };
-    }
 
-    return test;
+      return test;
+    });
   }
 
   // Precedence-climbing parser for binary operators.
@@ -179,24 +204,26 @@ export class Parser {
   }
 
   private parseUnary(): ASTNode {
-    this.skipWhitespace();
+    return this.withDepth(() => {
+      this.skipWhitespace();
 
-    // Unary minus: -expr
-    // Keep negative number literals intact (e.g., -5).
-    if (this.peek() === '-' && !this.isDigit(this.input[this.position + 1] ?? '\0')) {
-      this.position++;
-      const argument = this.parseUnary();
-      return { type: AstNodeType.UnaryExpression, operator: '-', argument };
-    }
+      // Unary minus: -expr
+      // Keep negative number literals intact (e.g., -5).
+      if (this.peek() === '-' && !this.isDigit(this.input[this.position + 1] ?? '\0')) {
+        this.position++;
+        const argument = this.parseUnary();
+        return { type: AstNodeType.UnaryExpression, operator: '-', argument };
+      }
 
-    // Unary NOT: !expr (but not !=, which is handled by the binary operator table).
-    if (this.peek() === '!' && this.input[this.position + 1] !== '=') {
-      this.position++;
-      const argument = this.parseUnary();
-      return { type: AstNodeType.UnaryExpression, operator: '!', argument };
-    }
+      // Unary NOT: !expr (but not !=, which is handled by the binary operator table).
+      if (this.peek() === '!' && this.input[this.position + 1] !== '=') {
+        this.position++;
+        const argument = this.parseUnary();
+        return { type: AstNodeType.UnaryExpression, operator: '!', argument };
+      }
 
-    return this.parsePrimaryWithAccess();
+      return this.parsePrimaryWithAccess();
+    });
   }
 
   private parsePrimaryWithAccess(): ASTNode {
@@ -207,7 +234,7 @@ export class Parser {
   private parsePrimary(): ASTNode {
     this.skipWhitespace();
 
-    if (this.isAlpha(this.peek())) {
+    if (this.isIdentifierStart(this.peek())) {
       return this.parseIdentifierLike();
     }
 
@@ -358,7 +385,7 @@ export class Parser {
 
     while (this.position < this.input.length) {
       const char = this.peek();
-      if (this.isAlpha(char) || this.isDigit(char) || char === '_') {
+      if (this.isIdentifierStart(char) || this.isDigit(char)) {
         result += char;
         this.position++;
       } else {
@@ -494,6 +521,10 @@ export class Parser {
     return /[a-zA-Z]/.test(char);
   }
 
+  private isIdentifierStart(char: string): boolean {
+    return /[a-zA-Z_$]/.test(char);
+  }
+
   private isDigit(char: string): boolean {
     return /[0-9]/.test(char);
   }
@@ -520,8 +551,8 @@ export class Parser {
     return { type: AstNodeType.BinaryExpression, operator, left, right };
   }
 
-  private error(message: string): never {
-    throw new ParseErrorException(message, this.position);
+  private error(message: string, code?: ErrorCode): never {
+    throw new ParseErrorException(message, this.position, code);
   }
 }
 
@@ -529,6 +560,7 @@ class ParseErrorException extends Error {
   constructor(
     message: string,
     public position: number,
+    public code?: ErrorCode,
   ) {
     super(message);
     this.name = 'ParseErrorException';

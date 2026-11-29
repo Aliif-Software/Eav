@@ -20,7 +20,19 @@ export interface IBlackboard {
   snapshot(): Readonly<Record<string, ValueNode>>;
 }
 
-export type PrecisionMode = 'STANDARD' | 'DECIMAL' | 'SCIENTIFIC';
+export const PrecisionMode = {
+  Standard: 'STANDARD',
+  Decimal: 'DECIMAL',
+  Scientific: 'SCIENTIFIC',
+} as const;
+export type PrecisionMode = (typeof PrecisionMode)[keyof typeof PrecisionMode];
+
+export const HiddenValueBehavior = {
+  Omit: 'omit',
+  Preserve: 'preserve',
+  Reset: 'reset',
+} as const;
+export type HiddenValueBehavior = (typeof HiddenValueBehavior)[keyof typeof HiddenValueBehavior];
 
 export interface FieldValidationRule {
   rule: string;
@@ -28,12 +40,17 @@ export interface FieldValidationRule {
   severity?: 'error' | 'warning';
 }
 
+export interface FieldVisibilityRule {
+  readonly rule: string;
+  readonly onHide: HiddenValueBehavior;
+}
+
 export interface EavField {
   value?: EngineValue;
   rule?: string;
   precision?: PrecisionMode;
   validations?: FieldValidationRule[];
-  visibility?: { rule: string };
+  visibility?: FieldVisibilityRule;
   collection?: {
     itemSchema: Record<string, EavField>;
   };

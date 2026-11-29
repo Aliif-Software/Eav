@@ -1,6 +1,16 @@
 import { AstNodeType, ErrorCode } from '../constants';
-import type { EvalResult, EngineValue, ValueNode } from '../core/model';
+import {
+  ArityKind,
+  FunctionMode,
+  FunctionName,
+  type EvalResult,
+  type EngineValue,
+  type ValueNode,
+} from '../core/model';
+import type { PrecisionMode } from '../core/model';
 import type { IFunctionRegistry } from '../core/registry';
+import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
+import type { IPrecisionPolicy } from '../precision/precision-policy';
 import type {
   ASTNode,
   LiteralNode,
@@ -30,17 +40,40 @@ type NodeEvaluatorMap = {
   [K in AstNodeType]: TypedNodeEvaluator<Extract<ASTNode, { type: K }>>;
 };
 
-type TypedPathBuilder<T extends ASTNode> = (node: T) => string;
+const DECIMAL_AGGREGATES = new Set<string>([
+  FunctionName.Sum,
+  FunctionName.Avg,
+  FunctionName.SumIf,
+]);
 
-type PathBuilderMap = {
-  [K in AstNodeType]?: TypedPathBuilder<Extract<ASTNode, { type: K }>>;
-};
+export interface NumericPrecisionContext {
+  readonly policy: IPrecisionPolicy;
+  getPrecision(path: string): PrecisionMode | undefined;
+}
 
 export class Evaluator implements IEvaluator {
-  constructor(private functionRegistry: IFunctionRegistry) {}
+  constructor(
+    private functionRegistry: IFunctionRegistry,
+    private numericAdapter: NumericAdapter = new Ieee754Adapter(),
+    private precisionContext?: NumericPrecisionContext,
+  ) {}
 
   evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
-    return this.evaluateNode(ast, context);
+    return this.evaluateChecked(ast, context);
+  }
+
+  private evaluateChecked(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
+    const result = this.evaluateNodeUnchecked(node, context);
+    if (result.ok && typeof result.value === 'number' && !Number.isFinite(result.value)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalNumericOverflow,
+          message: 'Expression produced a non-finite number',
+        },
+      };
+    }
+    return result;
   }
 
   private readonly nodeEvaluators: NodeEvaluatorMap = {
@@ -57,7 +90,7 @@ export class Evaluator implements IEvaluator {
       this.evaluateConditionalExpression(node, context),
   };
 
-  private evaluateNode(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
+  private evaluateNodeUnchecked(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     switch (node.type) {
       case AstNodeType.Literal:
         return this.nodeEvaluators[node.type](node, context);
@@ -93,6 +126,16 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateIdentifier(node: IdentifierNode, context: EvalContext): EvalResult<EngineValue> {
+    if (!Object.hasOwn(context, node.name)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalUndefinedRuntimeValue,
+          message: `Identifier "${node.name}" is not defined`,
+          path: node.name,
+        },
+      };
+    }
     const valueNode = context[node.name];
 
     if (valueNode === undefined) {
@@ -120,13 +163,22 @@ export class Evaluator implements IEvaluator {
     node: UnaryExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const argumentResult = this.evaluateNode(node.argument, context);
+    const argumentResult = this.evaluateChecked(node.argument, context);
     if (!argumentResult.ok) return argumentResult;
 
     const value = argumentResult.value;
 
     switch (node.operator) {
       case '-':
+        if (value === null) {
+          return {
+            ok: false,
+            error: {
+              code: ErrorCode.EvalNullOperand,
+              message: 'Unary minus cannot be applied to null',
+            },
+          };
+        }
         if (typeof value !== 'number') {
           return {
             ok: false,
@@ -160,9 +212,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private readonly numericOperators: Readonly<Record<string, NumericBinaryHandler>> = {
-    '+': (left, right) => ({ ok: true, value: left + right }),
-    '-': (left, right) => ({ ok: true, value: left - right }),
-    '*': (left, right) => ({ ok: true, value: left * right }),
+    '+': (left, right) => ({ ok: true, value: this.numericAdapter.add(left, right) }),
+    '-': (left, right) => ({ ok: true, value: this.numericAdapter.sub(left, right) }),
+    '*': (left, right) => ({ ok: true, value: this.numericAdapter.mul(left, right) }),
     '/': (left, right) => {
       if (right === 0) {
         return {
@@ -173,7 +225,7 @@ export class Evaluator implements IEvaluator {
           },
         };
       }
-      return { ok: true, value: left / right };
+      return { ok: true, value: this.numericAdapter.div(left, right) };
     },
     '>': (left, right) => ({ ok: true, value: left > right }),
     '<': (left, right) => ({ ok: true, value: left < right }),
@@ -185,10 +237,10 @@ export class Evaluator implements IEvaluator {
     node: BinaryExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const leftResult = this.evaluateNode(node.left, context);
+    const leftResult = this.evaluateChecked(node.left, context);
     if (!leftResult.ok) return leftResult;
 
-    const rightResult = this.evaluateNode(node.right, context);
+    const rightResult = this.evaluateChecked(node.right, context);
     if (!rightResult.ok) return rightResult;
 
     const left = leftResult.value;
@@ -196,6 +248,8 @@ export class Evaluator implements IEvaluator {
 
     const numericHandler = this.numericOperators[node.operator];
     if (numericHandler !== undefined) {
+      const precisionError = this.checkNumericPrecision(node);
+      if (precisionError) return precisionError;
       return this.applyNumericBinary(node.operator, left, right, numericHandler);
     }
 
@@ -219,12 +273,39 @@ export class Evaluator implements IEvaluator {
     }
   }
 
+  private checkNumericPrecision(node: BinaryExpressionNode): EvalResult<EngineValue> | null {
+    if (!this.precisionContext) return null;
+    const leftPath = this.getPathFromNode(node.left);
+    const rightPath = this.getPathFromNode(node.right);
+    if (leftPath === '' || rightPath === '') return null;
+    const left = this.precisionContext.getPrecision(leftPath);
+    const right = this.precisionContext.getPrecision(rightPath);
+    if (left === undefined || right === undefined || left === right) return null;
+    if (this.precisionContext.policy.getResultPrecision(left, right) !== null) return null;
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: `Cannot mix precision modes ${left} and ${right}`,
+      },
+    };
+  }
+
   private applyNumericBinary(
     operator: string,
     left: EngineValue,
     right: EngineValue,
     handler: NumericBinaryHandler,
   ): EvalResult<EngineValue> {
+    if (left === null || right === null) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalNullOperand,
+          message: `Operator ${operator} cannot be applied to null`,
+        },
+      };
+    }
     if (typeof left !== 'number' || typeof right !== 'number') {
       return this.typeMismatchError(operator, left, right);
     }
@@ -293,7 +374,24 @@ export class Evaluator implements IEvaluator {
       return this.evaluateWildcardPath(fullWildcardPath, context);
     }
 
-    const objectResult = this.evaluateNode(node.object, context);
+    const scopedPath = this.getScopedPath(node);
+    if (scopedPath !== null && Object.hasOwn(context, scopedPath)) {
+      const valueNode = context[scopedPath];
+      if (valueNode === undefined) {
+        return {
+          ok: false,
+          error: {
+            code: ErrorCode.EvalUndefinedRuntimeValue,
+            message: `Property "${scopedPath}" is undefined`,
+            path: scopedPath,
+          },
+        };
+      }
+      if (valueNode.kind === 'error') return { ok: false, error: valueNode.error };
+      return { ok: true, value: valueNode.value };
+    }
+
+    const objectResult = this.evaluateChecked(node.object, context);
     if (!objectResult.ok) return objectResult;
 
     const obj = objectResult.value;
@@ -309,6 +407,16 @@ export class Evaluator implements IEvaluator {
     }
 
     const record = obj as Record<string, EngineValue>;
+    if (!Object.hasOwn(record, node.property)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalUndefinedRuntimeValue,
+          message: `Property "${node.property}" is undefined`,
+          path: node.property,
+        },
+      };
+    }
     const value = record[node.property];
 
     if (value === undefined) {
@@ -348,7 +456,7 @@ export class Evaluator implements IEvaluator {
     node: IndexExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const objectResult = this.evaluateNode(node.object, context);
+    const objectResult = this.evaluateChecked(node.object, context);
     if (!objectResult.ok) return objectResult;
 
     const obj = objectResult.value;
@@ -396,28 +504,30 @@ export class Evaluator implements IEvaluator {
     return this.evaluateWildcardPath(wildcardPath, context);
   }
 
-  private readonly pathBuilders: PathBuilderMap = {
-    [AstNodeType.Identifier]: (node) => node.name,
-    [AstNodeType.UnaryExpression]: (node) =>
-      `${node.operator}${this.getPathFromNode(node.argument)}`,
-    [AstNodeType.MemberExpression]: (node) =>
-      `${this.getPathFromNode(node.object)}.${node.property}`,
-    [AstNodeType.IndexExpression]: (node) => `${this.getPathFromNode(node.object)}[${node.index}]`,
-    [AstNodeType.WildcardExpression]: (node) => `${this.getPathFromNode(node.object)}[*]`,
-  };
+  private getScopedPath(node: MemberExpressionNode): string | null {
+    const parts: string[] = [node.property];
+    let current: ASTNode = node.object;
+    while (current.type === AstNodeType.MemberExpression) {
+      parts.unshift(current.property);
+      current = current.object;
+    }
+    if (current.type !== AstNodeType.Identifier) return null;
+    parts.unshift(current.name);
+    return parts.join('.');
+  }
 
   private getPathFromNode(node: ASTNode): string {
     switch (node.type) {
       case AstNodeType.Identifier:
-        return this.pathBuilders[node.type]!(node);
+        return node.name;
       case AstNodeType.UnaryExpression:
-        return this.pathBuilders[node.type]!(node);
+        return `${node.operator}${this.getPathFromNode(node.argument)}`;
       case AstNodeType.MemberExpression:
-        return this.pathBuilders[node.type]!(node);
+        return `${this.getPathFromNode(node.object)}.${node.property}`;
       case AstNodeType.IndexExpression:
-        return this.pathBuilders[node.type]!(node);
+        return `${this.getPathFromNode(node.object)}[${node.index}]`;
       case AstNodeType.WildcardExpression:
-        return this.pathBuilders[node.type]!(node);
+        return `${this.getPathFromNode(node.object)}[*]`;
       default:
         return '';
     }
@@ -440,21 +550,47 @@ export class Evaluator implements IEvaluator {
       };
     }
 
-    if (func.arity !== 'variadic' && node.args.length !== func.arity) {
+    const count = node.args.length;
+    const arity = func.arity;
+    const arityOk =
+      arity.kind === ArityKind.Exact
+        ? count === arity.count
+        : arity.kind === ArityKind.Range
+          ? count >= arity.min && count <= arity.max
+          : count >= arity.min;
+    if (!arityOk) {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalInvalidArguments,
-          message: `Function ${node.callee} expects ${func.arity} arguments, got ${node.args.length}`,
+          message: `Function ${node.callee} received ${count} arguments, which does not match its arity`,
           path: node.callee,
         },
       };
     }
 
-    const argsResult = this.evaluateArgumentList(node.args, context);
-    if (!argsResult.ok) return argsResult;
+    let result: EvalResult<EngineValue>;
+    if (func.mode === FunctionMode.Lazy) {
+      result = func.evaluate(node.args, {
+        scope: context,
+        evaluate: (arg) => this.evaluateChecked(arg, context),
+        evaluateIn: (arg, scope) => this.evaluateChecked(arg, scope),
+      });
+    } else {
+      const argsResult = this.evaluateArgumentList(node.args, context);
+      if (!argsResult.ok) return argsResult;
+      result = func.evaluate(argsResult.value);
+    }
 
-    return func.evaluate(argsResult.value);
+    if (
+      result.ok &&
+      typeof result.value === 'number' &&
+      DECIMAL_AGGREGATES.has(node.callee) &&
+      this.numericAdapter.mode === NumericMode.FixedDecimal
+    ) {
+      return { ok: true, value: this.numericAdapter.round(result.value, 6) };
+    }
+    return result;
   }
 
   private evaluateArgumentList(
@@ -463,7 +599,7 @@ export class Evaluator implements IEvaluator {
   ): EvalResult<EngineValue[]> {
     const values: EngineValue[] = [];
     for (const arg of args) {
-      const result = this.evaluateNode(arg, context);
+      const result = this.evaluateChecked(arg, context);
       if (!result.ok) return result;
       values.push(result.value);
     }
@@ -474,11 +610,11 @@ export class Evaluator implements IEvaluator {
     node: ConditionalExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const testResult = this.evaluateNode(node.test, context);
+    const testResult = this.evaluateChecked(node.test, context);
     if (!testResult.ok) return testResult;
 
     const branch = testResult.value ? node.consequent : node.alternate;
-    return this.evaluateNode(branch, context);
+    return this.evaluateChecked(branch, context);
   }
 
   private typeMismatchError(

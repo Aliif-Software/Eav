@@ -1,4 +1,4 @@
-import { CommandType } from '../constants';
+import { CommandOrigin, CommandType } from '../constants';
 import type {
   ActionCommand,
   ChangeSet,
@@ -52,7 +52,12 @@ export function importEngineState(
     for (const [path, value] of Object.entries(state.values)) {
       const field = host.getSchema()[path];
       if (field && !field.rule) {
-        dispatch({ type: CommandType.SetValue, path, payload: value, origin: 'SYSTEM' });
+        dispatch({
+          type: CommandType.SetValue,
+          path,
+          payload: value,
+          origin: CommandOrigin.System,
+        });
       }
     }
 
@@ -60,9 +65,14 @@ export function importEngineState(
       if (field.rule || field.collection || /\[\d+\]\./.test(path)) continue;
       if (!(path in state.values) && host.getBlackboard().get(path) !== undefined) {
         if (field.value !== undefined) {
-          dispatch({ type: CommandType.SetValue, path, payload: field.value, origin: 'SYSTEM' });
+          dispatch({
+            type: CommandType.SetValue,
+            path,
+            payload: field.value,
+            origin: CommandOrigin.System,
+          });
         } else {
-          dispatch({ type: CommandType.Delete, path, origin: 'SYSTEM' });
+          dispatch({ type: CommandType.Delete, path, origin: CommandOrigin.System });
         }
       }
     }
@@ -102,7 +112,7 @@ function pruneCollections(
     const unique = existingCollectionIndices(host.getSchema(), path).sort((a, b) => b - a);
     for (const index of unique) {
       if (!keep.has(index)) {
-        dispatch({ type: CommandType.RemoveItem, path, index, origin: 'SYSTEM' });
+        dispatch({ type: CommandType.RemoveItem, path, index, origin: CommandOrigin.System });
       }
     }
   }

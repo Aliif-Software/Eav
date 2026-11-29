@@ -1,7 +1,12 @@
-import type { EavField, EngineValue, ValidationResult } from '@aliifsoftware/eav-core';
+import {
+  ValidationRuleName,
+  type EavField,
+  type EngineValue,
+  type ValidationResult,
+} from '@aliifsoftware/eav-core';
 import { ValidationError, emailError, requiredError } from '@angular/forms/signals';
 
-import { EavFieldType, EavValidationRule } from '../constants';
+import { EavFieldType } from '../constants';
 import type { NgEavField } from '../schema-transform';
 import type { EavFormValue } from './eav-form.types';
 
@@ -29,7 +34,9 @@ export class EavFormValidation {
 
   isFieldRequired(path: string): boolean {
     return this.getValidationsForPath(path).some(
-      (v) => v.rule.trim() === EavValidationRule.Required,
+      (v) =>
+        v.rule.trim() === ValidationRuleName.Required ||
+        v.rule.trim() === ValidationRuleName.RequiredTrue,
     );
   }
 
@@ -84,10 +91,13 @@ export class EavFormValidation {
     if ((validation.severity ?? 'error') === 'warning') return [];
 
     const rule = validation.rule.trim();
-    if (rule === EavValidationRule.Required) {
+    if (rule === ValidationRuleName.Required) {
       return this.isEmptyValue(rawValue) ? [requiredError({ message: validation.message })] : [];
     }
-    if (rule === EavValidationRule.Email) {
+    if (rule === ValidationRuleName.RequiredTrue) {
+      return rawValue === true ? [] : [requiredError({ message: validation.message })];
+    }
+    if (rule === ValidationRuleName.Email) {
       if (this.isEmptyValue(rawValue)) return [];
       const isValid = typeof rawValue === 'string' && EMAIL_PATTERN.test(rawValue);
       return isValid ? [] : [emailError({ message: validation.message })];
@@ -107,7 +117,7 @@ export class EavFormValidation {
   }
 
   private isEmptyValue(value: EavFormValue): boolean {
-    if (value === null || value === undefined || value === '' || value === false) return true;
+    if (value === null || value === undefined || value === '') return true;
     return typeof value === 'number' && Number.isNaN(value);
   }
 }
