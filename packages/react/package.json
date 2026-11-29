@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-react",
-	"version": "0.1.0-beta.1",
+	"version": "0.1.0-beta.2",
 	"description": "React hooks, form context, and headless field primitives for @aliifsoftware/eav-core",
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
@@ -63,12 +63,12 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/aliif-software/Eav.git"
+		"url": "https://github.com/Aliif-Software/Eav"
 	},
 	"bugs": {
-		"url": "https://github.com/aliif-software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/Eav/issues"
 	},
-	"homepage": "https://github.com/aliif-software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"publishConfig": {
 		"access": "public",
 		"tag": "latest"

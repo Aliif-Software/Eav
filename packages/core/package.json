@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-core",
-	"version": "0.1.0-beta.1",
+	"version": "0.1.0-beta.2",
 	"description": "Deterministic rule and expression engine for schema-driven forms",
 	"main": "dist/index.js",
 	"module": "dist/index.mjs",
@@ -50,12 +50,12 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/aliif-software/Eav.git"
+		"url": "https://github.com/Aliif-Software/Eav"
 	},
 	"bugs": {
-		"url": "https://github.com/aliif-software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/Eav/issues"
 	},
-	"homepage": "https://github.com/aliif-software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"type": "commonjs",
 	"engines": {
 		"node": ">=20.0.0"
