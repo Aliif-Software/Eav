@@ -8,6 +8,7 @@ const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
 const packageDirs = ['packages/core', 'packages/angular', 'packages/react'];
+const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
 
 function assertFileExists(pkgName, label, relPath, pkgDir) {
   const fullPath = path.resolve(pkgDir, relPath);
@@ -21,6 +22,12 @@ async function main() {
     const pkgDir = path.resolve(rootDir, relPkgDir);
     const pkgJsonPath = path.join(pkgDir, 'package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+
+    if (pkg.repository?.url !== expectedRepositoryUrl) {
+      throw new Error(
+        `[verify-pack] ${pkg.name}: repository.url must be "${expectedRepositoryUrl}" for npm provenance`,
+      );
+    }
 
     if (pkg.main) assertFileExists(pkg.name, 'main', pkg.main, pkgDir);
     if (pkg.module) assertFileExists(pkg.name, 'module', pkg.module, pkgDir);

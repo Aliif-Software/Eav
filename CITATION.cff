@@ -3,10 +3,10 @@ type: software
 message: If you use this software, please cite it using these metadata.
 title: EAV Engine
 abstract: Deterministic rule and computation engine for schema-driven forms.
-version: 0.1.0-beta.1
+version: 0.1.0-beta.2
 date-released: '2026-11-29'
 license: MIT
-repository-code: https://github.com/aliif-software/Eav
+repository-code: https://github.com/Aliif-Software/Eav
 authors:
   - family-names: Beketa
     given-names: Abdullah
