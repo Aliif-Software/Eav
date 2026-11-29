@@ -2,11 +2,11 @@ import {
   EngineHistory,
   type EavEngineWithValidation,
   type ExportedEngineState,
+  type HistorySnapshot,
 } from '@aliifsoftware/eav-core';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 
 import { useEavFormContext } from './ui/eav-form';
-import { useEngineVersion } from './use-eav-engine';
 
 export interface UseEavHistoryResult {
   readonly canUndo: boolean;
@@ -16,10 +16,18 @@ export interface UseEavHistoryResult {
   redo(): boolean;
   clear(): void;
   migrate(
-    transform: (state: ExportedEngineState) => ExportedEngineState,
-    policy: { kind: 'clear' } | { kind: 'transform' },
+    policy:
+      | { kind: 'clear' }
+      | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
   ): void;
 }
+
+const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = {
+  version: 0,
+  canUndo: false,
+  canRedo: false,
+  depth: { undo: 0, redo: 0 },
+};
 
 /** First-class React wrapper around EngineHistory, scoped to one engine. */
 export function useEavHistory(engine?: EavEngineWithValidation): UseEavHistoryResult {
@@ -29,41 +37,39 @@ export function useEavHistory(engine?: EavEngineWithValidation): UseEavHistoryRe
     throw new Error('useEavHistory requires an engine or an enclosing <EavForm>.');
   }
 
-  useEngineVersion(target);
-
-  const historyRef = useRef<EngineHistory | null>(null);
   const targetRef = useRef(target);
+  const historyRef = useRef<EngineHistory | null>(null);
   if (targetRef.current !== target) {
-    historyRef.current?.detach();
-    historyRef.current = new EngineHistory(target);
     targetRef.current = target;
+    historyRef.current = null;
   }
   if (!historyRef.current) {
     historyRef.current = new EngineHistory(target);
   }
-
-  useEffect(() => {
-    const history = historyRef.current;
-    if (!history) return;
-    history.attach();
-    return () => history.detach();
-  }, [target]);
-
   const history = historyRef.current;
 
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => history.subscribe(onStoreChange),
+    [history],
+  );
+  const getSnapshot = useCallback(() => history.getSnapshot(), [history]);
+  const getServerSnapshot = useCallback(() => EMPTY_HISTORY_SNAPSHOT, []);
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+
   return {
-    get canUndo() {
-      return history.canUndo();
-    },
-    get canRedo() {
-      return history.canRedo();
-    },
-    get depth() {
-      return history.depth();
-    },
+    canUndo: snapshot.canUndo,
+    canRedo: snapshot.canRedo,
+    depth: snapshot.depth,
     undo: useCallback(() => history.undo(), [history]),
     redo: useCallback(() => history.redo(), [history]),
     clear: useCallback(() => history.clear(), [history]),
-    migrate: useCallback((transform, policy) => history.migrate(transform, policy), [history]),
+    migrate: useCallback(
+      (
+        policy:
+          | { kind: 'clear' }
+          | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
+      ) => history.migrate(policy),
+      [history],
+    ),
   };
 }

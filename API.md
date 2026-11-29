@@ -78,11 +78,11 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 
 `EavEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
 
-Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
+Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. `$parent.field` is canonicalized to the enclosing concrete row path, so edits to the parent row recompute child rules. The linter accepts `$parent`, `$index`, and `$item` as scoped identifiers. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
 
 ### `AsyncValidationService`
 
-Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits.
+Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
 ### `lintSchema(schema)`
 
@@ -99,7 +99,9 @@ history.undo();
 history.redo();
 
 // After a schema version change, handle recorded snapshots explicitly.
-history.migrate((state) => applyMigrationToState(state), { kind: 'transform' });
+history.migrate({ kind: 'transform', transform: (state) => applyMigrationToState(state) });
+
+const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
 
 const migrated = applyMigrations(
   state,
@@ -209,7 +211,7 @@ interface EavPlugin {
 |----------|-------|-------------|
 | `ABS` | 1 | Absolute value |
 | `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value (supports collection wildcards) |
-| `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15` |
+| `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
 | `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
 | `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
@@ -336,7 +338,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 

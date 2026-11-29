@@ -72,7 +72,7 @@ Validation rules can reference the field's path, the `value` alias, built-in val
 
 1. Persist your schema version alongside `engine.exportState()`.
 2. On load, compile the target schema, run `applyMigrations(savedState, steps, targetVersion, targetSchema)` if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.
-3. If a history stack is attached, call `history.migrate(transform, { kind: 'clear' })` or supply a state transformer with `{ kind: 'transform' }`. Undo and redo reject snapshots whose `schemaVersion` differs from the compiled schema.
+3. If a history stack is attached, call `history.migrate({ kind: 'clear' })` or `history.migrate({ kind: 'transform', transform })`. Undo and redo reject snapshots whose `schemaVersion` differs from the compiled schema.
 
 ## License
 

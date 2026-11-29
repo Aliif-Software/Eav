@@ -15,7 +15,7 @@ export {
   syncCollectionWildcards,
 } from './collection-runtime';
 export { EngineHistory } from './history';
-export type { EngineHistoryOptions } from './history';
+export type { EngineHistoryOptions, HistorySnapshot } from './history';
 export { applyMigrations, ensureDefault, renamePath } from './migration';
 export type { MigrationResult, SchemaMigration } from './migration';
 export {

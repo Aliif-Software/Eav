@@ -32,20 +32,27 @@ export function EavNode({ path, engine: engineProp }: EavNodeProps) {
   }
 
   const field = engine.resolveUiField(path);
-  if (!field) return null;
+  if (!field || engine.visibility[path] === false) return null;
 
   if (field.collection) {
     const itemSchema = field.collection.itemSchema;
-    if (!itemSchema || typeof itemSchema === 'string') return null;
     return (
       <EavCollection engine={engine} path={path}>
-        {({ indices, itemPath }) => (
+        {({ indices, itemPath, append, remove }) => (
           <>
+            <button type="button" onClick={() => append()}>
+              Add
+            </button>
             {indices.map((index) => (
               <div key={index}>
-                {Object.keys(itemSchema.fields).map((key) => (
-                  <EavNode key={key} engine={engine} path={itemPath(index, key)} />
-                ))}
+                {itemSchema && typeof itemSchema === 'object'
+                  ? Object.keys(itemSchema.fields).map((key) => (
+                      <EavNode key={key} engine={engine} path={itemPath(index, key)} />
+                    ))
+                  : null}
+                <button type="button" onClick={() => remove(index)}>
+                  Remove
+                </button>
               </div>
             ))}
           </>

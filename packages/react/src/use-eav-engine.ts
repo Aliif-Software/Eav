@@ -3,6 +3,8 @@ import {
   AuthoringField,
   AuthoringSchema,
   ChangeSet,
+  CommandOrigin,
+  CommandType,
   CompileOptions,
   CustomValidatorFn,
   EavEngineWithValidation,
@@ -16,7 +18,7 @@ import {
   ValidationResult,
   isAuthoringSchema,
 } from '@aliifsoftware/eav-core';
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 
 import { bumpEngineVersion, getEngineSnapshot, subscribeEngine } from './engine-version';
 
@@ -85,11 +87,10 @@ export function useEavEngine(
   options?: CompileOptions & SchemaTransformOptions,
 ): UseEavEngineResult {
   const engineRef = useRef<EavEngineWithValidation | null>(null);
-  const lastSchemaRef = useRef<EavSchema | AuthoringSchema | undefined>(initialSchema);
-  const lastOptionsRef = useRef<(CompileOptions & SchemaTransformOptions) | undefined>(options);
   const uiSchemaRef = useRef<AuthoringSchema | undefined>(undefined);
   const snapshotRef = useRef<EngineSnapshot | null>(null);
   const lastPublishedChangeSetRef = useRef<ChangeSet | null>(null);
+  const notifyRef = useRef<(() => void) | null>(null);
 
   if (!engineRef.current) {
     const engine = new EavEngineWithValidation();
@@ -137,48 +138,29 @@ export function useEavEngine(
   );
 
   const subscribe = useCallback(
-    (onStoreChange: () => void) =>
-      engine.subscribe((changeSet) => {
+    (onStoreChange: () => void) => {
+      notifyRef.current = onStoreChange;
+      const unsubscribe = engine.subscribe((changeSet) => {
         publishSnapshot(changeSet);
         onStoreChange();
-      }),
+      });
+      return () => {
+        if (notifyRef.current === onStoreChange) notifyRef.current = null;
+        unsubscribe();
+      };
+    },
     [engine, publishSnapshot],
   );
 
   const getSnapshot = useCallback(() => snapshotRef.current as EngineSnapshot, [engine]);
-  const getServerSnapshot = useCallback(() => EMPTY_SNAPSHOT, []);
+  const getServerSnapshot = useCallback(() => snapshotRef.current as EngineSnapshot, []);
   const storeSnapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-
-  useEffect(() => {
-    if (engine.isCompiled() || !lastSchemaRef.current) return;
-    const schema = lastSchemaRef.current;
-    const compileOptions = lastOptionsRef.current;
-    if (isAuthoringSchema(schema)) {
-      const result = new SchemaTransform(compileOptions).transform(schema);
-      uiSchemaRef.current = result.uiSchema;
-      engine.compile(result.coreSchema, {
-        ...compileOptions,
-        schemaVersion: compileOptions?.schemaVersion ?? result.schemaVersion,
-      });
-    } else {
-      uiSchemaRef.current = undefined;
-      engine.compile(schema, compileOptions);
-    }
-    bumpEngineVersion(engine);
-    snapshotRef.current = {
-      version: getEngineSnapshot(engine),
-      changeSet: null,
-      validations: engine.validateAll(),
-    };
-  }, [engine]);
 
   const compile = useCallback(
     (
       schema: EavSchema | AuthoringSchema,
       compileOpts?: CompileOptions & SchemaTransformOptions,
     ) => {
-      lastSchemaRef.current = schema;
-      lastOptionsRef.current = compileOpts;
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOpts).transform(schema);
         uiSchemaRef.current = result.uiSchema;
@@ -196,6 +178,7 @@ export function useEavEngine(
         changeSet: null,
         validations: engine.validateAll(),
       };
+      notifyRef.current?.();
     },
     [engine],
   );
@@ -227,10 +210,10 @@ export function useEavEngine(
   const setValue = useCallback(
     (path: string, value: EngineValue) => {
       const changeSet = engine.dispatch({
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         path,
         payload: value,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
       publishSnapshot(changeSet);
     },

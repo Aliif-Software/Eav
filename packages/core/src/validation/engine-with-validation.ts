@@ -139,6 +139,7 @@ export class EavEngineWithValidation extends EavEngine {
     const byPath = new Map<string, ValidationResult>();
     for (const result of results) byPath.set(result.path, result);
     for (const result of asyncResults) {
+      if (this.isCompiled() && !this.isFieldVisible(result.path)) continue;
       const existing = byPath.get(result.path);
       if (!existing) {
         byPath.set(result.path, result);

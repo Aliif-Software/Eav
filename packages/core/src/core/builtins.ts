@@ -27,12 +27,16 @@ function numericResult(value: number): EvalResult<EngineValue> {
   return { ok: true, value };
 }
 
-function typeMismatch(operation: string, value: EngineValue): EvalResult<EngineValue> {
+function typeMismatch(
+  operation: string,
+  value: EngineValue,
+  expected: string,
+): EvalResult<EngineValue> {
   return {
     ok: false,
     error: {
       code: ErrorCode.EvalTypeMismatch,
-      message: `${operation} expected number, got ${typeof value}`,
+      message: `${operation} expected ${expected}, got ${typeof value}`,
     },
   };
 }
@@ -43,7 +47,7 @@ export const absDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('ABS', x);
+    if (typeof x !== 'number') return typeMismatch('ABS', x, 'number');
     return numericResult(Math.abs(x));
   },
 };
@@ -55,7 +59,7 @@ export const minDefinition: FunctionDefinition = {
   evaluate: (args) => {
     let min = Infinity;
     for (const arg of args) {
-      if (typeof arg !== 'number') return typeMismatch('MIN', arg);
+      if (typeof arg !== 'number') return typeMismatch('MIN', arg, 'number');
       if (arg < min) min = arg;
     }
     return numericResult(min);
@@ -69,7 +73,7 @@ export const maxDefinition: FunctionDefinition = {
   evaluate: (args) => {
     let max = -Infinity;
     for (const arg of args) {
-      if (typeof arg !== 'number') return typeMismatch('MAX', arg);
+      if (typeof arg !== 'number') return typeMismatch('MAX', arg, 'number');
       if (arg > max) max = arg;
     }
     return numericResult(max);
@@ -99,7 +103,9 @@ export const roundDefinition: FunctionDefinition = {
       };
     }
     const factor = Math.pow(10, digits);
-    return numericResult(Math.round(x * factor) / factor);
+    const scaled = Math.sign(x) * Math.round(Math.abs(x) * factor);
+    const result = scaled / factor;
+    return numericResult(result === 0 ? 0 : result);
   },
 };
 
@@ -245,7 +251,7 @@ export const sqrtDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('SQRT', x);
+    if (typeof x !== 'number') return typeMismatch('SQRT', x, 'number');
     if (x < 0) {
       return {
         ok: false,
@@ -305,7 +311,7 @@ export const ceilDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('CEIL', x);
+    if (typeof x !== 'number') return typeMismatch('CEIL', x, 'number');
     return numericResult(Math.ceil(x));
   },
 };
@@ -316,7 +322,7 @@ export const floorDefinition: FunctionDefinition = {
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const x = valueAt(args, 0);
-    if (typeof x !== 'number') return typeMismatch('FLOOR', x);
+    if (typeof x !== 'number') return typeMismatch('FLOOR', x, 'number');
     return numericResult(Math.floor(x));
   },
 };
@@ -368,17 +374,20 @@ export const containsDefinition: FunctionDefinition = {
 
 export const sumIfDefinition: FunctionDefinition = {
   name: FunctionName.SumIf,
-  mode: 'lazy',
+  mode: FunctionMode.Lazy,
   arity: { kind: ArityKind.Range, min: 2, max: 3 },
   evaluate: (args, ctx) => {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.SumIf, source.value);
+    if (!Array.isArray(source.value))
+      return typeMismatch(FunctionName.SumIf, source.value, 'array');
     let total = 0;
     for (const item of source.value) {
       const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean')
+        return typeMismatch(FunctionName.SumIf, predicate.value, 'boolean');
       if (predicate.value !== true) continue;
       const selected =
         args.length === 3
@@ -386,7 +395,7 @@ export const sumIfDefinition: FunctionDefinition = {
           : ({ ok: true, value: item } as EvalResult<EngineValue>);
       if (!selected.ok) return selected;
       if (typeof selected.value !== 'number')
-        return typeMismatch(FunctionName.SumIf, selected.value);
+        return typeMismatch(FunctionName.SumIf, selected.value, 'number');
       total += selected.value;
     }
     return numericResult(total);
@@ -395,17 +404,20 @@ export const sumIfDefinition: FunctionDefinition = {
 
 export const countIfDefinition: FunctionDefinition = {
   name: FunctionName.CountIf,
-  mode: 'lazy',
+  mode: FunctionMode.Lazy,
   arity: { kind: ArityKind.Exact, count: 2 },
   evaluate: (args, ctx) => {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.CountIf, source.value);
+    if (!Array.isArray(source.value))
+      return typeMismatch(FunctionName.CountIf, source.value, 'array');
     let count = 0;
     for (const item of source.value) {
       const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean')
+        return typeMismatch(FunctionName.CountIf, predicate.value, 'boolean');
       if (predicate.value === true) count++;
     }
     return numericResult(count);
@@ -414,16 +426,18 @@ export const countIfDefinition: FunctionDefinition = {
 
 export const anyDefinition: FunctionDefinition = {
   name: FunctionName.Any,
-  mode: 'lazy',
+  mode: FunctionMode.Lazy,
   arity: { kind: ArityKind.Exact, count: 2 },
   evaluate: (args, ctx) => {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value);
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.Any, source.value, 'array');
     for (const item of source.value) {
       const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean')
+        return typeMismatch(FunctionName.Any, predicate.value, 'boolean');
       if (predicate.value === true) return { ok: true, value: true };
     }
     return { ok: true, value: false };
@@ -432,16 +446,18 @@ export const anyDefinition: FunctionDefinition = {
 
 export const allDefinition: FunctionDefinition = {
   name: FunctionName.All,
-  mode: 'lazy',
+  mode: FunctionMode.Lazy,
   arity: { kind: ArityKind.Exact, count: 2 },
   evaluate: (args, ctx) => {
     const source = ctx.evaluate(nodeAt(args, 0));
     if (!source.ok) return source;
-    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value);
+    if (!Array.isArray(source.value)) return typeMismatch(FunctionName.All, source.value, 'array');
     for (const item of source.value) {
       const scope = { ...ctx.scope, $item: { kind: 'value' as const, value: item } };
       const predicate = ctx.evaluateIn(nodeAt(args, 1), scope);
       if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean')
+        return typeMismatch(FunctionName.All, predicate.value, 'boolean');
       if (predicate.value !== true) return { ok: true, value: false };
     }
     return { ok: true, value: true };
@@ -450,7 +466,7 @@ export const allDefinition: FunctionDefinition = {
 
 export const lenDefinition: FunctionDefinition = {
   name: FunctionName.Len,
-  mode: 'eager',
+  mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const value = valueAt(args, 0);
@@ -464,18 +480,18 @@ export const lenDefinition: FunctionDefinition = {
 
 export const trimDefinition: FunctionDefinition = {
   name: FunctionName.Trim,
-  mode: 'eager',
+  mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 1 },
   evaluate: (args) => {
     const value = valueAt(args, 0);
-    if (typeof value !== 'string') return typeMismatch(FunctionName.Trim, value);
+    if (typeof value !== 'string') return typeMismatch(FunctionName.Trim, value, 'string');
     return { ok: true, value: value.trim() };
   },
 };
 
 export const matchDefinition: FunctionDefinition = {
   name: FunctionName.Match,
-  mode: 'eager',
+  mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 2 },
   evaluate: (args) => {
     const value = valueAt(args, 0);
@@ -484,6 +500,12 @@ export const matchDefinition: FunctionDefinition = {
       return {
         ok: false,
         error: { code: ErrorCode.EvalTypeMismatch, message: 'MATCH expected two strings' },
+      };
+    }
+    if (pattern.length > 200 || /\([^)]*[+*][^)]*\)[+*]/.test(pattern)) {
+      return {
+        ok: false,
+        error: { code: ErrorCode.EvalInvalidArgument, message: 'MATCH received an unsafe pattern' },
       };
     }
     try {
@@ -502,7 +524,7 @@ export const matchDefinition: FunctionDefinition = {
 
 export const dateDiffDefinition: FunctionDefinition = {
   name: FunctionName.DateDiff,
-  mode: 'eager',
+  mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 2 },
   evaluate: (args) => {
     const left = valueAt(args, 0);
@@ -513,9 +535,12 @@ export const dateDiffDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'DATE_DIFF expected two strings' },
       };
     }
-    const leftTime = Date.parse(left);
-    const rightTime = Date.parse(right);
-    if (Number.isNaN(leftTime) || Number.isNaN(rightTime)) {
+    const isValidDate = (value: string): boolean => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const parsed = new Date(`${value}T00:00:00Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    };
+    if (!isValidDate(left) || !isValidDate(right)) {
       return {
         ok: false,
         error: {
@@ -524,13 +549,15 @@ export const dateDiffDefinition: FunctionDefinition = {
         },
       };
     }
-    return numericResult(Math.round((leftTime - rightTime) / 86_400_000));
+    const leftTime = Date.parse(`${left}T00:00:00Z`);
+    const rightTime = Date.parse(`${right}T00:00:00Z`);
+    return numericResult((leftTime - rightTime) / 86_400_000);
   },
 };
 
 export const todayDefinition: FunctionDefinition = {
   name: FunctionName.Today,
-  mode: 'eager',
+  mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 0 },
   evaluate: () => ({ ok: true, value: new Date().toISOString().slice(0, 10) }),
 };

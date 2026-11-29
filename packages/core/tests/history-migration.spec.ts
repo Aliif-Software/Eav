@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
@@ -99,6 +99,62 @@ describe('EngineHistory', () => {
 
     h.detach();
     e.destroy();
+  });
+
+  it('preserves history across recompile until an explicit migration policy', () => {
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+    expect(history.canUndo()).toBe(true);
+
+    engine.compile({ a: { value: 1 } });
+    expect(history.canUndo()).toBe(true);
+
+    history.migrate({ kind: 'clear' });
+    expect(history.canUndo()).toBe(false);
+  });
+
+  it('keeps a manual attach alive after a temporary subscriber unmounts', () => {
+    const unsubscribe = history.subscribe(vi.fn());
+    unsubscribe();
+
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 7, origin: 'USER' });
+    expect(history.canUndo()).toBe(true);
+  });
+
+  it('does not notify a new subscriber synchronously during subscribe', () => {
+    const fresh = new EngineHistory(engine);
+    const listener = vi.fn();
+    const unsubscribe = fresh.subscribe(listener);
+
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it('attaches when compile happens after subscribe', () => {
+    const deferredEngine = new EavEngine();
+    const deferred = new EngineHistory(deferredEngine);
+    const unsubscribe = deferred.subscribe(vi.fn());
+
+    deferredEngine.compile({ a: { value: 1 } });
+    deferredEngine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 2, origin: 'USER' });
+
+    expect(deferred.getSnapshot().canUndo).toBe(true);
+    expect(deferred.undo()).toBe(true);
+    expect(deferredEngine.getBlackboard().get('a')).toMatchObject({ kind: 'value', value: 1 });
+
+    unsubscribe();
+    deferredEngine.destroy();
+  });
+
+  it('notifies subscribers with a cached history snapshot', () => {
+    const listener = vi.fn();
+    const unsubscribe = history.subscribe(listener);
+
+    expect(history.getSnapshot().canUndo).toBe(false);
+    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+
+    expect(listener).toHaveBeenCalled();
+    expect(history.getSnapshot().canUndo).toBe(true);
+    unsubscribe();
   });
 });
 
@@ -232,7 +288,7 @@ describe('applyMigrations', () => {
     h.attach();
 
     e.dispatch({ type: 'SET_VALUE', path: 'a', payload: 'y', origin: 'USER' });
-    h.migrate((state) => ({ ...state, schemaVersion: '2.0' }), { kind: 'transform' });
+    h.migrate({ kind: 'transform', transform: (state) => ({ ...state, schemaVersion: '2.0' }) });
 
     expect(() => h.undo()).toThrow('HISTORY_SCHEMA_VERSION_MISMATCH');
     h.detach();

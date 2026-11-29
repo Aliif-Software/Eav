@@ -12,13 +12,28 @@ import type {
 import type { CompiledField } from './visibility-runtime';
 
 /** Canonicalize relative sibling dependencies for concrete collection item paths (`col[0].field`). */
-export function canonicalizeItemDependencies(path: string, dependencies: string[]): string[] {
+export function canonicalizeItemDependencies(
+  path: string,
+  dependencies: string[],
+  schema?: EavSchema,
+): string[] {
+  const indices = [...path.matchAll(/\[(\d+)\]/g)];
   const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-  if (!itemMatch) return dependencies;
+  const itemPrefix = itemMatch?.[1];
 
-  const itemPrefix = itemMatch[1];
   return dependencies.map((dep) => {
-    if (dep.includes('.') || dep.includes('[')) return dep;
+    const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
+    if (parentMatch) {
+      const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
+      const target = indices[indices.length - 1 - level];
+      return target
+        ? `${path.slice(0, target.index + target[0].length)}.${parentMatch[2]}`
+        : parentMatch[2]!;
+    }
+    if (dep.startsWith('$')) return dep;
+    if (!itemPrefix) return dep;
+    if (dep.includes('[')) return dep;
+    if (dep.includes('.') && schema?.[dep]) return dep;
     return `${itemPrefix}.${dep}`;
   });
 }

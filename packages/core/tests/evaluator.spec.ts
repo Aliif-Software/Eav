@@ -781,6 +781,12 @@ describe('Evaluator', () => {
       if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
     });
 
+    it('normalizes negative zero from ROUND', () => {
+      const result = evaluateExpression('ROUND(-0.1, 0)');
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(Object.is(result.value, 0)).toBe(true);
+    });
+
     it('evaluates filtered aggregates with an item binding', () => {
       const context = { values: { kind: 'value', value: [1, 2, 3] } } as Record<string, ValueNode>;
       expect(evaluateExpression('SUM_IF(values, $item > 1, $item * 2)', context)).toEqual({
@@ -809,6 +815,8 @@ describe('Evaluator', () => {
         ok: true,
         value: 1,
       });
+      expect(evaluateExpression("DATE_DIFF('2024-01-02garbage', '2024-01-01')").ok).toBe(false);
+      expect(evaluateExpression("DATE_DIFF('2024-02-31', '2024-01-01')").ok).toBe(false);
       const today = evaluateExpression('TODAY()');
       expect(today.ok).toBe(true);
       if (today.ok) expect(String(today.value)).toMatch(/^\d{4}-\d{2}-\d{2}$/);

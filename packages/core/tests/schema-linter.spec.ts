@@ -100,4 +100,13 @@ describe('lintSchema', () => {
     expect(result.ok).toBe(false);
     expect(result.issues.some((issue) => issue.code === 'CYCLE_DETECTED')).toBe(true);
   });
+
+  it('allows scoped identifiers in lazy and parent rules', () => {
+    const result = lintSchema({
+      values: { value: [1, 2, 3] },
+      a: { value: 1, rule: 'SUM_IF(values, $item > 0)' },
+      b: { rule: '$parent.name' },
+    });
+    expect(result.issues.some((issue) => issue.code === 'UNDEFINED_DEPENDENCY')).toBe(false);
+  });
 });

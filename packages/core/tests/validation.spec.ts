@@ -590,6 +590,69 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
+  it('does not duplicate errors when submitting during an in-flight check', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    engine.setAsyncValidationSource(service);
+
+    const pending = service.validateAsync('name', 'bad');
+    const summary = await engine.getValidationSummary();
+    expect(summary.errorsByPath['name']).toEqual(['Taken']);
+    await pending;
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('ignores a late stale async response after a newer failure', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'slow' } });
+    service.registerAsyncValidator('name', async ({ value }) => {
+      if (value === 'slow') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { path: 'name', valid: true };
+      }
+      return { path: 'name', valid: false, message: 'Taken' };
+    });
+    engine.setAsyncValidationSource(service);
+
+    const first = service.validateAsync('name', 'slow');
+    const second = service.validateAsync('name', 'fast');
+    await Promise.all([first, second]);
+    const summary = await engine.getValidationSummary();
+    expect(summary.errorsByPath['name']).toContain('Taken');
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('keeps resolved async failures in the submit summary', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    engine.setAsyncValidationSource(service);
+
+    await service.validateAsync('name', 'bad');
+    const summary = await engine.getValidationSummary();
+    expect(summary.valid).toBe(false);
+    expect(summary.errorsByPath['name']).toContain('Taken');
+
+    service.destroy();
+    engine.destroy();
+  });
+
   it('aligns required and requiredTrue with explicit semantics', () => {
     const engine = new EavEngineWithValidation();
     engine.compile({

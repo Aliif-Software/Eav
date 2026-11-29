@@ -11,6 +11,7 @@ export interface IEavEngine {
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;
+  subscribeToCompiles(listener: () => void): () => void;
   destroy(): void;
   getBlackboard(): IBlackboard;
   getSchema(): EavSchema;

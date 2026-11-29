@@ -2,6 +2,7 @@ import {
   ActionCommand,
   AuthoringSchema,
   ChangeSet,
+  CommandOrigin,
   CommandType,
   CompileOptions,
   CustomValidatorFn,
@@ -183,9 +184,9 @@ export class EavEngineService implements OnDestroy {
   public setValue(path: string, value: EngineValue): void {
     this.dispatch({
       path,
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       payload: value,
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
   }
 

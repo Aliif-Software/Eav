@@ -33,12 +33,14 @@ export function syncCollectionWildcards(
   dependencyGraph: DependencyGraph,
   collectionPath: string,
 ): void {
-  const prefix = `${collectionPath}[`;
-  dependencyGraph.clearDynamicEdgesForPrefix(prefix);
+  const normalizedRoot = collectionPath.replace(/\[\d+\]/g, '[*]');
+  const clearPrefix = `${normalizedRoot}[`;
+  dependencyGraph.clearDynamicEdgesForPrefix(clearPrefix);
   const concretePaths = new Set<string>();
 
   for (const path of Object.keys(schema)) {
-    if (path.startsWith(prefix) && !path.includes('[*]')) {
+    const normalizedPath = path.replace(/\[\d+\]/g, '[*]');
+    if (normalizedPath.startsWith(clearPrefix) && !path.includes('[*]')) {
       concretePaths.add(path);
     }
   }

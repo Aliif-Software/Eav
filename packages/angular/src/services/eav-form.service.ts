@@ -1,3 +1,4 @@
+import { CommandType } from '@aliifsoftware/eav-core';
 import {
   Injectable,
   Injector,
@@ -357,7 +358,7 @@ export class EavFormService implements OnDestroy {
           if (Object.is(currentEffective, nextEffective)) continue;
 
           dispatch({
-            type: 'SET_VALUE',
+            type: CommandType.SetValue,
             path,
             payload: this.validation.coerceEngineValue(path, value),
           });

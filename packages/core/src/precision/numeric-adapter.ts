@@ -46,30 +46,61 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
   readonly mode = NumericMode.FixedDecimal;
 
   add(left: number, right: number): number {
-    return this.fromScaled(this.toScaled(left) + this.toScaled(right));
+    const a = this.toScaled(left);
+    const b = this.toScaled(right);
+    return a === null || b === null ? NaN : this.fromScaled(a + b);
   }
 
   sub(left: number, right: number): number {
-    return this.fromScaled(this.toScaled(left) - this.toScaled(right));
+    const a = this.toScaled(left);
+    const b = this.toScaled(right);
+    return a === null || b === null ? NaN : this.fromScaled(a - b);
   }
 
   mul(left: number, right: number): number {
-    return this.fromScaled((this.toScaled(left) * this.toScaled(right)) / SCALE_BIGINT);
+    const a = this.toScaled(left);
+    const b = this.toScaled(right);
+    return a === null || b === null ? NaN : this.fromScaled(this.divideRound(a * b, SCALE_BIGINT));
   }
 
   div(left: number, right: number): number {
-    const denominator = this.toScaled(right);
-    if (denominator === 0n) return NaN;
-    return this.fromScaled((this.toScaled(left) * SCALE_BIGINT) / denominator);
+    const a = this.toScaled(left);
+    const b = this.toScaled(right);
+    if (a === null || b === null || b === 0n) return NaN;
+    return this.fromScaled(this.divideRound(a * SCALE_BIGINT, b));
   }
 
   round(value: number, scale: number): number {
+    if (!Number.isFinite(value) || !Number.isInteger(scale) || Math.abs(scale) > 100) {
+      return NaN;
+    }
     const factor = 10 ** scale;
-    return this.fromScaled(BigInt(Math.round(value * factor)) * (SCALE_BIGINT / BigInt(factor)));
+    if (!Number.isFinite(factor) || factor > SCALE || factor < 1) {
+      const scaled = Math.sign(value) * Math.round(Math.abs(value) * factor);
+      const result = scaled / factor;
+      return result === 0 ? 0 : result;
+    }
+    const scaled = this.toScaled(value);
+    if (scaled === null) return NaN;
+    const divisor = BigInt(SCALE / factor);
+    const result = Number(this.divideRound(scaled, divisor)) / factor;
+    return result === 0 ? 0 : result;
   }
 
-  private toScaled(value: number): bigint {
-    return BigInt(Math.round(value * SCALE));
+  private divideRound(numerator: bigint, denominator: bigint): bigint {
+    const negative = numerator < 0n !== denominator < 0n;
+    const left = numerator < 0n ? -numerator : numerator;
+    const right = denominator < 0n ? -denominator : denominator;
+    const quotient = left / right;
+    const remainder = left % right;
+    const rounded = remainder * 2n >= right ? quotient + 1n : quotient;
+    return negative ? -rounded : rounded;
+  }
+
+  private toScaled(value: number): bigint | null {
+    const scaled = Math.round(value * SCALE);
+    if (!Number.isSafeInteger(scaled)) return null;
+    return BigInt(scaled);
   }
 
   private fromScaled(value: bigint): number {

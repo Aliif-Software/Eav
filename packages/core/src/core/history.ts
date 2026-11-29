@@ -1,6 +1,13 @@
 import { ErrorCode } from '../constants';
 import type { ChangeSet, ExportedEngineState, IEavEngine } from './model';
 
+export interface HistorySnapshot {
+  readonly version: number;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly depth: { undo: number; redo: number };
+}
+
 export interface EngineHistoryOptions {
   /** Max undo steps retained (default 50). */
   maxDepth?: number;
@@ -19,7 +26,17 @@ export class EngineHistory {
   private undoStack: ExportedEngineState[] = [];
   private redoStack: ExportedEngineState[] = [];
   private unsub: (() => void) | null = null;
+  private unsubCompile: (() => void) | null = null;
+  private readonly listeners = new Set<() => void>();
+  private snapshotVersion = 0;
+  private snapshot: HistorySnapshot = {
+    version: 0,
+    canUndo: false,
+    canRedo: false,
+    depth: { undo: 0, redo: 0 },
+  };
   private applying = false;
+  private manuallyAttached = false;
   private readonly maxDepth: number;
   private readonly autoCheckpoint: boolean;
 
@@ -37,33 +54,87 @@ export class EngineHistory {
       throw new Error('Engine not compiled. Call compile() first.');
     }
     this.detach();
-    this.undoStack = [this.engine.exportState()];
-    this.redoStack = [];
-    if (this.autoCheckpoint) {
-      this.unsub = this.engine.subscribe((cs: ChangeSet) => {
-        if (this.applying) return;
-        // Ignore empty commits if any
-        if (
-          Object.keys(cs.changes).length === 0 &&
-          cs.deletedPaths.length === 0 &&
-          Object.keys(cs.errors).length === 0
-        ) {
-          return;
-        }
-        this.pushCheckpoint();
-      });
-    }
+    this.resetBaseline();
+    this.manuallyAttached = true;
+    this.ensureEngineSubscription();
+    this.refresh();
   }
 
   detach(): void {
     this.unsub?.();
     this.unsub = null;
+    this.unsubCompile?.();
+    this.unsubCompile = null;
+    this.manuallyAttached = false;
+  }
+
+  /** Subscribe to history state changes. The engine subscription is managed automatically. */
+  subscribe(listener: () => void): () => void {
+    if (this.engine.isCompiled() && this.undoStack.length === 0) {
+      this.resetBaseline();
+      this.ensureEngineSubscription();
+      this.refresh();
+    } else {
+      this.ensureEngineSubscription();
+    }
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && !this.manuallyAttached) this.detach();
+    };
+  }
+
+  getSnapshot(): HistorySnapshot {
+    return this.snapshot;
+  }
+
+  private resetBaseline(): void {
+    this.undoStack = [this.engine.exportState()];
+    this.redoStack = [];
+  }
+
+  private ensureEngineSubscription(): void {
+    if (!this.autoCheckpoint || this.unsub) return;
+    this.unsubCompile = this.engine.subscribeToCompiles(() => {
+      if (!this.engine.isCompiled() || this.undoStack.length > 0) return;
+      this.resetBaseline();
+      this.refresh();
+    });
+    this.unsub = this.engine.subscribe((cs: ChangeSet) => {
+      if (this.applying) return;
+      if (
+        Object.keys(cs.changes).length === 0 &&
+        cs.deletedPaths.length === 0 &&
+        Object.keys(cs.errors).length === 0
+      ) {
+        return;
+      }
+      if (this.undoStack.length === 0 && this.engine.isCompiled()) {
+        this.resetBaseline();
+        this.refresh();
+        return;
+      }
+      this.pushCheckpoint();
+      this.refresh();
+    });
+  }
+
+  private refresh(): void {
+    this.snapshotVersion++;
+    this.snapshot = {
+      version: this.snapshotVersion,
+      canUndo: this.canUndo(),
+      canRedo: this.canRedo(),
+      depth: this.depth(),
+    };
+    for (const listener of this.listeners) listener();
   }
 
   /** Manual checkpoint (useful when autoCheckpoint is false). */
   checkpoint(): void {
     if (!this.engine.isCompiled()) return;
     this.pushCheckpoint();
+    this.refresh();
   }
 
   canUndo(): boolean {
@@ -80,6 +151,7 @@ export class EngineHistory {
     this.redoStack.push(current);
     const previous = this.undoStack[this.undoStack.length - 1]!;
     this.apply(previous);
+    this.refresh();
     return true;
   }
 
@@ -88,24 +160,29 @@ export class EngineHistory {
     const next = this.redoStack.pop()!;
     this.undoStack.push(next);
     this.apply(next);
+    this.refresh();
     return true;
   }
 
   migrate(
-    transform: (state: ExportedEngineState) => ExportedEngineState,
-    policy: { kind: 'clear' } | { kind: 'transform' },
+    policy:
+      | { kind: 'clear' }
+      | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
   ): void {
     if (policy.kind === 'clear') {
       this.clear();
       return;
     }
+    const transform = policy.transform;
     this.undoStack = this.undoStack.map(transform);
     this.redoStack = this.redoStack.map(transform);
+    this.refresh();
   }
 
   clear(): void {
     this.undoStack = this.engine.isCompiled() ? [this.engine.exportState()] : [];
     this.redoStack = [];
+    this.refresh();
   }
 
   depth(): { undo: number; redo: number } {
@@ -126,11 +203,7 @@ export class EngineHistory {
 
   private assertVersion(state: ExportedEngineState): void {
     const current = this.engine.getSchemaVersion();
-    if (
-      current !== undefined &&
-      state.schemaVersion !== undefined &&
-      state.schemaVersion !== current
-    ) {
+    if (current !== state.schemaVersion) {
       throw new Error(ErrorCode.HistorySchemaVersionMismatch);
     }
   }

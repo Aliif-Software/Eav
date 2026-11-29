@@ -42,7 +42,11 @@ export function EavField({
   const label = labelProp ?? uiField?.ui?.label;
   const options = optionsProp ?? (uiField?.ui?.options as EavSelectOption[] | undefined);
   const isRequired =
-    uiField?.validations?.some((v) => v.rule.trim() === ValidationRuleName.Required) ?? false;
+    uiField?.validations?.some(
+      (v) =>
+        v.rule.trim() === ValidationRuleName.Required ||
+        v.rule.trim() === ValidationRuleName.RequiredTrue,
+    ) ?? false;
 
   const field = useEavField(engine, path);
   const [interacted, setInteracted] = useState(false);

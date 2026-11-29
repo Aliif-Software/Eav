@@ -701,6 +701,18 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.unmount();
   });
 
+  it('notifies the React store when compile is called after mount', () => {
+    const harness = mountHook(() => useEavEngine());
+
+    harness.result.compile({ a: { value: 1 } });
+    harness.rerender();
+
+    expect(harness.result.compiled).toBe(true);
+    expect(harness.result.snapshot).toHaveProperty('a');
+
+    harness.unmount();
+  });
+
   it('useEavHistory undoes edits through a first-class hook', () => {
     const harness = mountHook(() => {
       const eav = useEavEngine({ a: { value: 1 } });

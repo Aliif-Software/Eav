@@ -96,7 +96,7 @@ function lintField(
         for (const dep of deps) {
           referenced.add(dep);
           referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
-          if (!resolvesDependency(dep, schema, fieldPaths)) {
+          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
             issues.push({
               severity: 'error',
               code: 'UNDEFINED_DEPENDENCY',
@@ -132,7 +132,7 @@ function lintField(
         for (const dep of deps) {
           referenced.add(dep);
           referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
-          if (!resolvesDependency(dep, schema, fieldPaths)) {
+          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
             issues.push({
               severity: 'error',
               code: 'UNDEFINED_DEPENDENCY',

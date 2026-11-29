@@ -769,6 +769,165 @@ describe('EavEngine', () => {
 
       expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: null });
     });
+
+    it('handles resets whose visibility depends on a computed field', () => {
+      engine.compile({
+        price: { value: 100 },
+        qty: { value: 20 },
+        subtotal: { rule: 'price * qty' },
+        discountRate: {
+          value: 0.1,
+          visibility: { onHide: HiddenValueBehavior.Reset, rule: 'subtotal > 3000' },
+        },
+        afterDiscount: { rule: 'COALESCE(discountRate, 0)' },
+      });
+
+      expect(engine.getBlackboard().get('discountRate')).toMatchObject({
+        kind: 'value',
+        value: null,
+      });
+      expect(engine.getBlackboard().get('afterDiscount')).toMatchObject({
+        kind: 'value',
+        value: 0,
+      });
+    });
+
+    it('recomputes dependents after a compile time reset', () => {
+      engine.compile({
+        flag: { value: false },
+        amount: {
+          value: 50,
+          visibility: { onHide: HiddenValueBehavior.Reset, rule: 'flag' },
+        },
+        total: { rule: 'COALESCE(amount, 0)' },
+      });
+
+      expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 0 });
+    });
+
+    it('masks omitted hidden values behind collection row aliases', () => {
+      engine.compile({
+        flag: { value: false },
+        items: {
+          collection: {
+            itemSchema: {
+              enabled: { value: false },
+              price: { value: 100 },
+              discount: {
+                value: 10,
+                visibility: { onHide: HiddenValueBehavior.Omit, rule: 'enabled' },
+              },
+              lineTotal: { rule: 'price - COALESCE(discount, 0)' },
+            },
+          },
+        },
+      });
+      engine.appendItem('items', {});
+
+      expect(engine.getBlackboard().get('items[0].lineTotal')).toMatchObject({
+        kind: 'value',
+        value: 100,
+      });
+
+      engine.dispatch({
+        type: 'SET_VALUE',
+        path: 'items[0].enabled',
+        payload: true,
+        origin: 'USER',
+      });
+      expect(engine.getBlackboard().get('items[0].lineTotal')).toMatchObject({
+        kind: 'value',
+        value: 90,
+      });
+    });
+  });
+
+  it('does not leak precision across unrelated fields', () => {
+    class PrecisionProbe extends EavEngine {
+      precisionFor(path: string, owner: string) {
+        const previous = this.precisionContext.ownerPath;
+        this.precisionContext.ownerPath = owner;
+        try {
+          return this.precisionContext.getPrecision(path);
+        } finally {
+          this.precisionContext.ownerPath = previous;
+        }
+      }
+    }
+
+    const probe = new PrecisionProbe();
+    probe.compile({
+      amount: { value: 1 },
+      items: {
+        collection: {
+          itemSchema: {
+            amount: { value: 1, precision: PrecisionMode.Decimal },
+          },
+        },
+      },
+      taxes: {
+        collection: {
+          itemSchema: {
+            rate: { value: 0 },
+          },
+        },
+      },
+    });
+    probe.appendItem('items', { amount: 1 });
+    probe.appendItem('taxes', { rate: 1 });
+
+    expect(probe.precisionFor('amount', 'rootRule')).toBeUndefined();
+    expect(probe.precisionFor('amount', 'items[0].total')).toBe(PrecisionMode.Decimal);
+    expect(probe.precisionFor('rate', 'taxes[0].total')).toBeUndefined();
+    probe.destroy();
+  });
+
+  it('restores the precision owner after recomputation', () => {
+    class OwnerProbe extends EavEngine {
+      get ownerPath() {
+        return this.precisionContext.ownerPath;
+      }
+    }
+
+    const probe = new OwnerProbe();
+    probe.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            amount: { value: 1, precision: PrecisionMode.Decimal },
+            total: { rule: 'amount * 2' },
+          },
+        },
+      },
+    });
+    probe.appendItem('items', { amount: 2 });
+
+    expect(probe.ownerPath).toBeUndefined();
+    probe.destroy();
+  });
+
+  it('clears compile listeners on destroy', () => {
+    const engine = new EavEngine();
+    engine.compile({ a: { value: 1 } });
+    let compileCount = 0;
+    const unsubscribe = engine.subscribeToCompiles(() => compileCount++);
+
+    engine.destroy();
+    engine.compile({ b: { value: 2 } });
+    expect(compileCount).toBe(0);
+
+    unsubscribe();
+    engine.destroy();
+  });
+
+  it('does not treat boolean dependencies as mixed precision operands', () => {
+    engine.compile({
+      flag: { value: true },
+      amount: { value: 5, precision: PrecisionMode.Decimal },
+      result: { rule: 'IF(flag, amount, 0)', precision: PrecisionMode.Decimal },
+    });
+
+    expect(engine.getBlackboard().get('result')).toMatchObject({ kind: 'value', value: 5 });
   });
 
   it('uses scaled decimal arithmetic for precision decimal fields', () => {

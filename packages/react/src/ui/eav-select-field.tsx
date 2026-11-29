@@ -17,7 +17,7 @@ export interface EavSelectFieldProps {
   disabled?: boolean | undefined;
   onValueChange: (value: EngineValue) => void;
   onInteract: () => void;
-  onBlur?: FocusEventHandler<HTMLInputElement> | undefined;
+  onBlur?: FocusEventHandler<HTMLElement> | undefined;
 }
 
 export function EavSelectField({
@@ -51,7 +51,7 @@ export function EavSelectField({
         }}
         onBlur={(event) => {
           onInteract();
-          onBlur?.(event as unknown as Parameters<NonNullable<typeof onBlur>>[0]);
+          onBlur?.(event);
         }}
         aria-invalid={hasError}
         aria-describedby={describedBy}

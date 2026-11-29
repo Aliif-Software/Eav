@@ -230,7 +230,7 @@ describe('FunctionRegistry', () => {
       it('should round negative numbers', () => {
         expect(eager(registry.get(FunctionName.Round)).evaluate([-1.5, 0])).toEqual({
           ok: true,
-          value: -1,
+          value: -2,
         });
       });
 
