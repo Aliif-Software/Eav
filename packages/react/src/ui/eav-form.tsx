@@ -9,6 +9,7 @@ import type {
 import {
   createContext,
   useContext,
+  useRef,
   useState,
   type ComponentType,
   type FormEvent,
@@ -66,16 +67,23 @@ export function EavForm({
 }: EavFormProps) {
   const api = useEavEngine(schema, options);
   const [submitted, setSubmitted] = useState(false);
+  const submittingRef = useRef(false);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setSubmitted(true);
-    const summary = await api.engine.getValidationSummary();
-    if (summary.valid) {
-      await onValidSubmit(api);
-      return;
+    try {
+      const summary = await api.engine.getValidationSummary();
+      if (summary.valid) {
+        await onValidSubmit(api);
+        return;
+      }
+      onInvalidSubmit?.(api, summary);
+    } finally {
+      submittingRef.current = false;
     }
-    onInvalidSubmit?.(api, summary);
   };
 
   const contextValue: EavFormContextValue = {

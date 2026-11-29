@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
 
+import { CommandOrigin, CommandType } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { EavEngine } from '../src/core/engine';
-import { EavSchema } from '../src/core/model';
+import { EavSchema, HiddenValueBehavior } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
@@ -59,9 +60,9 @@ describe('benchmarks', () => {
       for (let i = 0; i < 1000; i++) {
         engine.dispatch({
           path: 'Base',
-          type: 'SET_VALUE',
+          type: CommandType.SetValue,
           payload: i,
-          origin: 'USER',
+          origin: CommandOrigin.User,
         });
       }
 
@@ -89,9 +90,9 @@ describe('benchmarks', () => {
       // Trigger cascading update
       engine.dispatch({
         path: 'Root',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 100,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       const elapsedMs = performance.now() - start;
@@ -119,13 +120,43 @@ describe('benchmarks', () => {
       // Update middle item triggers recomputation
       engine.dispatch({
         path: 'Items[50].Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 999,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       const elapsedMs = performance.now() - start;
       expect(elapsedMs).toBeLessThan(50);
+
+      engine.destroy();
+    });
+
+    test('recomputes 100 fields with omit visibility within budget', () => {
+      const schema: EavSchema = {
+        Flag: { value: false },
+      };
+
+      for (let i = 0; i < 100; i++) {
+        schema[`Hidden${i}`] = {
+          value: i,
+          visibility: { rule: 'Flag', onHide: HiddenValueBehavior.Omit },
+        };
+        schema[`Total${i}`] = { rule: `COALESCE(Hidden${i}, 0) + 1` };
+      }
+
+      const engine = new EavEngine();
+      engine.compile(schema);
+
+      const start = performance.now();
+      engine.dispatch({
+        path: 'Flag',
+        type: CommandType.SetValue,
+        payload: true,
+        origin: CommandOrigin.User,
+      });
+
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(1000);
 
       engine.destroy();
     });
@@ -146,9 +177,9 @@ describe('benchmarks', () => {
       for (let i = 0; i < 500; i++) {
         commands.push({
           path: `Field${i % 100}`,
-          type: 'SET_VALUE' as const,
+          type: CommandType.SetValue as const,
           payload: i,
-          origin: 'USER' as const,
+          origin: CommandOrigin.User as const,
         });
       }
 
@@ -184,17 +215,17 @@ describe('benchmarks', () => {
           for (let i = 0; i < 99; i++) {
             dispatch({
               path: `Field${i}`,
-              type: 'SET_VALUE' as const,
+              type: CommandType.SetValue as const,
               payload: i * 10,
-              origin: 'USER' as const,
+              origin: CommandOrigin.User as const,
             });
           }
           // Invalid PATCH_METADATA payload will cause rollback
           dispatch({
             path: 'Field0',
-            type: 'PATCH_METADATA' as const,
+            type: CommandType.PatchMetadata as const,
             payload: { rule: '' },
-            origin: 'USER' as const,
+            origin: CommandOrigin.User as const,
           });
         });
       }).toThrow();

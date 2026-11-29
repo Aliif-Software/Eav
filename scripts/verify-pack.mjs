@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -9,11 +11,53 @@ const require = createRequire(import.meta.url);
 
 const packageDirs = ['packages/core', 'packages/angular', 'packages/react'];
 const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
+const consumerTempPrefix = 'eav-consumer-';
+const consumerSmokeOk = 'PASS';
+const consumerSmokeScript = [
+  "const { EavEngineWithValidation } = require('@aliifsoftware/eav-core');",
+  'const engine = new EavEngineWithValidation();',
+  "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "const node = engine.getBlackboard().get('sum');",
+  "console.log(node?.value === 5 ? 'PASS' : 'FAIL');",
+].join(' ');
 
 function assertFileExists(pkgName, label, relPath, pkgDir) {
   const fullPath = path.resolve(pkgDir, relPath);
   if (!fs.existsSync(fullPath)) {
     throw new Error(`[verify-pack] ${pkgName}: missing ${label} target "${relPath}" (${fullPath})`);
+  }
+}
+
+function checkIsolatedCoreConsumer() {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), consumerTempPrefix));
+  try {
+    const tarball = execFileSync('npm', ['pack', '--silent', '--pack-destination', tempDir], {
+      cwd: path.resolve(rootDir, 'packages/core'),
+      encoding: 'utf8',
+    }).trim();
+    execFileSync(
+      'npm',
+      [
+        'install',
+        '--prefix',
+        tempDir,
+        path.join(tempDir, tarball),
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--legacy-peer-deps',
+      ],
+      { cwd: tempDir, stdio: 'pipe' },
+    );
+    const result = execFileSync('node', ['-e', consumerSmokeScript], {
+      cwd: tempDir,
+      encoding: 'utf8',
+    }).trim();
+    if (result !== consumerSmokeOk) {
+      throw new Error(`[verify-pack] isolated core consumer smoke returned "${result}"`);
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 }
 
@@ -137,7 +181,9 @@ async function main() {
     }
   }
 
-  console.log('[verify-pack] All package exports and CJS/ESM smoke checks passed.');
+  checkIsolatedCoreConsumer();
+
+  console.log('[verify-pack] All package exports, CJS/ESM smoke, and isolated consumer checks passed.');
 }
 
 main().catch((err) => {

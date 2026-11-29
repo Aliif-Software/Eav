@@ -10,6 +10,8 @@ export interface CompiledField {
   dependencies: string[];
 }
 
+export type VisibilityEvaluatorResolver = (compiled: CompiledField) => Evaluator;
+
 /**
  * Build an evaluation context snapshot merging pending changes, deletions, and collection sibling
  * short-name aliases for `col[i].field` paths.
@@ -39,9 +41,7 @@ export function buildEvaluationContextForPath(
       for (const [fullPath, node] of Object.entries(context)) {
         if (fullPath.startsWith(siblingPrefix)) {
           const shortName = fullPath.slice(siblingPrefix.length);
-          if (!context[shortName]) {
-            context[shortName] = node;
-          }
+          context[shortName] = node;
         }
       }
     }
@@ -74,12 +74,14 @@ export function evaluateFieldVisibility(
   compiled: CompiledField | undefined,
   evaluator: Evaluator,
   context: Record<string, ValueNode>,
+  resolveEvaluator?: VisibilityEvaluatorResolver,
 ): boolean {
   if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
     return !field?.visibility?.rule;
   }
 
-  const evalResult = evaluator.evaluate(compiled.visibilityAST.node, context);
+  const selected = resolveEvaluator ? resolveEvaluator(compiled) : evaluator;
+  const evalResult = selected.evaluate(compiled.visibilityAST.node, context);
   return evalResult.ok ? Boolean(evalResult.value) : false;
 }
 
@@ -93,6 +95,7 @@ export function evaluateAllVisibility(
   evaluator: Evaluator,
   baseContext: Record<string, ValueNode>,
   buildContextForPath: (path: string) => Record<string, ValueNode>,
+  resolveEvaluator?: VisibilityEvaluatorResolver,
 ): Record<string, boolean> {
   const result: Record<string, boolean> = {};
 
@@ -104,7 +107,7 @@ export function evaluateAllVisibility(
     }
 
     const context = /\[\d+\]\./.test(path) ? buildContextForPath(path) : baseContext;
-    result[path] = evaluateFieldVisibility(field, compiled, evaluator, context);
+    result[path] = evaluateFieldVisibility(field, compiled, evaluator, context, resolveEvaluator);
   }
 
   return result;

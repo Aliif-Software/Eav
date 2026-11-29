@@ -56,6 +56,7 @@ import {
   buildEvaluationContextForPath,
   evaluateAllVisibility,
   evaluateFieldVisibility,
+  type VisibilityEvaluatorResolver,
 } from './visibility-runtime';
 
 export type { CompiledField };
@@ -484,7 +485,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       const compiled = this.compiledFields.get(path);
       if (!compiled?.visibilityAST?.ok) continue;
       const context = buildEvaluationContextForPath(path, reference, {}, this.pendingDeletedPaths);
-      if (!evaluateFieldVisibility(field, compiled, this.evaluator, context)) {
+      if (
+        !evaluateFieldVisibility(
+          field,
+          compiled,
+          this.evaluator,
+          context,
+          this.resolveVisibilityEvaluator,
+        )
+      ) {
         omitted.add(path);
       }
     }
@@ -523,6 +532,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     for (let pass = 0; pass < HIDDEN_RESET_MAX_PASSES; pass++) {
       let changed = false;
       for (const [path, field] of Object.entries(this.schema)) {
+        if (this.pendingDeletedPaths.has(path)) continue;
         if (field.visibility?.onHide !== HiddenValueBehavior.Reset) continue;
         if (this.isFieldVisible(path)) continue;
         const current = this.pendingContext[path] ?? this.blackboard.get(path);
@@ -664,6 +674,20 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
+  private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver = (compiled) => {
+    if (!this.decimalEvaluator) return this.evaluator;
+    if (compiled.field.precision === PrecisionMode.Decimal) return this.decimalEvaluator;
+    if (!compiled.visibilityAST?.ok) return this.evaluator;
+    const dependencies = this.canonicalizeDependencies(
+      compiled.path,
+      extractDependencies(compiled.visibilityAST.node),
+    );
+    const usesDecimal = dependencies.some(
+      (dep) => this.compiledFields.get(dep)?.field.precision === PrecisionMode.Decimal,
+    );
+    return usesDecimal ? this.decimalEvaluator : this.evaluator;
+  };
+
   isFieldVisible(path: string): boolean {
     if (!this.compiled) {
       throw new Error('Engine not compiled. Call compile() first.');
@@ -678,6 +702,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       compiled,
       this.evaluator,
       this.buildEvaluationContext(path, false),
+      this.resolveVisibilityEvaluator,
     );
   }
 
@@ -692,6 +717,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.evaluator,
       baseContext,
       (path) => this.buildEvaluationContext(path, false),
+      this.resolveVisibilityEvaluator,
     );
   }
 

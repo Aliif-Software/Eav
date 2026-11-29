@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { ValidationRuleName } from '../src/constants';
+import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
 import { EavSchema, HiddenValueBehavior, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
@@ -49,7 +49,12 @@ describe('EavEngineWithValidation', () => {
       engine.compile(schema);
       expect(engine.validateField('quantity').valid).toBe(false);
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'quantity', payload: 1, origin: 'USER' });
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'quantity',
+        payload: 1,
+        origin: CommandOrigin.User,
+      });
       expect(engine.validateField('quantity').valid).toBe(true);
     });
 
@@ -65,10 +70,10 @@ describe('EavEngineWithValidation', () => {
       expect(engine.validateField('email').valid).toBe(false);
 
       engine.dispatch({
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         path: 'email',
         payload: 'a@b.co',
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
       expect(engine.validateField('email').valid).toBe(true);
     });
@@ -89,7 +94,12 @@ describe('EavEngineWithValidation', () => {
       expect(engine.validateField('account').valid).toBe(false);
       expect(engine.validateField('account').errors[0]?.message).toBe('Invalid IBAN');
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'account', payload: 'DE1234', origin: 'USER' });
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'account',
+        payload: 'DE1234',
+        origin: CommandOrigin.User,
+      });
       expect(engine.validateField('account').valid).toBe(true);
     });
 
@@ -185,7 +195,7 @@ describe('EavEngineWithValidation', () => {
 
       engine.dispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 50,
       } as SetValueCommand);
 
@@ -260,7 +270,7 @@ describe('EavEngineWithValidation', () => {
 
       engine.dispatch({
         path: 'Price',
-        type: 'PATCH_METADATA',
+        type: CommandType.PatchMetadata,
         payload: {
           validations: [
             {
@@ -298,7 +308,7 @@ describe('EavEngineWithValidation', () => {
         engine.batch((dispatch) => {
           dispatch({
             path: 'Price',
-            type: 'PATCH_METADATA',
+            type: CommandType.PatchMetadata,
             payload: {
               validations: [
                 {
@@ -562,7 +572,7 @@ describe('AsyncValidationService', () => {
 
       await raceSafeDispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 50,
       } as SetValueCommand);
 
@@ -633,6 +643,56 @@ describe('validation and hidden fields', () => {
     engine.destroy();
   });
 
+  it('cancels an in-flight async check when the path is edited', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'taken' } });
+    service.registerAsyncValidator('name', async ({ value }) => {
+      if (value === 'taken') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { path: 'name', valid: false, message: 'Taken' };
+      }
+      return { path: 'name', valid: true };
+    });
+    engine.setAsyncValidationSource(service);
+
+    const pending = service.validateAsync('name', 'taken');
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'name',
+      payload: 'available',
+      origin: CommandOrigin.User,
+    });
+    const summary = await engine.getValidationSummary();
+    expect(summary.errorsByPath['name']).toBeUndefined();
+    await pending;
+
+    service.destroy();
+    engine.destroy();
+  });
+
+  it('includes resolved async failures in synchronous validation results', async () => {
+    const engine = new EavEngineWithValidation();
+    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    engine.setAsyncValidationSource(service);
+
+    const hasFailure = () =>
+      engine.getValidationResults().some((result) => result.path === 'name' && !result.valid);
+    expect(hasFailure()).toBe(false);
+
+    await service.validateAsync('name', 'bad');
+    expect(hasFailure()).toBe(true);
+
+    service.destroy();
+    engine.destroy();
+  });
+
   it('keeps resolved async failures in the submit summary', async () => {
     const engine = new EavEngineWithValidation();
     const service = new AsyncValidationService(engine, { debounceMs: 1 });
@@ -670,7 +730,12 @@ describe('validation and hidden fields', () => {
     expect(engine.validateField('zero').valid).toBe(true);
     expect(engine.validateField('falsy').valid).toBe(true);
     expect(engine.validateField('consent').valid).toBe(false);
-    engine.dispatch({ type: 'SET_VALUE', path: 'consent', payload: true, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'consent',
+      payload: true,
+      origin: CommandOrigin.User,
+    });
     expect(engine.validateField('consent').valid).toBe(true);
     engine.destroy();
   });

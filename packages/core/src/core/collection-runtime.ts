@@ -95,7 +95,7 @@ export function executeAppendCollectionItem(
   const itemSchema = collectionField.collection.itemSchema;
   const overrides = command.payload || {};
 
-  const newPaths: string[] = [];
+  const newFields: Array<{ path: string; field: EavField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
     const newValue = overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value;
@@ -105,10 +105,14 @@ export function executeAppendCollectionItem(
     }
 
     schema[itemPath] = newField;
-    compileField(itemPath, newField);
-    newPaths.push(itemPath);
+    newFields.push({ path: itemPath, field: newField });
   }
 
+  for (const { path, field } of newFields) {
+    compileField(path, field);
+  }
+
+  const newPaths = newFields.map((entry) => entry.path);
   syncCollectionWildcards(schema, dependencyGraph, command.path);
 
   for (const path of newPaths) {

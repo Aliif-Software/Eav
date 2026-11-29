@@ -40,10 +40,10 @@ export class AsyncValidationService {
     this.debounceMs = options.debounceMs ?? 300;
     this.unsubEngine = engine.subscribe((changeSet) => {
       for (const path of Object.keys(changeSet.changes)) {
-        this.resolvedResults.delete(path);
+        this.cancelPendingValidation(path);
       }
       for (const path of changeSet.deletedPaths) {
-        this.resolvedResults.delete(path);
+        this.cancelPendingValidation(path);
       }
     });
   }
@@ -122,6 +122,10 @@ export class AsyncValidationService {
   async waitForPending(): Promise<ValidationResult[]> {
     const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
     await Promise.all(pending);
+    return this.getResolvedResults();
+  }
+
+  getResolvedResults(): ValidationResult[] {
     return [...this.resolvedResults.values()];
   }
 

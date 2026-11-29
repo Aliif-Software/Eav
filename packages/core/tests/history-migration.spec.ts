@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
@@ -26,7 +27,12 @@ describe('EngineHistory', () => {
   });
 
   it('undoes and redoes value edits', () => {
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 10, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 10,
+      origin: CommandOrigin.User,
+    });
     expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
 
     expect(history.canUndo()).toBe(true);
@@ -85,13 +91,18 @@ describe('EngineHistory', () => {
     const h = new EngineHistory(e);
     h.attach();
 
-    e.dispatch({ type: 'SET_VALUE', path: 'optionalNote', payload: 'added', origin: 'USER' });
+    e.dispatch({
+      type: CommandType.SetValue,
+      path: 'optionalNote',
+      payload: 'added',
+      origin: CommandOrigin.User,
+    });
     expect(e.getBlackboard().get('optionalNote')).toEqual({ kind: 'value', value: 'added' });
 
     h.undo();
     expect(e.getBlackboard().get('optionalNote')).toBeUndefined();
 
-    e.dispatch({ type: 'DELETE', path: 'a', origin: 'USER' });
+    e.dispatch({ type: CommandType.Delete, path: 'a', origin: CommandOrigin.User });
     expect(e.getBlackboard().get('a')).toBeUndefined();
 
     h.undo();
@@ -102,13 +113,18 @@ describe('EngineHistory', () => {
   });
 
   it('preserves history across recompile until an explicit migration policy', () => {
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 5,
+      origin: CommandOrigin.User,
+    });
     expect(history.canUndo()).toBe(true);
 
     engine.compile({ a: { value: 1 } });
     expect(history.canUndo()).toBe(true);
 
-    history.migrate({ kind: 'clear' });
+    history.migrate({ kind: MigrationPolicyKind.Clear });
     expect(history.canUndo()).toBe(false);
   });
 
@@ -116,7 +132,12 @@ describe('EngineHistory', () => {
     const unsubscribe = history.subscribe(vi.fn());
     unsubscribe();
 
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 7, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 7,
+      origin: CommandOrigin.User,
+    });
     expect(history.canUndo()).toBe(true);
   });
 
@@ -135,7 +156,12 @@ describe('EngineHistory', () => {
     const unsubscribe = deferred.subscribe(vi.fn());
 
     deferredEngine.compile({ a: { value: 1 } });
-    deferredEngine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 2, origin: 'USER' });
+    deferredEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
 
     expect(deferred.getSnapshot().canUndo).toBe(true);
     expect(deferred.undo()).toBe(true);
@@ -150,7 +176,12 @@ describe('EngineHistory', () => {
     const unsubscribe = history.subscribe(listener);
 
     expect(history.getSnapshot().canUndo).toBe(false);
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 5,
+      origin: CommandOrigin.User,
+    });
 
     expect(listener).toHaveBeenCalled();
     expect(history.getSnapshot().canUndo).toBe(true);
@@ -252,8 +283,10 @@ describe('applyMigrations', () => {
       onCompile: () => events.push('onCompile'),
       deriveCommands: (cmd) => {
         events.push(`derive:${cmd.type}:${cmd.path}`);
-        if (cmd.type === 'SET_VALUE' && cmd.path === 'a' && cmd.payload === 3) {
-          return [{ type: 'SET_VALUE', path: 'a', payload: 30, origin: 'SYSTEM' }];
+        if (cmd.type === CommandType.SetValue && cmd.path === 'a' && cmd.payload === 3) {
+          return [
+            { type: CommandType.SetValue, path: 'a', payload: 30, origin: CommandOrigin.System },
+          ];
         }
         return [];
       },
@@ -264,7 +297,12 @@ describe('applyMigrations', () => {
     });
 
     engine.compile({ a: { value: 1 } });
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 3, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 3,
+      origin: CommandOrigin.User,
+    });
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
     engine.destroy();
 
@@ -287,10 +325,58 @@ describe('applyMigrations', () => {
     const h = new EngineHistory(e);
     h.attach();
 
-    e.dispatch({ type: 'SET_VALUE', path: 'a', payload: 'y', origin: 'USER' });
-    h.migrate({ kind: 'transform', transform: (state) => ({ ...state, schemaVersion: '2.0' }) });
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
 
-    expect(() => h.undo()).toThrow('HISTORY_SCHEMA_VERSION_MISMATCH');
+    expect(() => h.undo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    h.detach();
+    e.destroy();
+  });
+
+  it('keeps the undo stack intact when undo hits a version mismatch', () => {
+    const e = new EavEngine();
+    e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    const before = h.depth();
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
+
+    expect(() => h.undo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(h.depth()).toEqual(before);
+    expect(h.canUndo()).toBe(true);
+    expect(h.canRedo()).toBe(false);
+
+    h.detach();
+    e.destroy();
+  });
+
+  it('keeps both stacks intact when redo hits a version mismatch', () => {
+    const e = new EavEngine();
+    e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    h.undo();
+    const before = h.depth();
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
+
+    expect(() => h.redo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(h.depth()).toEqual(before);
+    expect(h.canUndo()).toBe(false);
+    expect(h.canRedo()).toBe(true);
+
     h.detach();
     e.destroy();
   });

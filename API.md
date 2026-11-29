@@ -48,6 +48,7 @@ class EavEngineWithValidation extends EavEngine {
   validateFieldValue(path: string, value: EngineValue): ValidationResult
   validateAll(): ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
+  getValidationResults(): ValidationResult[]
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
@@ -64,7 +65,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`.
+`validateField()` and `validateAll()` skip hidden paths. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -91,7 +92,13 @@ Performs static analysis on an `EavSchema` (checking for empty rules, syntax err
 ### `EngineHistory` & Migrations
 
 ```typescript
-import { EngineHistory, applyMigrations, ensureDefault, renamePath } from '@aliifsoftware/eav-core';
+import {
+  EngineHistory,
+  MigrationPolicyKind,
+  applyMigrations,
+  ensureDefault,
+  renamePath,
+} from '@aliifsoftware/eav-core';
 
 const history = new EngineHistory(engine);
 history.attach();
@@ -99,7 +106,10 @@ history.undo();
 history.redo();
 
 // After a schema version change, handle recorded snapshots explicitly.
-history.migrate({ kind: 'transform', transform: (state) => applyMigrationToState(state) });
+history.migrate({
+  kind: MigrationPolicyKind.Transform,
+  transform: (state) => applyMigrationToState(state),
+});
 
 const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
 
@@ -210,20 +220,24 @@ interface EavPlugin {
 | Function | Arity | Description |
 |----------|-------|-------------|
 | `ABS` | 1 | Absolute value |
-| `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value (supports collection wildcards) |
+| `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null` |
 | `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
 | `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
 | `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
 | `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
-| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between ISO dates, and today as an ISO date |
+| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between ISO dates, and today as an ISO date using local date parts |
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
 Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Equality works with `null`. Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Expression nesting deeper than `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 
 Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
+
+The decimal adapter keeps six decimal places in `BigInt` intermediates and rejects magnitudes above `1e15`. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep exact values beyond that boundary as strings or scaled integers in application storage.
+
+`CONTAINS(haystack, needle)` accepts a string haystack with a string needle for substring checks, and an array haystack with a value for membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
 ---
 
@@ -252,6 +266,7 @@ class EavEngineService {
   collectionIndices(collectionPath: string): number[];
   clearCollection(collectionPath: string): void;
   onStateChange(listener: () => void): () => void;
+  onCompile(listener: () => void): () => void;
   // plus compile, dispatch, setValue, batch, appendItem, removeItem, explain, exportState, importState
 }
 ```
@@ -338,7 +353,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 

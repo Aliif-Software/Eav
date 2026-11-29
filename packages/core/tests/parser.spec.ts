@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
+import { ErrorCode } from '../src/constants';
+import { FunctionName } from '../src/core/model';
 import type {
   BinaryExpressionNode,
   MemberExpressionNode,
@@ -399,7 +401,7 @@ describe('Parser', () => {
       expect(result.ok).toBe(true);
       if (result.ok) {
         const node = result.node as CallExpressionNode;
-        expect(node.callee).toBe('ABS');
+        expect(node.callee).toBe(FunctionName.Abs);
         expect(node.args).toHaveLength(1);
       }
     });
@@ -409,7 +411,7 @@ describe('Parser', () => {
       expect(result.ok).toBe(true);
       if (result.ok) {
         const node = result.node as CallExpressionNode;
-        expect(node.callee).toBe('MIN');
+        expect(node.callee).toBe(FunctionName.Min);
         expect(node.args).toHaveLength(2);
       }
     });
@@ -419,7 +421,7 @@ describe('Parser', () => {
       expect(result.ok).toBe(true);
       if (result.ok) {
         const node = result.node as CallExpressionNode;
-        expect(node.callee).toBe('ABS');
+        expect(node.callee).toBe(FunctionName.Abs);
         expect(node.args[0]!.type).toBe('CallExpression');
       }
     });
@@ -602,7 +604,7 @@ describe('Parser', () => {
     const result = parser.parse('('.repeat(200) + '1' + ')'.repeat(200));
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe('PARSE_MAX_DEPTH_EXCEEDED');
+      expect(result.error.code).toBe(ErrorCode.ParseMaxDepthExceeded);
     }
   });
 });

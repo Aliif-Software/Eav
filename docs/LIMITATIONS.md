@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-beta.2` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-beta.3` packages.
 
 ## Expression Language
 
@@ -21,7 +21,8 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+- The decimal adapter accepts magnitudes up to `1e15` and rejects larger inputs. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep values that need more exactness as strings or scaled integers in application storage.
 
 ## Plugins
 

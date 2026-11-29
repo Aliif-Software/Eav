@@ -1,11 +1,14 @@
+import { AsyncValidationService } from '@aliifsoftware/eav-core';
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { EavField, EavForm, EavNode } from '../src/ui';
 import { EavInputField } from '../src/ui/eav-input-field';
 import { EavSelectField } from '../src/ui/eav-select-field';
 import { EavTextareaField } from '../src/ui/eav-textarea-field';
+import { useEavEngine } from '../src/use-eav-engine';
 
 afterEach(cleanup);
 
@@ -158,6 +161,56 @@ describe('EavForm submit gating', () => {
     expect(onValidSubmit).not.toHaveBeenCalled();
     expect(onInvalidSubmit.mock.calls[0]?.[1].errorsByPath.name).toContain('Name is required');
   });
+
+  it('ignores a second submit while onValidSubmit is pending', async () => {
+    let finishSubmit: (() => void) | undefined;
+    const onValidSubmit = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishSubmit = resolve;
+        }),
+    );
+
+    const { container } = render(
+      <EavForm schema={{ name: { value: 'Ada' } }} onValidSubmit={onValidSubmit}>
+        <EavField path="name" label="Name" />
+        <button type="submit">Save</button>
+      </EavForm>,
+    );
+
+    const form = container.querySelector('form');
+    if (!form) throw new Error('Missing form element');
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    await waitFor(() => expect(onValidSubmit).toHaveBeenCalledTimes(1));
+    finishSubmit?.();
+  });
+});
+
+describe('useEavEngine validation state', () => {
+  it('surfaces resolved async failures through useEavEngine validations', async () => {
+    function Harness() {
+      const api = useEavEngine({ name: { value: 'bad' } });
+      useEffect(() => {
+        const service = new AsyncValidationService(api.engine, { debounceMs: 1 });
+        api.engine.setAsyncValidationSource(service);
+        service.registerAsyncValidator('name', async () => ({
+          path: 'name',
+          valid: false,
+          message: 'Taken',
+        }));
+        void service.validateAsync('name', 'bad').then(() => api.setValue('name', 'bad'));
+      }, []);
+      const messages = api.validations
+        .filter((result) => !result.valid)
+        .flatMap((result) => result.errors.map((error) => error.message))
+        .join(',');
+      return <div data-testid="errors">{messages}</div>;
+    }
+
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByTestId('errors').textContent).toContain('Taken'));
+  });
 });
 
 describe('EavNode', () => {
@@ -182,5 +235,65 @@ describe('EavNode', () => {
     );
 
     expect(screen.getByLabelText('Name')).toBeTruthy();
+  });
+
+  it('renders fields for a collection declared with schemaRef', () => {
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            lineItems: {
+              type: 'collection',
+              collection: { itemSchema: 'LineItem' },
+            },
+          },
+        }}
+        options={{
+          schemaRegistry: {
+            LineItem: {
+              version: '1.0',
+              fields: {
+                amount: { type: 'number', value: 10, ui: { label: 'Amount' } },
+              },
+            },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        <EavNode path="lineItems" />
+      </EavForm>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.getByLabelText('Amount')).toBeTruthy();
+  });
+
+  it('uses provided labels for collection buttons', () => {
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            lineItems: {
+              type: 'collection',
+              collection: {
+                itemSchema: {
+                  version: '1.0',
+                  fields: { amount: { type: 'number', value: 1 } },
+                },
+              },
+            },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        <EavNode path="lineItems" labels={{ add: 'Ekle', remove: 'Sil' }} />
+      </EavForm>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Ekle' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ekle' }));
+    expect(screen.getByRole('button', { name: 'Sil' })).toBeTruthy();
   });
 });

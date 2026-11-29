@@ -33,8 +33,11 @@ export function canonicalizeItemDependencies(
     if (dep.startsWith('$')) return dep;
     if (!itemPrefix) return dep;
     if (dep.includes('[')) return dep;
-    if (dep.includes('.') && schema?.[dep]) return dep;
-    return `${itemPrefix}.${dep}`;
+    const siblingPath = `${itemPrefix}.${dep}`;
+    if (schema && !Object.hasOwn(schema, siblingPath) && Object.hasOwn(schema, dep)) {
+      return dep;
+    }
+    return siblingPath;
   });
 }
 

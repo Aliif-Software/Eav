@@ -46,6 +46,14 @@ const DECIMAL_AGGREGATES = new Set<string>([
   FunctionName.SumIf,
 ]);
 
+function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
+  const node = args[index];
+  if (!node) {
+    throw new Error('Missing function argument after arity check');
+  }
+  return node;
+}
+
 export interface NumericPrecisionContext {
   readonly policy: IPrecisionPolicy;
   getPrecision(path: string): PrecisionMode | undefined;
@@ -569,6 +577,9 @@ export class Evaluator implements IEvaluator {
       };
     }
 
+    const decimalResult = this.evaluateDecimalAggregate(node, context);
+    if (decimalResult !== null) return decimalResult;
+
     let result: EvalResult<EngineValue>;
     if (func.mode === FunctionMode.Lazy) {
       result = func.evaluate(node.args, {
@@ -582,15 +593,88 @@ export class Evaluator implements IEvaluator {
       result = func.evaluate(argsResult.value);
     }
 
-    if (
-      result.ok &&
-      typeof result.value === 'number' &&
-      DECIMAL_AGGREGATES.has(node.callee) &&
-      this.numericAdapter.mode === NumericMode.FixedDecimal
-    ) {
-      return { ok: true, value: this.numericAdapter.round(result.value, 6) };
-    }
     return result;
+  }
+
+  private evaluateDecimalAggregate(
+    node: CallExpressionNode,
+    context: EvalContext,
+  ): EvalResult<EngineValue> | null {
+    if (this.numericAdapter.mode !== NumericMode.FixedDecimal) return null;
+    if (!DECIMAL_AGGREGATES.has(node.callee)) return null;
+    if (node.callee === FunctionName.SumIf) {
+      return this.evaluateDecimalSumIf(node.args, context);
+    }
+
+    const argsResult = this.evaluateArgumentList(node.args, context);
+    if (!argsResult.ok) return argsResult;
+    const numbers: number[] = [];
+    const add = (value: EngineValue): boolean => {
+      if (value === null) return true;
+      if (typeof value !== 'number') return false;
+      numbers.push(value);
+      return true;
+    };
+    for (const arg of argsResult.value) {
+      if (Array.isArray(arg)) {
+        for (const item of arg) {
+          if (!add(item)) return this.aggregateTypeError(node.callee, item, 'numbers');
+        }
+        continue;
+      }
+      if (!add(arg)) return this.aggregateTypeError(node.callee, arg, 'numbers');
+    }
+
+    if (node.callee === FunctionName.Avg) {
+      return { ok: true, value: this.numericAdapter.avg(numbers) };
+    }
+    return { ok: true, value: this.numericAdapter.sum(numbers) };
+  }
+
+  private evaluateDecimalSumIf(
+    args: readonly ASTNode[],
+    context: EvalContext,
+  ): EvalResult<EngineValue> {
+    const source = this.evaluateChecked(argumentAt(args, 0), context);
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) {
+      return this.aggregateTypeError(FunctionName.SumIf, source.value, 'array');
+    }
+
+    const selectedValues: number[] = [];
+    for (const item of source.value) {
+      const scope = { ...context, $item: { kind: 'value' as const, value: item } };
+      const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean') {
+        return this.aggregateTypeError(FunctionName.SumIf, predicate.value, 'boolean');
+      }
+      if (predicate.value !== true) continue;
+      const selected =
+        args.length === 3
+          ? this.evaluateChecked(argumentAt(args, 2), scope)
+          : ({ ok: true, value: item } as EvalResult<EngineValue>);
+      if (!selected.ok) return selected;
+      if (typeof selected.value !== 'number') {
+        return this.aggregateTypeError(FunctionName.SumIf, selected.value, 'number');
+      }
+      selectedValues.push(selected.value);
+    }
+    return { ok: true, value: this.numericAdapter.sum(selectedValues) };
+  }
+
+  private aggregateTypeError(
+    operation: string,
+    value: EngineValue,
+    expected: string,
+  ): EvalResult<EngineValue> {
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: `${operation} expected ${expected}, got ${typeof value}`,
+      },
+    };
   }
 
   private evaluateArgumentList(

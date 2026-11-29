@@ -85,3 +85,10 @@ export const CommandType = {
 } as const;
 
 export type CommandType = (typeof CommandType)[keyof typeof CommandType];
+
+// History migration policies
+export const MigrationPolicyKind = {
+  Clear: 'clear',
+  Transform: 'transform',
+} as const;
+export type MigrationPolicyKind = (typeof MigrationPolicyKind)[keyof typeof MigrationPolicyKind];

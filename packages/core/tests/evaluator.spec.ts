@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { AstNodeType, ErrorCode } from '../src/constants';
 import { ValueNode } from '../src/core/model';
@@ -67,7 +67,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
         }
       }
     });
@@ -78,7 +78,7 @@ describe('Evaluator', () => {
         ErrorField: {
           kind: 'error',
           error: {
-            code: 'EVAL_DIVISION_BY_ZERO',
+            code: ErrorCode.EvalDivisionByZero,
             message: 'Previous error',
           },
         },
@@ -88,7 +88,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, context);
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_DIVISION_BY_ZERO');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalDivisionByZero);
         }
       }
     });
@@ -138,7 +138,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_DIVISION_BY_ZERO');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalDivisionByZero);
         }
       }
     });
@@ -150,7 +150,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -209,7 +209,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -268,7 +268,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_UNKNOWN_FUNCTION');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalUnknownFunction);
         }
       }
     });
@@ -280,7 +280,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalInvalidArguments);
         }
       }
     });
@@ -327,7 +327,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
         }
       }
     });
@@ -339,7 +339,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
         }
       }
     });
@@ -393,7 +393,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
         }
       }
     });
@@ -428,7 +428,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, context);
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -468,7 +468,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -502,7 +502,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -524,7 +524,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -578,7 +578,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -601,7 +601,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_INVALID_ARGUMENT');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalInvalidArgument);
         }
       }
     });
@@ -631,7 +631,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_DIVISION_BY_ZERO');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalDivisionByZero);
         }
       }
     });
@@ -670,7 +670,7 @@ describe('Evaluator', () => {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -695,14 +695,14 @@ describe('Evaluator', () => {
       }
     });
 
-    it('should reject CONTAINS with non-array', () => {
-      const parseResult = parser.parse('CONTAINS("hello", "h")');
+    it('should reject CONTAINS with a non-array non-string haystack', () => {
+      const parseResult = parser.parse('CONTAINS(5, 5)');
 
       if (parseResult.ok) {
         const evalResult = evaluator.evaluate(parseResult.node, {});
         expect(evalResult.ok).toBe(false);
         if (!evalResult.ok) {
-          expect(evalResult.error.code).toBe('EVAL_TYPE_MISMATCH');
+          expect(evalResult.error.code).toBe(ErrorCode.EvalTypeMismatch);
         }
       }
     });
@@ -714,7 +714,7 @@ describe('Evaluator', () => {
       const result = evaluator.evaluate(unknownNode, {});
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+        expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
         expect(result.error.message).toBe('Unknown AST node type');
       }
     });
@@ -729,7 +729,7 @@ describe('Evaluator', () => {
       const result = evaluator.evaluate(node, {});
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.error.code).toBe('EVAL_INVALID_ARGUMENTS');
+        expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
         expect(result.error.message).toBe('Unknown operator: ^^');
       }
     });
@@ -820,6 +820,66 @@ describe('Evaluator', () => {
       const today = evaluateExpression('TODAY()');
       expect(today.ok).toBe(true);
       if (today.ok) expect(String(today.value)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    });
+
+    it('computes TODAY from local date parts instead of a UTC string', () => {
+      const utc = vi.spyOn(Date.prototype, 'toISOString').mockImplementation(() => {
+        throw new Error('TODAY used UTC');
+      });
+      try {
+        const result = evaluateExpression('TODAY()');
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          const now = new Date();
+          const month = String(now.getMonth() + 1).padStart(2, '0');
+          const day = String(now.getDate()).padStart(2, '0');
+          expect(result.value).toBe(`${now.getFullYear()}-${month}-${day}`);
+        }
+      } finally {
+        utc.mockRestore();
+      }
+    });
+  });
+
+  describe('collection and string built-in contracts', () => {
+    const evaluateExpression = (expression: string, context: Record<string, ValueNode> = {}) => {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, context);
+    };
+
+    it('computes MIN and MAX over arrays while skipping null', () => {
+      const context = { values: { kind: 'value', value: [5, null, 2] } } as Record<
+        string,
+        ValueNode
+      >;
+      expect(evaluateExpression('MIN(values)', context)).toEqual({ ok: true, value: 2 });
+      expect(evaluateExpression('MAX(values)', context)).toEqual({ ok: true, value: 5 });
+    });
+
+    it('returns null for MIN and MAX over all-null sets', () => {
+      const context = { values: { kind: 'value', value: [null, null] } } as Record<
+        string,
+        ValueNode
+      >;
+      expect(evaluateExpression('MIN(values)', context)).toEqual({ ok: true, value: null });
+      expect(evaluateExpression('MAX(values)', context)).toEqual({ ok: true, value: null });
+    });
+
+    it('supports substring and array membership in CONTAINS', () => {
+      expect(evaluateExpression("CONTAINS('hello world', 'world')")).toEqual({
+        ok: true,
+        value: true,
+      });
+      expect(evaluateExpression("CONTAINS('hello', 'xyz')")).toEqual({ ok: true, value: false });
+      const context = { values: { kind: 'value', value: [1, 2] } } as Record<string, ValueNode>;
+      expect(evaluateExpression('CONTAINS(values, 2)', context)).toEqual({ ok: true, value: true });
+    });
+
+    it('rejects a non-string needle with a string haystack', () => {
+      const result = evaluateExpression('CONTAINS("hello", 2)');
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalTypeMismatch);
     });
   });
 });

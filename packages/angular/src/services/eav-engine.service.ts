@@ -33,6 +33,7 @@ export class EavEngineService implements OnDestroy {
   private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
   private readonly changeSubject = new Subject<ChangeSet>();
   private readonly stateListeners = new Set<() => void>();
+  private readonly compileListeners = new Set<() => void>();
   private unsubValidation: (() => void) | null = null;
 
   /** Signal of the current engine blackboard snapshot */
@@ -100,6 +101,7 @@ export class EavEngineService implements OnDestroy {
     this.validations.set(initialValidations);
     this.validationSubject.next(initialValidations);
     this.updateState();
+    for (const listener of this.compileListeners) listener();
   }
 
   public getBlackboard(): IBlackboard | null {
@@ -175,6 +177,12 @@ export class EavEngineService implements OnDestroy {
   public onStateChange(listener: () => void): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
+  }
+
+  /** Register a listener fired after each completed compile. */
+  public onCompile(listener: () => void): () => void {
+    this.compileListeners.add(listener);
+    return () => this.compileListeners.delete(listener);
   }
 
   public dispatch(command: ActionCommand): void {
@@ -283,6 +291,7 @@ export class EavEngineService implements OnDestroy {
 
   ngOnDestroy(): void {
     this.stateListeners.clear();
+    this.compileListeners.clear();
     this.disposeCurrentEngine();
   }
 }

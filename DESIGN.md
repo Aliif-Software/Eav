@@ -15,8 +15,12 @@ in backticks.
 
 Use named constants for every fixed value. Keep shared error codes in `ErrorCode`, shared limits in
 `constants.ts`, and shared behavior names in a union type or const object. Do not repeat literal
-strings or numbers in implementation code and tests when a name already exists. Use globally defined
-design tokens instead of raw color or size literals in components.
+strings or numbers in implementation code and tests when a name already exists. Command fields use
+`CommandType` and `CommandOrigin`, built in names use `FunctionName`, errors use `ErrorCode`, hidden
+policies use `HiddenValueBehavior`, and numeric modes use `NumericMode`. This applies to tests in the
+same way as source. Scan the full diff for quoted literals that match a named constant before
+calling a change complete. Use globally defined design tokens instead of raw color or size literals
+in components.
 
 Keep functions small and focused on one job. Prefer clear names, early returns, and shallow
 nesting. Keep modules cohesive and dependencies explicit. Use pure functions where practical and
@@ -79,6 +83,7 @@ an entry here, update this table first.
 - `COALESCE(...)` and `IF(...)` are lazy. `IS_NULL(x)` may be eager.
 - `SUM` and `AVG` skip `null` operands. When no non-null operands remain, `SUM` returns `0` and
   `AVG` returns `null`. Authors write `COALESCE` inside item formulas when they need zero.
+- `MIN` and `MAX` skip `null` operands. When no non-null operands remain, both return `null`.
 
 ### 4.2 Functions: discriminated union, one arity gate
 
@@ -98,7 +103,13 @@ type FunctionDefinition =
 - There are no `arity: number | 'variadic'` overloads.
 - `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
+- `TODAY()` builds the date from local year, month, and day parts. It does not use UTC.
+- `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
+  accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
+- `ROUND` rounds halves away from zero through string and `BigInt` math in both adapters. The
+  evaluator accumulates `SUM`, `AVG`, and `SUM_IF` through the active `NumericAdapter` so fixed
+  decimal totals do not drift above one billion.
 - `evaluateChecked()` wraps every node boundary. Any `NaN` or `Infinity` fails with
   `EVAL_NUMERIC_OVERFLOW`, including inside custom functions.
 
@@ -152,6 +163,8 @@ interface FieldVisibilityRule {
   non-null value.
 - Visibility is evaluated from raw blackboard values. `buildEvaluationContext(path,
   useEffectiveValues)` passes `false` from `isFieldVisible` and `true` from `recomputeField`.
+- `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
+  dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
 - Reset policies check current visibility and recompute dependents until no further reset is needed.
 
 ### 4.6 Validation and submit
@@ -166,6 +179,8 @@ interface FieldVisibilityRule {
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
   `errorsByPath: Record<string, string[]>`.
+- `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
+  that list, so async failures reach field components without a separate summary call.
 
 ### 4.7 DAG cleanup
 
@@ -178,6 +193,7 @@ interface FieldVisibilityRule {
 
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
+- `<EavNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
 - One headless `useEavField` return shape. All field components wire `onInteract` and `onBlur`.
 - Use only `--eav-*` tokens in component code. Do not put color literals in components. Define the
   values once in the exported `@aliifsoftware/eav-react/styles.css`. `apps/shared/theme.css` aliases
@@ -185,8 +201,9 @@ interface FieldVisibilityRule {
 
 ### 4.9 History and migrations
 
-- `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one argument:
-  `{ kind: 'clear' }` or `{ kind: 'transform', transform }`.
+- `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
+  `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
+  Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
 - `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
   from `engine.getSchemaVersion()`.
 
@@ -197,8 +214,16 @@ interface FieldVisibilityRule {
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a real fixed point backend. Built ins include `SUM_IF`, `COUNT_IF`, `ANY`,
-  `ALL`, and string and date helpers.
+- `NumericAdapter` uses a real fixed point backend with six decimal places and `BigInt`
+  intermediate values. `MAX_DECIMAL_MAGNITUDE` is `1e15` and rejects larger inputs in O(1). Values
+  returned to callers are JS `number`, so they keep about 15 significant digits in total. Results
+  are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers
+  up to `Number.MAX_SAFE_INTEGER`. Authors who need exact results beyond that boundary keep values
+  as strings or scaled integers in their own storage.
+- Dependencies in collection item rules resolve to root paths only when no sibling or nested item
+  field with the same name exists. Append inserts every sibling into the schema before compiling
+  any of them so the check sees the full item.
+- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, and string and date helpers.
 
 ### 4.11 Error codes
 
@@ -221,6 +246,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 - Test style: Vitest with `environment: 'node'` in Core, Angular, and React. React DOM tests use a
   per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev dependencies.
 - Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
-  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It does not
-  install packed tarballs in an isolated directory.
+  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
+  packs `@aliifsoftware/eav-core`, installs the tarball in an isolated temporary directory, and runs
+  a consumer smoke check there. React and Angular keep in-repo smoke checks because of their peer
+  dependencies.
 - Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.

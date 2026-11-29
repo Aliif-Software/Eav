@@ -1,5 +1,12 @@
-import { ErrorCode } from '../constants';
+import { ErrorCode, MigrationPolicyKind } from '../constants';
 import type { ChangeSet, ExportedEngineState, IEavEngine } from './model';
+
+export type MigrationPolicy =
+  | { readonly kind: typeof MigrationPolicyKind.Clear }
+  | {
+      readonly kind: typeof MigrationPolicyKind.Transform;
+      readonly transform: (state: ExportedEngineState) => ExportedEngineState;
+    };
 
 export interface HistorySnapshot {
   readonly version: number;
@@ -147,29 +154,29 @@ export class EngineHistory {
 
   undo(): boolean {
     if (!this.canUndo()) return false;
-    const current = this.undoStack.pop()!;
-    this.redoStack.push(current);
-    const previous = this.undoStack[this.undoStack.length - 1]!;
+    const current = this.undoStack[this.undoStack.length - 1];
+    const previous = this.undoStack[this.undoStack.length - 2];
+    if (!current || !previous) return false;
     this.apply(previous);
+    this.undoStack.pop();
+    this.redoStack.push(current);
     this.refresh();
     return true;
   }
 
   redo(): boolean {
     if (!this.canRedo()) return false;
-    const next = this.redoStack.pop()!;
-    this.undoStack.push(next);
+    const next = this.redoStack[this.redoStack.length - 1];
+    if (!next) return false;
     this.apply(next);
+    this.redoStack.pop();
+    this.undoStack.push(next);
     this.refresh();
     return true;
   }
 
-  migrate(
-    policy:
-      | { kind: 'clear' }
-      | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
-  ): void {
-    if (policy.kind === 'clear') {
+  migrate(policy: MigrationPolicy): void {
+    if (policy.kind === MigrationPolicyKind.Clear) {
       this.clear();
       return;
     }

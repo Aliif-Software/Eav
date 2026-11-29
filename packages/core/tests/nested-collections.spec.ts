@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { CommandOrigin, CommandType } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
+import { HiddenValueBehavior } from '../src/core/model';
 
 describe('nested collections', () => {
   it('recomputes aggregates after nested item mutations', () => {
@@ -69,10 +71,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'groups[0].label',
       payload: 'B',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('groups[0].items[0].parentLabel')).toMatchObject({
       kind: 'value',
@@ -117,10 +119,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'regions[0].label',
       payload: 'S',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('regions[0].groups[0].items[0].regionLabel')).toMatchObject({
       kind: 'value',
@@ -149,10 +151,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'items[0].meta.sku',
       payload: 'C',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('items[0].display')).toMatchObject({
       kind: 'value',
@@ -195,6 +197,96 @@ describe('nested collections', () => {
     const after: string[] = graph.getDependencies('groupTotal');
     expect(after).not.toContain('groups[0].items[0].amount');
     expect(after).toContain('groups[1].items[0].amount');
+
+    engine.destroy();
+  });
+
+  it('recomputes every row when a root scalar changes', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      goldSpotPrice: { value: 10 },
+      items: {
+        collection: {
+          itemSchema: {
+            grams: { value: 0 },
+            value: { rule: 'grams * goldSpotPrice' },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].value)' },
+    });
+
+    engine.appendItem('items', { grams: 2 });
+    engine.appendItem('items', { grams: 3 });
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 20 });
+    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 30 });
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 50 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'goldSpotPrice',
+      payload: 20,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 40 });
+    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 60 });
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 100 });
+
+    engine.destroy();
+  });
+
+  it('updates row visibility and omitted totals when a root scalar changes', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      madhhab: { value: 'shafi' },
+      items: {
+        collection: {
+          itemSchema: {
+            amount: {
+              value: 10,
+              visibility: {
+                rule: "madhhab == 'hanafi'",
+                onHide: HiddenValueBehavior.Omit,
+              },
+            },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].amount)' },
+    });
+
+    engine.appendItem('items');
+    expect(engine.isFieldVisible('items[0].amount')).toBe(false);
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 0 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'madhhab',
+      payload: 'hanafi',
+      origin: CommandOrigin.User,
+    });
+    expect(engine.isFieldVisible('items[0].amount')).toBe(true);
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 10 });
+
+    engine.destroy();
+  });
+
+  it('keeps a local sibling field shadowing a root field of the same name', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      rate: { value: 10 },
+      items: {
+        collection: {
+          itemSchema: {
+            rate: { value: 2 },
+            value: { rule: 'rate * 3' },
+          },
+        },
+      },
+    });
+
+    engine.appendItem('items');
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 6 });
 
     engine.destroy();
   });

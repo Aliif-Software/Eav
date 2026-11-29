@@ -43,6 +43,7 @@ export interface ValidationSummary {
 
 export interface AsyncValidationSource {
   waitForPending(): Promise<ValidationResult[]>;
+  getResolvedResults(): ValidationResult[];
 }
 
 interface ValidationStateBackup extends EngineStateBackup {
@@ -131,13 +132,10 @@ export class EavEngineWithValidation extends EavEngine {
     this.asyncValidationSource = source;
   }
 
-  async getValidationSummary(): Promise<ValidationSummary> {
-    const asyncResults = this.asyncValidationSource
-      ? await this.asyncValidationSource.waitForPending()
-      : [];
-    const results = this.validateAll();
+  getValidationResults(): ValidationResult[] {
+    const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const byPath = new Map<string, ValidationResult>();
-    for (const result of results) byPath.set(result.path, result);
+    for (const result of this.validateAll()) byPath.set(result.path, result);
     for (const result of asyncResults) {
       if (this.isCompiled() && !this.isFieldVisible(result.path)) continue;
       const existing = byPath.get(result.path);
@@ -152,16 +150,21 @@ export class EavEngineWithValidation extends EavEngine {
         warnings: [...existing.warnings, ...result.warnings],
       });
     }
-    const all = [...byPath.values()];
+    return [...byPath.values()];
+  }
+
+  async getValidationSummary(): Promise<ValidationSummary> {
+    if (this.asyncValidationSource) await this.asyncValidationSource.waitForPending();
+    const results = this.getValidationResults();
     const errorsByPath: Record<string, string[]> = {};
-    for (const result of all) {
+    for (const result of results) {
       if (!result.valid) {
         errorsByPath[result.path] = result.errors.map((error) => error.message);
       }
     }
     return {
-      valid: all.every((result) => result.valid),
-      results: all,
+      valid: results.every((result) => result.valid),
+      results,
       errorsByPath,
     };
   }

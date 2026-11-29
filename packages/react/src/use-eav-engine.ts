@@ -118,7 +118,7 @@ export function useEavEngine(
       ? {
           version: getEngineSnapshot(engine),
           changeSet: null,
-          validations: engine.validateAll(),
+          validations: engine.getValidationResults(),
         }
       : { ...EMPTY_SNAPSHOT };
   }
@@ -131,7 +131,7 @@ export function useEavEngine(
       snapshotRef.current = {
         version: getEngineSnapshot(engine),
         changeSet,
-        validations: engine.validateAll(),
+        validations: engine.getValidationResults(),
       };
     },
     [engine],
@@ -176,7 +176,7 @@ export function useEavEngine(
       snapshotRef.current = {
         version: getEngineSnapshot(engine),
         changeSet: null,
-        validations: engine.validateAll(),
+        validations: engine.getValidationResults(),
       };
       notifyRef.current?.();
     },

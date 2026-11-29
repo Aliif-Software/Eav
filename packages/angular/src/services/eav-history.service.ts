@@ -1,7 +1,7 @@
 import {
   EngineHistory,
   type EavEngineWithValidation,
-  type ExportedEngineState,
+  type MigrationPolicy,
 } from '@aliifsoftware/eav-core';
 import { Injectable, OnDestroy, inject, signal } from '@angular/core';
 
@@ -13,6 +13,7 @@ export class EavHistoryService implements OnDestroy {
   private history: EngineHistory | null = null;
   private engine: EavEngineWithValidation | null = null;
   private unsub: (() => void) | null = null;
+  private unsubCompile: (() => void) | null = null;
 
   readonly canUndo = signal(false);
   readonly canRedo = signal(false);
@@ -39,11 +40,7 @@ export class EavHistoryService implements OnDestroy {
     this.refresh();
   }
 
-  migrate(
-    policy:
-      | { kind: 'clear' }
-      | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
-  ): void {
+  migrate(policy: MigrationPolicy): void {
     this.ensure()?.migrate(policy);
     this.refresh();
   }
@@ -51,12 +48,20 @@ export class EavHistoryService implements OnDestroy {
   ngOnDestroy(): void {
     this.unsub?.();
     this.unsub = null;
+    this.unsubCompile?.();
+    this.unsubCompile = null;
     this.history?.detach();
     this.history = null;
     this.engine = null;
   }
 
   private ensure(): EngineHistory | null {
+    if (!this.unsubCompile) {
+      this.unsubCompile = this.engineService.onCompile(() => {
+        this.ensure();
+        this.refresh();
+      });
+    }
     const engine = this.engineService.getEngine();
     if (!engine) return null;
     if (this.engine !== engine) {
