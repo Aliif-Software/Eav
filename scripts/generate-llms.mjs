@@ -1,0 +1,49 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const output = path.join(root, 'llms-full.txt');
+
+const allowedSources = [
+  'README.md',
+  'DESIGN.md',
+  'API.md',
+  'docs/LIMITATIONS.md',
+  'docs/RELEASING.md',
+  'CHANGELOG.md',
+  'CONTRIBUTING.md',
+  'SECURITY.md',
+];
+
+const parts = [
+  '# EAV Engine, consolidated source for language models',
+  '',
+  'This file concatenates the public documentation of this repository. It is generated from the Markdown sources listed below.',
+  '',
+];
+
+for (const source of allowedSources) {
+  const filePath = path.join(root, source);
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`[generate-llms] missing public source: ${source}`);
+  }
+  parts.push(`## Source: ${source}`);
+  parts.push('');
+  parts.push(fs.readFileSync(filePath, 'utf8').trimEnd());
+  parts.push('');
+}
+
+const generated = `${parts.join('\n')}\n`;
+
+if (process.argv.includes('--check')) {
+  const current = fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : '';
+  if (current !== generated) {
+    console.error('[generate-llms] llms-full.txt is stale. Run pnpm run docs:generate.');
+    process.exit(1);
+  }
+  console.log('[generate-llms] llms-full.txt is current.');
+} else {
+  fs.writeFileSync(output, generated);
+  console.log('[generate-llms] wrote llms-full.txt');
+}

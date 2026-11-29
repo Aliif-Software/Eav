@@ -1,0 +1,1001 @@
+# EAV Engine, consolidated source for language models
+
+This file concatenates the public documentation of this repository. It is generated from the Markdown sources listed below.
+
+## Source: README.md
+
+# EAV
+
+Entity-Attribute-Value rule and computation engine for schema-driven forms.
+
+[![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
+
+EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through a deterministic dependency graph and an AST expression parser (no `eval` or `Function` constructor).
+
+## Packages
+
+| Package | Description |
+|---------|-------------|
+| [`@aliifsoftware/eav-core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
+| [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
+| [`@aliifsoftware/eav-react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`, `useEavHistory`), `<EavForm>` context, recursive `<EavNode>`, pluggable field `renderers`, and headless `<EavCollection>` |
+
+## Quick Start (`@aliifsoftware/eav-core`)
+
+```typescript
+import { EavEngine } from '@aliifsoftware/eav-core';
+
+const engine = new EavEngine();
+engine.compile({
+  price: { value: 100 },
+  qty: { value: 2 },
+  total: { rule: 'price * qty' },
+});
+
+engine.subscribe((cs) => console.log(cs.changes));
+engine.dispatch({ type: 'SET_VALUE', path: 'qty', payload: 5, origin: 'USER' });
+// cs.changes.total === 500
+```
+
+Custom functions must be registered before calling `compile()`.
+
+## Angular Usage & Demo
+
+```bash
+pnpm run demo:angular
+# http://localhost:4200
+```
+
+`<eav-form [schema]="schema" />` automatically renders the entire schema hierarchy (nested object sections by depth level, collection tables, computed displays, conditional visibility, and validation errors). For custom page layouts, project `<eav-node path="..." />` or `<eav-field fieldName="..." />` inside `<eav-form>` and provide `provideEavForm()` on the host component:
+
+```typescript
+import { Component } from '@angular/core';
+import { EavFormComponent, EavNodeComponent, provideEavForm } from '@aliifsoftware/eav-angular/runtime';
+
+@Component({
+  standalone: true,
+  imports: [EavFormComponent, EavNodeComponent],
+  providers: provideEavForm(),
+  template: `
+    <!-- Auto-render the full schema tree: -->
+    <eav-form [schema]="schema" />
+
+    <!-- Or arrange specific schema nodes in a custom layout: -->
+    <eav-form [schema]="schema">
+      <eav-node path="price" />
+      <eav-node path="total" />
+    </eav-form>
+  `,
+})
+export class InvoiceComponent {
+  schema = {
+    version: '1.0',
+    fields: {
+      price: { type: 'number' as const, value: 100, ui: { label: 'Price' } },
+      total: { type: 'computed' as const, rule: 'price * 2', ui: { label: 'Total' } },
+    },
+  };
+}
+```
+
+See [`packages/angular/README.md`](./packages/angular/README.md) for `EavEngineService` signal selectors (`selectNumber`, `selectString`, `selectValue`) and custom renderer registration via `provideEavFieldRenderers()`.
+
+## React Usage & Demo
+
+```bash
+pnpm run demo:react
+# http://localhost:4201
+```
+
+```tsx
+import { EavField, EavForm } from '@aliifsoftware/eav-react';
+
+export function PriceForm() {
+  return (
+    <EavForm
+      schema={{ price: { value: 10 }, total: { rule: 'price * 2' } }}
+      onValidSubmit={(eav) => console.log(eav.exportState())}
+    >
+      <EavField path="price" type="number" label="Price" />
+      <EavField path="total" type="computed" label="Total" />
+    </EavForm>
+  );
+}
+```
+
+See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and the optional `@aliifsoftware/eav-react/styles.css` export.
+
+Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
+
+## Workspace Scripts
+
+```bash
+pnpm run demo:angular # Start Angular invoice demo on :4200
+pnpm run demo:react   # Start React invoice demo on :4201
+pnpm run check        # Run typecheck, lint, format:check, tests, benchmarks, build, and verify:pack
+pnpm run test         # Run unit tests across all packages
+pnpm run benchmark    # Run @aliifsoftware/eav-core performance benchmarks
+pnpm run build        # Build all packages and demo apps
+```
+
+## Repository Layout
+
+```
+apps/angular/invoice-demo     Angular invoice demo application
+apps/react/invoice-demo       React invoice demo application
+packages/core                 Framework-agnostic rule engine and schema transform
+packages/angular              Angular Signal Forms adapter and field registry
+packages/react                React hooks, form context, and headless primitives
+```
+
+## Documentation
+
+- [API Reference](./API.md)
+- [Known Limitations](./docs/LIMITATIONS.md)
+- [Release Guide](./docs/RELEASING.md)
+- [Changelog](./CHANGELOG.md)
+- [Style Guide](./STYLE_GUIDE.md)
+
+## License
+
+MIT - see [LICENSE](./LICENSE).
+
+## Source: DESIGN.md
+
+# EAV Engine design contract
+
+This file records the permanent design rules, settled contracts, and verified invariants for this
+repository. If a change conflicts with this file, update this file in the same change and explain
+why.
+
+## Writing style
+
+Use plain prose. Do not use em dashes, en dashes, arrows, emojis, decorative symbols, section signs,
+or heavy emphasis. Prefer short sentences and ordinary words. Avoid generated sounding filler such
+as "binding specification", "governing principles", and "in particular". Keep code and file paths
+in backticks.
+
+## 1. Code style
+
+Use named constants for every fixed value. Keep shared error codes in `ErrorCode`, shared limits in
+`constants.ts`, and shared behavior names in a union type or const object. Do not repeat literal
+strings or numbers in implementation code and tests when a name already exists. Use globally defined
+design tokens instead of raw color or size literals in components.
+
+Keep functions small and focused on one job. Prefer clear names, early returns, and shallow
+nesting. Keep modules cohesive and dependencies explicit. Use pure functions where practical and
+keep mutable state inside one owner.
+
+Let the types express intent. Prefer unions and exhaustive switches over boolean flag arguments.
+Do not use `any` outside parser and adapter boundaries. Do not use non-null assertions to silence
+the compiler. Handle `undefined` and `null` explicitly.
+
+Prefer composition over inheritance. Do not build a base class to share a few lines. Do not add
+interfaces, factories, registries, or layers until a second real caller needs them. Keep helpers
+local until they are used in more than one place. Direct code beats speculative structure.
+
+Comments explain why a choice exists. They do not restate the code. Tests describe behavior with
+plain names and cover one case each.
+
+When a named constant or small helper would make a rule clearer, add it in the same change.
+
+## 2. Design rules
+
+1. No implicit defaults. Any behavior that can surprise a caller needs an explicit typed contract:
+   `onHide`, `historyPolicy`, `arity`, `HiddenValueBehavior`, submit callbacks, empty aggregate
+   results, and pending async submit behavior.
+2. Strict modular TypeScript. Prefer discriminated unions over optional flags. Do not use
+   `args[0]!` in evaluator code. Do not keep dead fallback branches.
+3. Invalid input is an error. Unknown identifiers, non-finite numbers, out-of-range arguments,
+   re-entrant dispatch, schema version mismatches, and arity errors fail instead of being coerced.
+4. Breaking changes are allowed at this stage. Do not add deprecated aliases or legacy overloads
+   to keep old APIs working. Update all call sites in the same change.
+5. Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
+   coercion in adapter code.
+
+## 3. Verified invariants
+
+These behaviors are verified in the source. Do not rewrite or break them. If evidence contradicts
+an entry here, update this table first.
+
+| Area | Invariant | Source |
+| --- | --- | --- |
+| Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
+| Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
+| State import | `importEngineState()` skips rule bearing fields and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
+| Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
+| Transaction rollback | `restoreStateBackup()` restores schema, compiled fields, DAG, blackboard, and validation rules. Nested `batch()` throws `Transaction already active`. | `packages/core/src/core/engine.ts` (`restoreStateBackup`), `packages/core/src/validation/engine-with-validation.ts` (`batch`) |
+| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/engine-with-validation.ts` |
+| Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
+| React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
+| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys. There are no `0..length-1` holes. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
+| UI row keying | React and Angular key rows by stable engine index. The demos do not misattach state when a row is removed. | `apps/react/invoice-demo/src/components/LineItemsTable.tsx`, `packages/angular/src/components/eav-collection.component.ts` |
+| React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
+
+## 4. Settled contracts
+
+### 4.1 Null arithmetic: strict, no `null` to `0` coercion
+
+- Numeric operators (`+ - * /`, unary `-`) and ordered comparisons (`< <= > >=`) return
+  `EVAL_NULL_OPERAND` when either operand is `null`. Other non numbers return `EVAL_TYPE_MISMATCH`.
+- Equality (`==`, `!=`) works with `null`.
+- Empty number inputs commit `null`, not `''`.
+- `COALESCE(...)` and `IF(...)` are lazy. `IS_NULL(x)` may be eager.
+- `SUM` and `AVG` skip `null` operands. When no non-null operands remain, `SUM` returns `0` and
+  `AVG` returns `null`. Authors write `COALESCE` inside item formulas when they need zero.
+
+### 4.2 Functions: discriminated union, one arity gate
+
+```ts
+type FunctionArity =
+  | { readonly kind: 'exact'; readonly count: number }
+  | { readonly kind: 'range'; readonly min: number; readonly max: number }
+  | { readonly kind: 'variadic'; readonly min: number };
+
+type FunctionDefinition =
+  | { readonly mode: 'eager'; name: string; arity: FunctionArity;
+      evaluate(args: readonly EngineValue[]): EvalResult<EngineValue> }
+  | { readonly mode: 'lazy'; name: string; arity: FunctionArity;
+      evaluate(args: readonly ASTNode[], ctx: LazyEvalContext): EvalResult<EngineValue> };
+```
+
+- There are no `arity: number | 'variadic'` overloads.
+- `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
+  `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
+- The evaluator checks arity once before dispatch, then branches on `mode`.
+- `evaluateChecked()` wraps every node boundary. Any `NaN` or `Infinity` fails with
+  `EVAL_NUMERIC_OVERFLOW`, including inside custom functions.
+
+### 4.3 Parser and lookups
+
+- `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
+  `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+- `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
+- Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
+
+### 4.4 Plugins: read only observers and explicit derivations
+
+```ts
+interface ReadonlyEngineView {
+  readonly isCompiled: boolean;
+  getValue(path: string): ValueNode | undefined;       // cloned nodes only
+  isFieldVisible(path: string): boolean;
+  explain(path: string): FieldExplanation;
+}
+
+interface EavPlugin {
+  readonly name: string;
+  init(view: ReadonlyEngineView): void;
+  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
+  afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
+  onDestroy(): void;
+}
+```
+
+- `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
+  within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
+- `afterTransaction` runs only after a committed transaction with a non-empty `ChangeSet`. It is
+  skipped on rollback or no-op transactions.
+- `runTransaction()` throws `REENTRANT_TRANSACTION` when called during `emit()`.
+
+### 4.5 Hidden fields: required `onHide`
+
+```ts
+type HiddenValueBehavior = 'omit' | 'preserve' | 'reset';
+interface FieldVisibilityRule {
+  readonly rule: string;
+  readonly onHide: HiddenValueBehavior; // required, no default
+}
+```
+
+- Validation skips paths where `!isFieldVisible(path)`.
+- `recomputeField()` reads effective values. Hidden with `omit` reads as `null`. Hidden with
+  `preserve` reads the raw value. Hidden with `reset` commits `null` when a field transitions from
+  visible to hidden, and on `compile()` or `importEngineState()` if the field starts hidden with a
+  non-null value.
+- Visibility is evaluated from raw blackboard values. `buildEvaluationContext(path,
+  useEffectiveValues)` passes `false` from `isFieldVisible` and `true` from `recomputeField`.
+- Reset policies check current visibility and recompute dependents until no further reset is needed.
+
+### 4.6 Validation and submit
+
+- `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
+  Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
+  and must be registered in all four places, including the named validator skip list in
+  `schema-linter.ts`.
+- `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
+- `validateAll()` stays synchronous and returns `ValidationResult[]`.
+  `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
+  `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
+- `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
+  `errorsByPath: Record<string, string[]>`.
+
+### 4.7 DAG cleanup
+
+- `dynamicEdges` is `Map<target, Map<wildcardPath, Set<concretePath>>>`.
+- `replaceWildcardEdges()` replaces a bucket. `clearDynamicEdgesForPrefix(prefix)` removes stale
+  buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
+  `importEngineState()`.
+
+### 4.8 React 19 adapter
+
+- One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
+- Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
+- One headless `useEavField` return shape. All field components wire `onInteract` and `onBlur`.
+- Use only `--eav-*` tokens in component code. Do not put color literals in components. Define the
+  values once in the exported `@aliifsoftware/eav-react/styles.css`. `apps/shared/theme.css` aliases
+  `--eav-*` explicitly.
+
+### 4.9 History and migrations
+
+- `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one argument:
+  `{ kind: 'clear' }` or `{ kind: 'transform', transform }`.
+- `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
+  from `engine.getSchemaVersion()`.
+
+### 4.10 Collections and precision
+
+- `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
+  item schemas, and flattens nested objects to dotted paths.
+- Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
+  `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
+  resolves those scoped names to concrete paths.
+- `NumericAdapter` uses a real fixed point backend. Built ins include `SUM_IF`, `COUNT_IF`, `ANY`,
+  `ALL`, and string and date helpers.
+
+### 4.11 Error codes
+
+Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `API.md`.
+
+| ErrorCode | Condition |
+| --- | --- |
+| `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison receives `null`. |
+| `EVAL_INVALID_ARGUMENT` | Built-in receives a domain-invalid value, such as `ROUND` with non-integer digits or `|digits| > 15`. |
+| `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
+| `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
+| `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
+| `REENTRANT_TRANSACTION` | `runTransaction()` is called during `emit()`. |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
+
+## 5. Working agreements
+
+- Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
+  tests, benchmarks, build, and `verify:pack`.
+- Test style: Vitest with `environment: 'node'` in Core, Angular, and React. React DOM tests use a
+  per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev dependencies.
+- Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
+  absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It does not
+  install packed tarballs in an isolated directory.
+- Docs: when a contract changes, update `API.md`, `docs`, and `CHANGELOG.md` in the same change.
+
+## Source: API.md
+
+# API Reference
+
+## `@aliifsoftware/eav-core`
+
+### `EavEngine`
+
+Computation engine for rule compilation, dependency tracking, and transactional state updates.
+
+```typescript
+class EavEngine implements IEavEngine, IExecutionEngine {
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry)
+
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
+  compile(schema: EavSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
+  dispatch(command: ActionCommand): ChangeSet
+  batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
+  execute(commands: ActionCommand[]): ChangeSet
+  subscribe(listener: (cs: ChangeSet) => void): () => void
+  registerPlugin(plugin: EavPlugin): void
+  destroy(): void
+
+  getBlackboard(): IBlackboard
+  getSchema(): EavSchema
+  getSchemaVersion(): string | undefined
+  getFunctionRegistry(): IFunctionRegistryView
+  isCompiled(): boolean
+  evaluateVisibility(): Record<string, boolean>
+  isFieldVisible(path: string): boolean
+  appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
+  removeItem(collectionPath: string, index: number): ChangeSet
+  explain(path: string): FieldExplanation
+  exportState(): ExportedEngineState
+  importState(state: ExportedEngineState): ChangeSet
+}
+```
+
+Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, and `FunctionName` constants instead of raw strings.
+
+### `EavEngineWithValidation`
+
+Extends `EavEngine` with synchronous field validation, pluggable named validators, and the `value` expression alias.
+
+```typescript
+class EavEngineWithValidation extends EavEngine {
+  registerValidator(name: string, validate: CustomValidatorFn): void
+  hasValidator(name: string): boolean
+  validateField(path: string): ValidationResult
+  validateFieldValue(path: string, value: EngineValue): ValidationResult
+  validateAll(): ValidationResult[]
+  setAsyncValidationSource(source: AsyncValidationSource | null): void
+  getValidationSummary(): Promise<ValidationSummary>
+  getValidationState(path: string): ValidationResult | undefined
+  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
+}
+```
+
+Validation rule forms:
+
+| Rule | Behavior |
+|------|----------|
+| `required` | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''` |
+| `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
+| `email` | Built-in validator checking email format when non-empty |
+| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` |
+| Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
+
+`validateField()` and `validateAll()` skip hidden paths. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`.
+
+### `SchemaTransform` & `AuthoringSchema`
+
+Transforms a versioned authoring schema (`{ version, fields }`, including optional `ui` metadata and collection `schemaRef` definitions) into a flat `EavSchema`, `UiSchema`, and bidirectional `PathMap`.
+
+```typescript
+const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
+  schemaRegistry: { LineItem: lineItemSchema },
+}).transform(authoringSchema);
+```
+
+`EavEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
+
+Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. `$parent.field` is canonicalized to the enclosing concrete row path, so edits to the parent row recompute child rules. The linter accepts `$parent`, `$index`, and `$item` as scoped identifiers. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
+
+### `AsyncValidationService`
+
+Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
+
+### `lintSchema(schema)`
+
+Performs static analysis on an `EavSchema` (checking for empty rules, syntax errors, and undefined dependencies) and returns `{ ok, issues }`.
+
+### `EngineHistory` & Migrations
+
+```typescript
+import { EngineHistory, applyMigrations, ensureDefault, renamePath } from '@aliifsoftware/eav-core';
+
+const history = new EngineHistory(engine);
+history.attach();
+history.undo();
+history.redo();
+
+// After a schema version change, handle recorded snapshots explicitly.
+history.migrate({ kind: 'transform', transform: (state) => applyMigrationToState(state) });
+
+const unsubscribe = history.subscribe(() => console.log(history.getSnapshot()));
+
+const migrated = applyMigrations(
+  state,
+   [
+    { from: '1.0', to: '2.0', migrate: (s) => renamePath(s, 'oldPrice', 'price') },
+  ],
+  '2.0',
+  targetSchema,
+);
+engine.importState(migrated.state);
+```
+
+---
+
+## Core Types
+
+### `EavField`
+
+```typescript
+interface EavField {
+  value?: EngineValue;
+  rule?: string;
+  precision?: PrecisionMode;
+  validations?: FieldValidationRule[];
+  visibility?: { rule: string; onHide: HiddenValueBehavior };
+  collection?: { itemSchema: Record<string, EavField> };
+}
+```
+
+`HiddenValueBehavior` is one of `omit`, `preserve`, or `reset`. With `omit`, hidden fields read as `null` in formulas while the raw value stays stored. With `reset`, the visible to hidden transition commits `null`.
+
+### `ActionCommand`
+
+```typescript
+type ActionCommand =
+  | SetValueCommand      // SET_VALUE
+  | DeleteCommand        // DELETE
+  | ResetCommand         // RESET
+  | PatchMetadataCommand // PATCH_METADATA
+  | AppendItemCommand    // APPEND_ITEM
+  | RemoveItemCommand;   // REMOVE_ITEM
+```
+
+### `ChangeSet`
+
+```typescript
+interface ChangeSet {
+  transactionId: string;
+  timestamp: number;
+  changes: Record<string, EngineValue>;
+  errors: Record<string, EvalError>;
+  deletedPaths: string[];
+}
+```
+
+### `FieldExplanation` & `ExportedEngineState`
+
+```typescript
+interface FieldExplanation {
+  path: string;
+  exists: boolean;
+  value?: EngineValue;
+  error?: EvalError;
+  rule?: string;
+  dependencies: string[];
+  dependents: string[];
+  visibilityRule?: string;
+  visible: boolean;
+  validations: FieldValidationRule[];
+}
+
+interface ExportedEngineState {
+  version: 1;
+  schemaVersion?: string;
+  values: Record<string, EngineValue>;
+  errors: Record<string, EvalError>;
+}
+```
+
+### `EavPlugin`
+
+```typescript
+interface ReadonlyEngineView {
+  readonly isCompiled: boolean;
+  getValue(path: string): ValueNode | undefined;
+  isFieldVisible(path: string): boolean;
+  explain(path: string): FieldExplanation;
+}
+
+interface EavPlugin {
+  readonly name: string;
+  init(view: ReadonlyEngineView): void;
+  onCompile?(schema: EavSchema, view: ReadonlyEngineView): void;
+  deriveCommands?(command: ActionCommand, view: ReadonlyEngineView): readonly ActionCommand[];
+  afterTransaction?(changeSet: ChangeSet, view: ReadonlyEngineView): void;
+  onDestroy(): void;
+}
+```
+
+`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes. `afterTransaction` is read-only and skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+
+---
+
+## Built-in Functions
+
+| Function | Arity | Description |
+|----------|-------|-------------|
+| `ABS` | 1 | Absolute value |
+| `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value (supports collection wildcards) |
+| `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
+| `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
+| `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
+| `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
+| `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
+| `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
+| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between ISO dates, and today as an ISO date |
+| `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
+| `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
+
+Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Equality works with `null`. Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Expression nesting deeper than `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+
+Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
+
+---
+
+## `@aliifsoftware/eav-angular`
+
+Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`).
+
+### Entrypoints
+
+- `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+
+### `EavEngineService` Selectors & Helpers
+
+```typescript
+type EavPathSource = string | Signal<string> | (() => string);
+
+class EavEngineService {
+  readonly state: WritableSignal<Record<string, unknown>>;
+  readonly validations: WritableSignal<ValidationResult[]>;
+  readonly version: WritableSignal<number>;
+
+  selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
+  selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
+  selectString(path: EavPathSource, fallback?: string): Signal<string>;
+  collectionIndices(collectionPath: string): number[];
+  clearCollection(collectionPath: string): void;
+  onStateChange(listener: () => void): () => void;
+  // plus compile, dispatch, setValue, batch, appendItem, removeItem, explain, exportState, importState
+}
+```
+
+### `EavFormService` (Signal Forms Bridge)
+
+```typescript
+type EavFormValue = string | number | boolean | null;
+type EavFormModel = Record<string, EavFormValue>;
+type EavSignalForm = FieldTree<EavFormModel>;
+type EavSignalField = FieldTree<EavFormValue, string>;
+
+class EavFormService {
+  readonly value: Signal<EavFormModel>;
+  readonly status: Signal<'VALID' | 'INVALID' | 'PENDING' | 'DISABLED'>;
+  readonly valid: Signal<boolean>;
+  readonly invalid: Signal<boolean>;
+
+  createForm(schema: NgEavSchema): EavSignalForm;
+  getForm(): EavSignalForm | null;
+  getField(canonicalPath: string): EavSignalField | null;
+  getStringField(canonicalPath: string): Field<string, string> | null;
+  getNumberField(canonicalPath: string): Field<number | null, string> | null;
+  getBooleanField(canonicalPath: string): Field<boolean, string> | null;
+  hasField(canonicalPath: string): boolean;
+  resolveField(canonicalPath: string): NgEavField | undefined;
+  markAllTouched(): void;
+  setReadonly(isReadonly: boolean): void;
+  setDisabled(isDisabled: boolean): void;
+}
+```
+
+### `EavHistoryService`
+
+`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled.
+
+### Dependency Injection & Custom Field Renderers
+
+Provide `provideEavForm()` on the host component that declares `<eav-form>`:
+
+```typescript
+@Component({
+  providers: [
+    ...provideEavForm(),
+    ...provideEavFieldRenderers({ currency: CurrencyFieldComponent }),
+  ],
+  template: `<eav-form [schema]="schema" />`,
+})
+```
+
+### Components & Directives
+
+- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
+- `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
+- `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
+- `eav-collection`: Dynamic collection table with pagination and add/remove/clear actions (optional `[field]` input auto-resolved by `collectionPath`)
+- `[eavVisibility]`: Declarative host-binding visibility directive driven by engine visibility rules
+
+---
+
+## `@aliifsoftware/eav-react`
+
+### Hooks & Components
+
+```tsx
+import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@aliifsoftware/eav-react';
+
+// Declarative context usage:
+<EavForm
+  schema={authoringSchema}
+  renderers={{ currency: CustomCurrencyInput }}
+  onValidSubmit={(eav) => save(eav.exportState())}
+  onInvalidSubmit={(eav, summary) => console.log(summary.errorsByPath)}
+>
+  <EavField path="customerName" />
+  <EavCollection path="items">
+    {({ indices, itemPath, append, remove }) => (
+      /* custom collection markup */
+    )}
+  </EavCollection>
+</EavForm>
+```
+
+`<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
+
+`<EavNode path="..."/>` renders a schema subtree recursively, including objects, collections, and leaf fields. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
+
+---
+
+## Error Codes
+
+| Code | Description |
+|------|-------------|
+| `COMPILE_INVALID_SYNTAX` | Expression syntax error during compilation |
+| `COMPILE_CYCLE_DETECTED` | Circular dependency detected in rules |
+| `COMPILE_UNDEFINED_IDENTIFIER` | Rule references an unknown field path |
+| `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value at evaluation time |
+| `EVAL_TYPE_MISMATCH` | Operand or argument type mismatch during evaluation |
+| `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero |
+| `EVAL_UNKNOWN_FUNCTION` | Function name not found in registry |
+| `EVAL_INVALID_ARGUMENTS` | Invalid argument count passed to a function |
+| `EVAL_INVALID_ARGUMENT` | Built-in received a domain-invalid value |
+| `EVAL_NULL_OPERAND` | Numeric operator or ordered comparison received `null` |
+| `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
+| `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
+| `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
+| `REENTRANT_TRANSACTION` | `runTransaction()` was called during `emit()` |
+| `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
+
+## Source: docs/LIMITATIONS.md
+
+# Known Limitations
+
+This document outlines the technical scope and runtime constraints of the `0.1.0-beta.1` packages.
+
+## Expression Language
+
+- **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
+- **Negative Indices:** Negative array indices are not supported.
+- **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
+- **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
+- **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
+- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
+- **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
+
+## State Export, Import, and History
+
+- **Editable vs. Computed Paths:** `importState()` restores values for editable (non-rule) fields and deletes unpopulated scalar fields so that all rule-driven fields recompute deterministically from the imported inputs.
+- **Collection Rehydration:** Importing state expands collection items up to the highest index present in the snapshot and prunes indices absent from the snapshot, preserving sparse collection indices when needed.
+- **Snapshot Undo/Redo:** `EngineHistory` records snapshots produced by `exportState()` and restores them via `importState()`. It is designed for interactive form undo/redo rather than persistent event-sourcing audit logs. After a schema version change, call `history.migrate()` with an explicit policy. Undo and redo reject snapshots whose version differs from the compiled schema.
+- **Long-Term Persistence:** Persist the schema version alongside `exportState()`. When loading state into a newer schema version, transform the state with `applyMigrations()` before passing it to `importState()`.
+
+## Numeric Precision
+
+- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+
+## Plugins
+
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+- `deriveCommands` runs inside the transaction and stops after 10 passes with `MAX_DERIVATION_PASSES_EXCEEDED`.
+
+## Angular Adapter (`@aliifsoftware/eav-angular`)
+
+- **Angular 22 Signal Forms:** `@aliifsoftware/eav-angular` is built on `@angular/forms/signals` (`^22.0.0`).
+- **Host Dependency Injection:** Projected `<eav-node>`, `<eav-field>`, and `<eav-collection>` elements resolve `EavEngineService` and `EavFormService` from their declaring parent component's injector. Always add `providers: provideEavForm()` to the host component that declares `<eav-form>`.
+- **Provider Scoping:** `EavEngineService` is intentionally scoped per form rather than `providedIn: 'root'` so multiple `<eav-form>` instances can coexist on the same page. Providing `provideEavForm()` at multiple nested levels inside the same form will create separate engine instances.
+
+## React Adapter (`@aliifsoftware/eav-react`)
+
+- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code does not ship inline color literals.
+
+## Reporting Issues
+
+Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).
+
+## Source: docs/RELEASING.md
+
+# Releasing
+
+## Version Policy (`0.x`)
+
+Packages in this monorepo are versioned together:
+
+- `@aliifsoftware/eav-core`
+- `@aliifsoftware/eav-angular`
+- `@aliifsoftware/eav-react`
+
+During `0.x` development, use patch increments for bug fixes and minor increments for new features or breaking changes documented in `CHANGELOG.md`.
+
+## Preview Releases
+
+Preview builds use a prerelease version across all three packages, for example `0.1.0-beta.1`, and a matching tag `v0.1.0-beta.1`. The Release workflow publishes any version containing a `-` suffix under the npm `next` dist-tag:
+
+```bash
+# Set the same prerelease version in all three package.json files, then:
+git tag v0.1.0-beta.1
+git push origin v0.1.0-beta.1
+```
+
+Consumers install the preview with:
+
+```bash
+pnpm add @aliifsoftware/eav-core@next @aliifsoftware/eav-angular@next @aliifsoftware/eav-react@next
+```
+
+Stable versions (e.g. `0.1.0`) are published under `latest`.
+
+## Pre-Release Checklist
+
+Run the full verification suite from the workspace root:
+
+```bash
+pnpm install
+pnpm run check
+```
+
+Verify that:
+
+- [ ] `CHANGELOG.md` includes an entry for the target version
+- [ ] `version` fields match across `packages/core/package.json`, `packages/angular/package.json`, and `packages/react/package.json`
+- [ ] `docs/LIMITATIONS.md` and `API.md` reflect any public API changes
+- [ ] CI passes on the target commit
+
+## Tagging and Publishing
+
+```bash
+git checkout main
+git pull
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Pushing a `v*` tag triggers the GitHub Actions **Release** workflow, which:
+
+1. Runs `pnpm run check`
+2. Stages `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react` on npm
+
+Each staged release is reviewed and approved by a maintainer on npmjs.com before it becomes public.
+
+## Post-Release
+
+1. Create a GitHub Release from the pushed tag using the corresponding section from `CHANGELOG.md`.
+2. Ensure an empty `## [Unreleased]` section remains at the top of `CHANGELOG.md`.
+
+## Source: CHANGELOG.md
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- Packages now publish under the `@aliifsoftware` scope as `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react`.
+
+### Added
+
+- Discriminated `FunctionArity` and `FunctionDefinition` types with exported const objects for names, modes, and arity kinds.
+- Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`. String and date helpers `LEN`, `TRIM`, `MATCH`, `DATE_DIFF`, and `TODAY`.
+- Fixed point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter`.
+- Explicit `onHide` policies, hidden field validation skip, and visibility dependencies in the engine graph.
+- `getValidationSummary()` with async validation support, and `onValidSubmit` and `onInvalidSubmit` on `<EavForm>`.
+- Ancestor row scopes with `$parent` and `$index` bindings.
+- Exported `@aliifsoftware/eav-react/styles.css` with `--eav-*` design tokens.
+
+### Breaking
+
+- `registerFunction` now takes `(name, arity, evaluate)` only.
+- `ROUND` requires two arguments.
+- `EavPlugin` uses `ReadonlyEngineView`, `deriveCommands`, and a required `name`. `beforeCommand` and `EngineContext` are removed.
+- `<EavForm>` no longer accepts `onSubmit`. Use `onValidSubmit` and optional `onInvalidSubmit`.
+- `visibility` rules require `onHide`.
+- Numeric inputs commit `null` when cleared. Arithmetic on `null` uses `EVAL_NULL_OPERAND` instead of implicit conversion.
+
+---
+
+## [0.1.0] - 2026-07-30
+
+### Added
+
+#### `@aliifsoftware/eav-core`
+- Ternary (`?:`), unary (`-`, `!`), logical (`&&`, `||`), and non-associative comparison (`>`, `<`, `>=`, `<=`, `==`, `!=`) operators in the expression parser and evaluator.
+- Built-in functions: `SQRT`, `POWER`, `MOD`, `CEIL`, `FLOOR`, `CONCAT`, `CONTAINS`, and variadic `MIN` / `MAX`.
+- `SchemaTransform` and `AuthoringSchema` in `@aliifsoftware/eav-core` so versioned authoring schemas (`{ version, fields }` with `ui` metadata and collection `schemaRef` entries) work across all framework adapters.
+- `EavPlugin` lifecycle hooks (`onCompile`, `beforeCommand`, `afterTransaction`) for middleware, logging, and command interception.
+- Pluggable named validators on `EavEngineWithValidation` via `registerValidator(name, fn)` alongside built-in `required` and `email` validators and the `value` expression alias.
+- Compiled visibility AST evaluation (`evaluateVisibility()`, `isFieldVisible(path)`).
+- `explain(path)` diagnostic inspection for field values, rules, dependencies, dependents, visibility, and validations.
+- `exportState()` and `importState()` with `schemaVersion` stamping and automatic collection index rehydration.
+- `EngineHistory` undo/redo snapshot manager.
+- `applyMigrations`, `renamePath`, and `ensureDefault` schema state migration helpers with automatic schema `defaultValue` seeding for newly added fields.
+- `lintSchema` static schema analysis.
+
+#### `@aliifsoftware/eav-angular`
+- Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`) with standalone components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`) and declarative `EavVisibilityDirective`.
+- Recursive `<eav-node>` renderer and automatic full-schema rendering on `<eav-form [schema]="schema" />` based on node nesting `level`, `type` (`object`, `collection`, leaf controls, `computed`), and visibility rules.
+- `EavControlBase` and strongly typed default control components pre-seeded in `EavFieldRegistryService`, extensible or overridable via `provideEavFieldRenderers()`.
+- Reactive signal selectors and collection helpers on `EavEngineService` (`selectValue`, `selectNumber`, `selectString`, `collectionIndices`, `clearCollection`, `onStateChange`) and optional `[field]` schema auto-resolution on `<eav-field>` and `<eav-collection>`.
+- `provideEavForm()` form-scoped dependency injection factory for multi-form isolation.
+- Engine-backed Signal Form `validate()`, `hidden()`, `readonly()`, and `disabled()` rules that re-evaluate cross-field dependencies reactively on every engine state emission.
+
+#### `@aliifsoftware/eav-react`
+- `useEavEngine` and `useEavField` hooks with `<StrictMode>`-safe listener retention and validation state exposure.
+- `<EavForm>` context provider supporting both flat `EavSchema` and versioned `AuthoringSchema` inputs.
+- Pluggable `renderers` map on `<EavForm>` and headless `<EavCollection>` render-prop component.
+- React 19 invoice demo application (`apps/react/invoice-demo`) sharing the same authoring schema as the Angular invoice demo (`apps/angular/invoice-demo`).
+
+#### Tooling & CI
+- Dual CJS (`.js`) and ESM (`.mjs`) bundle output across `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react`, verified by `scripts/verify-pack.mjs`.
+- GitHub Actions CI workflow enforcing typecheck, lint, formatting, unit tests, benchmarks, package builds, tarball verification, and Cypress E2E tests.
+- Tag-triggered release workflow for automated npm publishing.
+
+### Fixed
+- Preserved field `visibility` rules and named collection `schemaRef` definitions during `SchemaTransform`.
+- Removed unused inclusive-min fallback in Angular validation in favor of direct engine validation evaluation.
+- Removed orphaned collection item validation states when items are removed via `removeItem`.
+- Ensured `EavEngineWithValidation` updates validation state before notifying state subscribers.
+
+---
+
+## [0.0.1] - 2026-04-12
+
+### Added
+- Initial `@aliifsoftware/eav-core` computation engine (`EavEngine`), `InMemoryBlackboard`, `TransactionCoordinator`, and `FunctionRegistry` (`ABS`, `MIN`, `MAX`, `ROUND`, `SUM`, `COUNT`, `AVG`, `IF`).
+- Recursive descent expression parser and AST evaluator with strict runtime type checking.
+- Dependency graph compiler with Tarjan strongly connected components cycle detection, topological execution ordering, and collection wildcard (`[*]`) expansion.
+- Transactional command execution (`dispatch`, `batch`, `execute`, `subscribe`) with `STANDARD`, `DECIMAL`, and `SCIENTIFIC` precision modes.
+- `EavEngineWithValidation` and `AsyncValidationService` with `AbortController` cancellation and debounce support.
+- Initial `@aliifsoftware/eav-angular` schema transformation and path mapping helpers.
+- Core unit test and 1,000-field benchmark suite.
+
+## Source: CONTRIBUTING.md
+
+# Contributing
+
+Read `DESIGN.md` before changing code. It records the design rules, settled contracts, verified
+invariants, and error code contract. If a change conflicts with it, update `DESIGN.md` in the same
+pull request and explain why.
+
+## Setup
+
+Use Node 24 and pnpm 11.
+
+```bash
+pnpm install
+pnpm run check
+```
+
+`pnpm run check` runs typecheck, lint, format check, unit tests, benchmarks, builds, and package
+verification. It must pass before a pull request is ready.
+
+## Layout
+
+`packages/core` contains the engine, parser, dependency graph, schema transform, validation,
+history, and migrations. `packages/angular` and `packages/react` are thin adapters. Demo apps live
+under `apps/`. Shared documentation content lives in `apps/shared`.
+
+Core owns the rules. Adapters read Core state. Do not reimplement visibility, validation, or
+coercion in adapter code.
+
+## Writing style
+
+Use plain prose in documentation. Do not use em dashes, en dashes, arrows, emojis, decorative
+symbols, section signs, or heavy emphasis. Keep code and file paths in backticks.
+
+## Changes
+
+Keep changes small and focused. Add a regression test that fails before the change and passes
+after it. Use named constants instead of repeated strings and numbers. Prefer discriminated unions
+over optional flags. Breaking changes are allowed at this stage, but they must be listed in
+`CHANGELOG.md`.
+
+Update `API.md`, `README.md`, and relevant package READMEs when a public contract changes.
+
+## Source: SECURITY.md
+
+# Security Policy
+
+Use GitHub Security Advisories to report a vulnerability privately. Do not open a public issue for
+an unpatched security problem.
+
+Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
+You should receive an acknowledgement after triage.
+
+Supported versions are the current published `0.1.0-beta.1` packages. Fixes are released as a new beta
+version and recorded in `CHANGELOG.md`.
+
+General bugs that are not security issues belong in the public issue tracker.
+
