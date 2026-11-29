@@ -36,7 +36,7 @@
 		"forms",
 		"rules-engine"
 	],
-	"author": "EAV-Engine Contributors",
+	"author": "Aliif Software (Waanfeetan LLC)",
 	"license": "MIT",
 	"dependencies": {
 		"@aliifsoftware/eav-core": "workspace:*"
