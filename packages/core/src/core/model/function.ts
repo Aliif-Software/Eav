@@ -74,6 +74,12 @@ export type FunctionDefinition = EagerFunctionDefinition | LazyFunctionDefinitio
 
 export type FunctionCallback = (args: EngineValue[]) => EngineValue | EvalResult<EngineValue>;
 
+export interface EavFunctionRegistration {
+  readonly name: string;
+  readonly arity: FunctionArity;
+  readonly evaluate: FunctionCallback;
+}
+
 export interface IFunctionRegistryView {
   get(name: string): FunctionDefinition | undefined;
   isFrozen(): boolean;

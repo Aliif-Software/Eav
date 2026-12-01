@@ -1,4 +1,11 @@
-import { CommandType, ResetMode, ResetScope, type ResetMode as ResetModeType } from '../constants';
+import {
+  CommandType,
+  ErrorCode,
+  ResetMode,
+  ResetScope,
+  type ResetMode as ResetModeType,
+} from '../constants';
+import { EavProtocolError } from './errors';
 import {
   IBlackboard,
   ValueNode,
@@ -11,24 +18,118 @@ import {
 
 export interface ITransactionCoordinator {
   begin(): void;
+  beginNested(): void;
   commit(): ChangeSet;
   rollback(): void;
   isActive(): boolean;
+  getDepth(): number;
   applyCommand(command: ActionCommand): void;
-  stageNode(path: string, node: ValueNode): void;
+  stageNode(path: string, node: ValueNode, structural?: boolean): void;
   stageDeletion(path: string): void;
   getPendingChanges(): Map<string, ValueNode>;
   getDeletedPaths(): Set<string>;
+  getTransactionId(): string;
   setSchemaProvider(provider: () => EavSchema): void;
 }
 
+interface FrameState {
+  pendingChanges: Map<string, ValueNode>;
+  deletedPaths: Set<string>;
+  resetPaths: Set<string>;
+  structuralPaths: Set<string>;
+  transactionId: string;
+  startTime: number;
+}
+
+function cloneNode(node: ValueNode): ValueNode {
+  if (node.kind === 'value') {
+    return { kind: 'value', value: cloneValue(node.value) };
+  }
+  return { kind: 'error', error: { ...node.error } };
+}
+
+export function cloneValue(value: EngineValue): EngineValue {
+  if (Array.isArray(value)) {
+    return value.map(cloneValue);
+  }
+  const runtimeValue: unknown = value;
+  if (runtimeValue !== null && typeof runtimeValue === 'object') {
+    if (runtimeValue instanceof Date) {
+      return new Date(runtimeValue.getTime()) as unknown as EngineValue;
+    }
+    const copy: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(runtimeValue)) {
+      copy[key] = cloneValue(entry as EngineValue);
+    }
+    return copy as unknown as EngineValue;
+  }
+  return value;
+}
+
+export function valuesEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left instanceof Date || right instanceof Date) {
+    return (
+      left instanceof Date && right instanceof Date && Object.is(left.getTime(), right.getTime())
+    );
+  }
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return left.length === right.length && left.every((item, i) => valuesEqual(item, right[i]));
+  }
+  if (Array.isArray(left) || Array.isArray(right)) return false;
+  if (left !== null && right !== null && typeof left === 'object' && typeof right === 'object') {
+    if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
+    const leftKeys = Object.keys(left);
+    const rightKeys = Object.keys(right);
+    return (
+      leftKeys.length === rightKeys.length &&
+      leftKeys.every(
+        (key) =>
+          Object.hasOwn(right, key) &&
+          valuesEqual(
+            (left as Record<string, unknown>)[key],
+            (right as Record<string, unknown>)[key],
+          ),
+      )
+    );
+  }
+  return false;
+}
+
+export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.kind !== right.kind) return false;
+  if (left.kind === 'value' && right.kind === 'value') {
+    return valuesEqual(left.value, right.value);
+  }
+  if (left.kind === 'error' && right.kind === 'error') {
+    return left.error.code === right.error.code && left.error.message === right.error.message;
+  }
+  return false;
+}
+
+function snapshotFrame(frame: FrameState): FrameState {
+  return {
+    pendingChanges: new Map(
+      Array.from(frame.pendingChanges, ([path, node]) => [path, cloneNode(node)]),
+    ),
+    deletedPaths: new Set(frame.deletedPaths),
+    resetPaths: new Set(frame.resetPaths),
+    structuralPaths: new Set(frame.structuralPaths),
+    transactionId: frame.transactionId,
+    startTime: frame.startTime,
+  };
+}
+
+/**
+ * Nested-batch transaction coordinator for the real EavEngine. Only the outermost frame writes to
+ * the blackboard and produces a ChangeSet (I1). Inner failure restores its savepoint without
+ * disturbing the outer frame (I3).
+ */
 export class TransactionCoordinator implements ITransactionCoordinator {
-  private active = false;
-  private pendingChanges = new Map<string, ValueNode>();
-  private deletedPaths = new Set<string>();
-  private resetPaths = new Set<string>(); // Tracks paths reset to schema default
-  private transactionId: string = '';
-  private startTime: number = 0;
+  private txDepth = 0;
+  private frame: FrameState | null = null;
+  private readonly savepoints: FrameState[] = [];
   private getSchema: (() => EavSchema) | null = null;
 
   constructor(
@@ -41,117 +142,177 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   begin(): void {
-    if (this.active) {
-      throw new Error('Transaction already active');
+    if (this.isActive()) {
+      throw new EavProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
     }
-    this.active = true;
-    this.pendingChanges.clear();
-    this.deletedPaths.clear();
-    this.transactionId = this.generateId();
-    this.startTime = Date.now();
+    this.beginNested();
+  }
+
+  /** Starts a nested frame; only the outermost caller should use begin(). */
+  beginNested(): void {
+    if (this.txDepth === 0) {
+      this.frame = {
+        pendingChanges: new Map(),
+        deletedPaths: new Set(),
+        resetPaths: new Set(),
+        structuralPaths: new Set(),
+        transactionId: this.generateId(),
+        startTime: Date.now(),
+      };
+    }
+    const frame = this.requireFrame();
+    this.savepoints.push(snapshotFrame(frame));
+    this.txDepth += 1;
   }
 
   commit(): ChangeSet {
-    if (!this.active) {
-      throw new Error('No active transaction to commit');
+    if (this.txDepth === 0) {
+      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction to commit');
     }
-
-    // Apply pending changes to blackboard
-    for (const [path, node] of this.pendingChanges) {
-      this.blackboard.set(path, node);
-    }
-
-    // Handle deletions
-    for (const path of this.deletedPaths) {
-      this.blackboard.delete(path);
-    }
+    const frame = this.requireFrame();
+    this.savepoints.pop();
+    this.txDepth -= 1;
+    if (this.txDepth > 0) return this.emptyChangeSet(frame);
 
     const changes: Record<string, EngineValue> = {};
     const errors: Record<string, EvalError> = {};
-
-    // Build ChangeSet from pending changes
-    for (const [path, node] of this.pendingChanges) {
-      if (node.kind === 'value') {
-        changes[path] = node.value;
-      } else {
-        errors[path] = node.error;
+    for (const [path, node] of frame.pendingChanges) {
+      const existing = this.blackboard.get(path);
+      if (!frame.structuralPaths.has(path) && nodeEquals(existing, node)) {
+        continue;
       }
+      this.blackboard.set(path, node);
+      if (node.kind === 'value') changes[path] = node.value;
+      else errors[path] = node.error;
     }
+    for (const path of frame.deletedPaths) this.blackboard.delete(path);
 
-    // Include deletions (they don't go in changes or errors)
     const changeSet: ChangeSet = {
-      transactionId: this.transactionId,
-      timestamp: this.startTime,
+      transactionId: frame.transactionId,
+      timestamp: frame.startTime,
       changes,
       errors,
-      deletedPaths: Array.from(this.deletedPaths),
+      deletedPaths: Array.from(frame.deletedPaths),
     };
-
-    this.reset();
+    this.resetFrame();
     return changeSet;
   }
 
   rollback(): void {
-    if (!this.active) {
-      throw new Error('No active transaction to rollback');
+    if (this.txDepth === 0) {
+      throw new EavProtocolError(
+        ErrorCode.NoActiveTransaction,
+        'No active transaction to rollback',
+      );
     }
-    this.reset();
+    const savepoint = this.savepoints.pop();
+    this.txDepth -= 1;
+    if (savepoint && this.txDepth > 0) this.frame = savepoint;
+    if (this.txDepth === 0) this.resetFrame();
   }
 
   isActive(): boolean {
-    return this.active;
+    return this.txDepth > 0;
+  }
+
+  getDepth(): number {
+    return this.txDepth;
+  }
+
+  getTransactionId(): string {
+    return this.frame?.transactionId ?? '';
   }
 
   applyCommand(command: ActionCommand): void {
-    if (!this.active) {
-      throw new Error('No active transaction');
+    if (!this.isActive()) {
+      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-
+    if (command.type === CommandType.SetValue) {
+      if (this.isNoOpSetValue(command)) return;
+      this.pendingChanges().set(command.path, {
+        kind: 'value',
+        value: cloneValue(command.payload),
+      });
+      this.deletedPaths().delete(command.path);
+      return;
+    }
     switch (command.type) {
-      case CommandType.SetValue:
-        this.pendingChanges.set(command.path, {
-          kind: 'value',
-          value: command.payload,
-        });
-        this.deletedPaths.delete(command.path);
-        break;
-
       case CommandType.Delete:
-        this.deletedPaths.add(command.path);
-        this.pendingChanges.delete(command.path);
+        this.deletedPaths().add(command.path);
+        this.pendingChanges().delete(command.path);
         break;
-
       case CommandType.Reset:
         this.handleReset(command);
         break;
-
       case CommandType.PatchMetadata:
-        // PATCH_METADATA is handled at engine level before transaction
-        // If it reaches here, it's already validated
         if (command.payload.value !== undefined) {
-          this.pendingChanges.set(command.path, {
+          this.pendingChanges().set(command.path, {
             kind: 'value',
-            value: command.payload.value,
+            value: cloneValue(command.payload.value),
           });
         }
         break;
     }
   }
 
-  stageNode(path: string, node: ValueNode): void {
-    if (!this.active) {
-      throw new Error('No active transaction');
+  stageNode(path: string, node: ValueNode, structural: boolean = false): void {
+    if (!this.isActive()) {
+      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    this.pendingChanges.set(path, node);
-    this.deletedPaths.delete(path);
+    const frame = this.requireFrame();
+    frame.pendingChanges.set(path, cloneNode(node));
+    frame.deletedPaths.delete(path);
+    if (structural) frame.structuralPaths.add(path);
   }
 
   stageDeletion(path: string): void {
-    if (!this.active) {
-      throw new Error('No active transaction');
+    if (!this.isActive()) {
+      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
     }
-    this.deletedPaths.add(path);
-    this.pendingChanges.delete(path);
+    this.deletedPaths().add(path);
+    this.pendingChanges().delete(path);
+  }
+
+  getPendingChanges(): Map<string, ValueNode> {
+    return new Map(this.frame?.pendingChanges ?? []);
+  }
+
+  getDeletedPaths(): Set<string> {
+    return new Set(this.frame?.deletedPaths ?? []);
+  }
+
+  private requireFrame(): FrameState {
+    if (!this.frame) throw new Error('Internal invariant violation: missing transaction frame');
+    return this.frame;
+  }
+
+  private pendingChanges(): Map<string, ValueNode> {
+    return this.requireFrame().pendingChanges;
+  }
+
+  private deletedPaths(): Set<string> {
+    return this.requireFrame().deletedPaths;
+  }
+
+  private emptyChangeSet(frame: FrameState): ChangeSet {
+    return {
+      transactionId: frame.transactionId,
+      timestamp: frame.startTime,
+      changes: {},
+      errors: {},
+      deletedPaths: [],
+    };
+  }
+
+  private isNoOpSetValue(
+    command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>,
+  ): boolean {
+    const frame = this.requireFrame();
+    if (frame.deletedPaths.has(command.path)) return false;
+    const staged = frame.pendingChanges.get(command.path);
+    if (staged && staged.kind !== 'value') return false;
+    const current = staged ?? this.blackboard.get(command.path);
+    return current?.kind === 'value' && valuesEqual(current.value, command.payload);
   }
 
   private handleReset(command: Extract<ActionCommand, { type: typeof CommandType.Reset }>): void {
@@ -160,89 +321,48 @@ export class TransactionCoordinator implements ITransactionCoordinator {
 
     if (scope === ResetScope.Path) {
       this.resetSinglePath(command.path, mode);
-    } else {
-      // SUBTREE - handle path and all descendants
-      const prefix = command.path + '.';
+      return;
+    }
 
-      // Reset path itself
-      this.resetSinglePath(command.path, mode);
-
-      // Collect all descendant paths from multiple sources
-      const descendantPaths = new Set<string>();
-
-      // From blackboard (current state)
-      const snapshot = this.blackboard.snapshot();
-      for (const path of Object.keys(snapshot)) {
-        if (path.startsWith(prefix)) {
-          descendantPaths.add(path);
-        }
-      }
-
-      // From pending changes
-      for (const path of this.pendingChanges.keys()) {
-        if (path.startsWith(prefix)) {
-          descendantPaths.add(path);
-        }
-      }
-
-      // From schema (critical for TO_SCHEMA_DEFAULT to restore deleted descendants)
-      const schema = this.getSchema?.();
-      if (schema) {
-        for (const path of Object.keys(schema)) {
-          if (path.startsWith(prefix)) {
-            descendantPaths.add(path);
-          }
-        }
-      }
-
-      // Reset all collected descendants
-      for (const path of descendantPaths) {
-        this.resetSinglePath(path, mode);
+    const prefix = command.path + '.';
+    const paths = new Set<string>([command.path]);
+    const snapshot = this.blackboard.snapshot();
+    for (const path of Object.keys(snapshot)) {
+      if (path.startsWith(prefix)) paths.add(path);
+    }
+    for (const path of this.pendingChanges().keys()) {
+      if (path.startsWith(prefix)) paths.add(path);
+    }
+    const schema = this.getSchema?.();
+    if (schema) {
+      for (const path of Object.keys(schema)) {
+        if (path.startsWith(prefix)) paths.add(path);
       }
     }
+    for (const path of paths) this.resetSinglePath(path, mode);
   }
 
   private resetSinglePath(path: string, mode: ResetModeType): void {
     if (mode === ResetMode.Delete) {
-      this.deletedPaths.add(path);
-      this.pendingChanges.delete(path);
-      this.resetPaths.delete(path);
+      this.deletedPaths().add(path);
+      this.pendingChanges().delete(path);
+      this.requireFrame().resetPaths.delete(path);
+      return;
+    }
+    const field = this.getSchema?.()?.[path];
+    if (field?.value !== undefined) {
+      this.pendingChanges().set(path, { kind: 'value', value: cloneValue(field.value) });
+      this.deletedPaths().delete(path);
+      this.requireFrame().resetPaths.add(path);
     } else {
-      // TO_SCHEMA_DEFAULT - restore schema default value
-      const schema = this.getSchema?.();
-      const field = schema?.[path];
-
-      if (field?.value !== undefined) {
-        // Restore to schema default
-        this.pendingChanges.set(path, {
-          kind: 'value',
-          value: field.value,
-        });
-        this.deletedPaths.delete(path);
-        this.resetPaths.add(path);
-      } else {
-        // No default value - delete the path
-        this.deletedPaths.add(path);
-        this.pendingChanges.delete(path);
-        this.resetPaths.add(path);
-      }
+      this.deletedPaths().add(path);
+      this.pendingChanges().delete(path);
+      this.requireFrame().resetPaths.add(path);
     }
   }
 
-  getPendingChanges(): Map<string, ValueNode> {
-    return new Map(this.pendingChanges);
-  }
-
-  getDeletedPaths(): Set<string> {
-    return new Set(this.deletedPaths);
-  }
-
-  private reset(): void {
-    this.active = false;
-    this.pendingChanges.clear();
-    this.deletedPaths.clear();
-    this.resetPaths.clear();
-    this.transactionId = '';
-    this.startTime = 0;
+  private resetFrame(): void {
+    this.frame = null;
+    this.savepoints.length = 0;
   }
 }

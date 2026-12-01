@@ -1,7 +1,10 @@
 {
 	"name": "@aliifsoftware/eav-react",
-	"version": "0.1.0-beta.3",
+	"version": "0.1.0-beta.4",
 	"description": "React hooks, form context, and headless field primitives for @aliifsoftware/eav-core",
+	"sideEffects": [
+		"*.css"
+	],
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -39,7 +42,7 @@
 	"author": "Aliif Software (Waanfeetan LLC)",
 	"license": "MIT",
 	"dependencies": {
-		"@aliifsoftware/eav-core": "workspace:*"
+		"@aliifsoftware/eav-core": "workspace:^"
 	},
 	"peerDependencies": {
 		"react": "^18.0.0 || ^19.0.0"
@@ -71,6 +74,6 @@
 	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "latest"
+		"tag": "beta"
 	}
 }

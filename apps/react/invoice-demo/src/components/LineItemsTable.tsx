@@ -1,26 +1,33 @@
-import { EavField, type EavCollectionRenderProps } from '@aliifsoftware/eav-react';
+import type { EavEngineWithValidation } from '@aliifsoftware/eav-core';
+import { EavField, useEavCollection, useEavField } from '@aliifsoftware/eav-react';
+import { memo } from 'react';
 
 import { fmtMoney } from '../invoice.models';
 
-type CollectionApi = Pick<
-  EavCollectionRenderProps,
-  'indices' | 'itemPath' | 'append' | 'remove' | 'clear'
->;
+const LineTotalCell = memo(function LineTotalCell({
+  engine,
+  path,
+}: {
+  engine: EavEngineWithValidation;
+  path: string;
+}) {
+  const field = useEavField(engine, path);
+  return <td className="px-3 py-2 font-mono text-sm">${fmtMoney(field.value)}</td>;
+});
 
 export function LineItemsTable({
-  indices,
-  itemPath,
-  append,
-  remove,
-  clear,
-  getValue,
-}: CollectionApi & {
-  getValue: (path: string) => unknown;
+  engine,
+  onClearAll,
+}: {
+  engine: EavEngineWithValidation;
+  onClearAll: () => void;
 }) {
+  const { rows, count, resolveFieldPath, append, removeByKey } = useEavCollection(engine, 'items');
+
   return (
     <section className="bg-surface border border-line rounded-lg p-5">
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-sm font-semibold text-foreground">Line Items ({indices.length})</h2>
+        <h2 className="text-sm font-semibold text-foreground">Line Items ({count})</h2>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -29,10 +36,10 @@ export function LineItemsTable({
           >
             + Add
           </button>
-          {indices.length > 0 ? (
+          {count > 0 ? (
             <button
               type="button"
-              onClick={clear}
+              onClick={onClearAll}
               className="h-8 px-3 text-xs font-medium text-muted hover:text-danger transition-colors"
             >
               Clear all
@@ -41,7 +48,7 @@ export function LineItemsTable({
         </div>
       </div>
 
-      {indices.length > 0 ? (
+      {count > 0 ? (
         <div className="overflow-x-auto border border-line rounded-lg">
           <table className="w-full text-sm">
             <thead className="bg-page border-b border-line">
@@ -57,15 +64,19 @@ export function LineItemsTable({
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {indices.map((idx, rowNum) => (
-                <tr key={idx}>
+              {rows.map((row, rowNum) => (
+                <tr key={row.key}>
                   <td className="px-3 py-2 text-xs font-mono text-muted">{rowNum + 1}</td>
                   <td className="px-3 py-2">
-                    <EavField path={itemPath(idx, 'description')} label="" showErrorsOnTouchOnly />
+                    <EavField
+                      path={resolveFieldPath(row.key, 'description')}
+                      label=""
+                      showErrorsOnTouchOnly
+                    />
                   </td>
                   <td className="px-3 py-2">
                     <EavField
-                      path={itemPath(idx, 'quantity')}
+                      path={resolveFieldPath(row.key, 'quantity')}
                       type="number"
                       label=""
                       showErrorsOnTouchOnly
@@ -73,19 +84,17 @@ export function LineItemsTable({
                   </td>
                   <td className="px-3 py-2">
                     <EavField
-                      path={itemPath(idx, 'unitPrice')}
+                      path={resolveFieldPath(row.key, 'unitPrice')}
                       type="number"
                       label=""
                       showErrorsOnTouchOnly
                     />
                   </td>
-                  <td className="px-3 py-2 font-mono text-sm">
-                    ${fmtMoney(getValue(itemPath(idx, 'lineTotal')))}
-                  </td>
+                  <LineTotalCell engine={engine} path={resolveFieldPath(row.key, 'lineTotal')} />
                   <td className="px-3 py-2 text-center">
                     <button
                       type="button"
-                      onClick={() => remove(idx)}
+                      onClick={() => removeByKey(row.key)}
                       className="p-1 text-muted hover:text-danger transition-colors"
                       title="Remove item"
                       aria-label="Remove item"

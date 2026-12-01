@@ -1,4 +1,4 @@
-import type { EngineValue } from '@aliifsoftware/eav-core';
+import { roundFixed, type EngineValue } from '@aliifsoftware/eav-core';
 
 export interface FinalizedInvoice {
   id: number;
@@ -31,7 +31,12 @@ export const sampleItems: Array<Record<string, EngineValue>> = [
 
 export function fmtMoney(n: unknown): string {
   const num = typeof n === 'number' && Number.isFinite(n) ? n : 0;
-  return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fixed = roundFixed(num, 2);
+  const negative = fixed.startsWith('-');
+  const unsigned = negative ? fixed.slice(1) : fixed;
+  const [intPart = '0', fracPart = '00'] = unsigned.split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return `${negative ? '-' : ''}${grouped}.${fracPart}`;
 }
 
 export function getNodeValue(node: unknown): string {

@@ -254,14 +254,14 @@ export class EavFormService implements OnDestroy {
   }
 
   private compileSchemaIfChanged(schema: NgEavSchema): void {
-    const result = new SchemaTransform(this.transformOptions).transform(schema);
-    this.uiSchema = result.uiSchema;
-
     const schemaChanged = !this.engineService.isCompiled() || this.compiledSchema !== schema;
-    if (!schemaChanged) return;
-
-    this.engineService.compile(result.coreSchema, { schemaVersion: result.schemaVersion });
-    this.compiledSchema = schema;
+    if (schemaChanged) {
+      this.engineService.compile(schema, this.transformOptions);
+      this.compiledSchema = schema;
+    }
+    this.uiSchema =
+      this.engineService.getUiSchema() ??
+      new SchemaTransform(this.transformOptions).transform(schema).uiSchema;
   }
 
   private refreshModelFromEngine(): void {

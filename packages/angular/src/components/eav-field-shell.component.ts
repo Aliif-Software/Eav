@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 
 import { EavFieldType } from '../constants';
 import { NgEavField } from '../schema-transform';
+import { EAV_TEXT_RESOLVER } from '../services/eav-text-resolver';
+import { tryInjectOptional } from '../try-inject';
 
 /**
  * Shared layout shell for EAV form fields.
@@ -17,7 +19,7 @@ import { NgEavField } from '../schema-transform';
     <div class="eav-field" [attr.data-level]="level()">
       @if (showHeaderLabel()) {
         <label [class]="labelClass()" [attr.for]="inputId()">
-          {{ field().ui!.label }}
+          {{ resolvedLabel() }}
           @if (isRequired()) {
             <span class="text-danger" aria-hidden="true">*</span>
           }
@@ -32,7 +34,7 @@ import { NgEavField } from '../schema-transform';
             {{ errorMessage() }}
           </p>
         } @else if (showHint()) {
-          <p [id]="hintId()" class="text-xs text-muted">{{ field().ui!.hint }}</p>
+          <p [id]="hintId()" class="text-xs text-muted">{{ resolvedHint() }}</p>
         }
       </div>
     </div>
@@ -50,14 +52,24 @@ export class EavFieldShellComponent {
   readonly errorMessage = input('Invalid value');
   readonly level = input(0);
 
+  private readonly textResolver = tryInjectOptional(EAV_TEXT_RESOLVER);
+
+  readonly resolvedLabel = computed(
+    () => this.textResolver?.label?.(this.fieldName(), this.field()) ?? this.field().ui?.label,
+  );
+
+  readonly resolvedHint = computed(
+    () => this.textResolver?.hint?.(this.fieldName(), this.field()) ?? this.field().ui?.hint,
+  );
+
   readonly showHeaderLabel = computed(
     () =>
-      Boolean(this.field().ui?.label) &&
+      Boolean(this.resolvedLabel()) &&
       !this.hideLabel() &&
       this.field().type !== EavFieldType.Checkbox,
   );
 
-  readonly showHint = computed(() => Boolean(this.field().ui?.hint) && !this.hideLabel());
+  readonly showHint = computed(() => Boolean(this.resolvedHint()) && !this.hideLabel());
 
   readonly labelClass = computed(() =>
     this.level() > 0

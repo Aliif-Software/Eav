@@ -24,10 +24,16 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   getSchemaVersion(): string | undefined
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
+  isInTransaction(): boolean
+  isEmitting(): boolean
   evaluateVisibility(): Record<string, boolean>
   isFieldVisible(path: string): boolean
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet
   removeItem(collectionPath: string, index: number): ChangeSet
+  removeItemByKey(collectionPath: string, rowKey: string): ChangeSet
+  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[]
+  getCollectionRowKey(collectionPath: string, index: number): string | undefined
+  resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string
   explain(path: string): FieldExplanation
   exportState(): ExportedEngineState
   importState(state: ExportedEngineState): ChangeSet
@@ -48,10 +54,13 @@ class EavEngineWithValidation extends EavEngine {
   validateFieldValue(path: string, value: EngineValue): ValidationResult
   validateAll(): ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
+  clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): ValidationResult[]
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
+  getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
+  notifyValidationListeners(): void
 }
 ```
 
@@ -211,7 +220,7 @@ interface EavPlugin {
 }
 ```
 
-`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes. `afterTransaction` is read-only and skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes. `afterTransaction` is read-only and skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64); exceeding the bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
 
 ---
 
@@ -248,7 +257,7 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree
 ### Entrypoints
 
 - `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `provideEavForm()`, and `provideEavFieldRenderers()`
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -260,10 +269,23 @@ class EavEngineService {
   readonly validations: WritableSignal<ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
+  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerValidator(name: string, validate: CustomValidatorFn): void;
+  registerPlugin(plugin: EavPlugin): void;
+  getUiSchema(): AuthoringSchema | undefined;
+  resolveUiField(path: string): AuthoringField | undefined;
   selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
   selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
   selectString(path: EavPathSource, fallback?: string): Signal<string>;
+  selectBoolean(path: EavPathSource, fallback?: boolean): Signal<boolean>;
+  selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
+  getValidationResults(): ValidationResult[];
+  getValidationSummary(): Promise<ValidationSummary> | null;
   collectionIndices(collectionPath: string): number[];
+  collectionRowKeys(collectionPath: string): Signal<readonly string[]>;
+  rowKeyAt(collectionPath: string, index: number): string | undefined;
+  fieldPathForRowKey(collectionPath: string, rowKey: string, prop: string): string;
+  removeByKey(collectionPath: string, rowKey: string): void;
   clearCollection(collectionPath: string): void;
   onStateChange(listener: () => void): () => void;
   onCompile(listener: () => void): () => void;
@@ -301,16 +323,20 @@ class EavFormService {
 
 ### `EavHistoryService`
 
-`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled.
+`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled. It can also be constructed outside an injection context with `new EavHistoryService(engineService)`. In both cases it listens for compile and state changes at construction time, so it attaches as soon as `compile()` runs without an explicit `attach()` call. Core preserves exact collection row keys across `undo()`, `redo()`, and `importState()`.
 
-### Dependency Injection & Custom Field Renderers
+### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
-Provide `provideEavForm()` on the host component that declares `<eav-form>`:
+Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` for custom design-system UIs. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
 
 ```typescript
 @Component({
   providers: [
-    ...provideEavForm(),
+    ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    provideEavFunctions(domainFunctions),
+    provideEavValidators(domainValidators),
+    provideEavPlugins(domainPlugins),
+    provideEavTextResolver(AppI18nService),
     ...provideEavFieldRenderers({ currency: CurrencyFieldComponent }),
   ],
   template: `<eav-form [schema]="schema" />`,
@@ -344,26 +370,29 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 >
   <EavField path="customerName" />
   <EavCollection path="items">
-    {({ indices, itemPath, append, remove }) => (
-      /* custom collection markup */
+    {({ rows, resolveFieldPath, append, removeByKey }) => (
+      /* custom collection markup keyed by row.key */
     )}
   </EavCollection>
 </EavForm>
 ```
 
-`<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
+`<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction and splits stable `EavEngineContext` (`useEavEngineContext()`), `EavTextResolverContext` (`useEavTextResolver()`), and `EavFormSubmitContext` from volatile `EavFormContext` (`useEavFormContext()`). Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `registerFunction()`. `useEavField(engineOrApi, path)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
 ## Error Codes
+
+Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from `@aliifsoftware/eav-core`. Evaluation errors are stored on the blackboard and reported in `ChangeSet.errors`.
 
 | Code | Description |
 |------|-------------|
 | `COMPILE_INVALID_SYNTAX` | Expression syntax error during compilation |
 | `COMPILE_CYCLE_DETECTED` | Circular dependency detected in rules |
 | `COMPILE_UNDEFINED_IDENTIFIER` | Rule references an unknown field path |
+| `COMPILE_INVALID_METADATA` | Invalid collection metadata, schema reference, field key, or `PATCH_METADATA` payload |
 | `EVAL_UNDEFINED_RUNTIME_VALUE` | Referenced path has no value at evaluation time |
 | `EVAL_TYPE_MISMATCH` | Operand or argument type mismatch during evaluation |
 | `EVAL_DIVISION_BY_ZERO` | Division or modulo by zero |
@@ -374,5 +403,18 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `REENTRANT_TRANSACTION` | `runTransaction()` was called during `emit()` |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
+| `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
+| `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
+| `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` was called while a `batch()` transaction was open |
+| `EAV_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
+| `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
+| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()` was called while a transaction was active |
+| `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
+| `EAV_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
+| `EAV_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
+| `EAV_DUPLICATE_FUNCTION` | Attempted to register a function name that already exists |
+| `EAV_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
+| `EAV_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
+| `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |

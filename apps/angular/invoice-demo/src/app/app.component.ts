@@ -1,9 +1,10 @@
-import { Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
 @Component({
   selector: 'app-root',
   standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterOutlet, RouterLink, RouterLinkActive],
   template: `
     <div class="min-h-screen flex flex-col bg-page">
@@ -102,7 +103,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
           <span class="text-xs text-muted"
             >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
-          <span class="text-xs font-mono text-muted">v0.1.0</span>
+          <span class="text-xs font-mono text-muted">v0.1.0-beta.4</span>
         </div>
       </footer>
     </div>
@@ -110,14 +111,14 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 })
 export class AppComponent {
   readonly currentYear = new Date().getFullYear();
-
-  isDark(): boolean {
-    return document.documentElement.classList.contains('dark');
-  }
+  readonly isDark = signal(
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
+  );
 
   toggleDark(): void {
     const html = document.documentElement;
     const next = html.classList.toggle('dark');
+    this.isDark.set(next);
     try {
       localStorage.setItem('theme', next ? 'dark' : 'light');
     } catch {

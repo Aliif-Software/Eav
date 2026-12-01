@@ -699,15 +699,18 @@ describe('EavEngine', () => {
       ).toThrow(ErrorCode.MaxDerivationPassesExceeded);
     });
 
-    it('blocks reentrant dispatch during emit', () => {
+    it('queues reentrant dispatch FIFO during emit up to the configured bound', () => {
       engine.compile({ Price: { value: 100 } });
       let reentrantError = '';
+      let dispatches = 0;
 
       engine.registerPlugin({
         name: 'reentrant',
         init: () => {},
         onDestroy: () => {},
         afterTransaction: () => {
+          dispatches += 1;
+          if (dispatches > 1) return;
           try {
             engine.dispatch({
               path: 'Price',
@@ -727,8 +730,44 @@ describe('EavEngine', () => {
         payload: 10,
         origin: CommandOrigin.User,
       });
+      expect(reentrantError).toBe('');
+      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 999 });
+    });
+
+    it('bounds the reentrant dispatch queue to avoid infinite listener loops', () => {
+      const bounded = new EavEngine(undefined, undefined, { maxReentrantQueueDepth: 2 });
+      bounded.compile({ Price: { value: 100 } });
+      let reentrantError = '';
+
+      bounded.registerPlugin({
+        name: 'loop',
+        init: () => {},
+        onDestroy: () => {},
+        afterTransaction: () => {
+          try {
+            bounded.dispatch({
+              path: 'Price',
+              type: CommandType.SetValue,
+              payload: (() => {
+                const node = bounded.getBlackboard().get('Price');
+                return node?.kind === 'value' ? Number(node.value) + 1 : 1;
+              })(),
+              origin: CommandOrigin.System,
+            });
+          } catch (error) {
+            reentrantError = error instanceof Error ? error.message : String(error);
+          }
+        },
+      });
+
+      bounded.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 10,
+        origin: CommandOrigin.User,
+      });
       expect(reentrantError).toBe(ErrorCode.ReentrantTransaction);
-      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 10 });
+      bounded.destroy();
     });
   });
 

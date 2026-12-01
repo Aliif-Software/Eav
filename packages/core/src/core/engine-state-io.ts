@@ -1,7 +1,9 @@
-import { CommandOrigin, CommandType } from '../constants';
+import { CommandOrigin, CommandType, ErrorCode } from '../constants';
+import { EavProtocolError } from './errors';
 import type {
   ActionCommand,
   ChangeSet,
+  CollectionRowEntry,
   EavSchema,
   ExportedEngineState,
   IBlackboard,
@@ -18,6 +20,8 @@ export interface EngineStateIoHost {
   getSchema(): EavSchema;
   isCompiled(): boolean;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  exportCollectionRows?(): Record<string, readonly CollectionRowEntry[]>;
+  restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
 }
 
 export interface EngineStateIoHooks {
@@ -27,9 +31,16 @@ export interface EngineStateIoHooks {
 
 export function exportEngineState(host: EngineStateIoHost): ExportedEngineState {
   if (!host.isCompiled()) {
-    throw new Error('Engine not compiled. Call compile() first.');
+    throw new EavProtocolError(
+      ErrorCode.EngineNotCompiled,
+      'Engine not compiled. Call compile() first.',
+    );
   }
-  return buildExportedState(host.getBlackboard().snapshot(), host.getSchemaVersion());
+  return buildExportedState(
+    host.getBlackboard().snapshot(),
+    host.getSchemaVersion(),
+    host.exportCollectionRows?.(),
+  );
 }
 
 export function importEngineState(
@@ -38,10 +49,14 @@ export function importEngineState(
   state: ExportedEngineState,
 ): ChangeSet {
   if (!host.isCompiled()) {
-    throw new Error('Engine not compiled. Call compile() first.');
+    throw new EavProtocolError(
+      ErrorCode.EngineNotCompiled,
+      'Engine not compiled. Call compile() first.',
+    );
   }
   if (state.version !== 1) {
-    throw new Error(
+    throw new EavProtocolError(
+      ErrorCode.UnsupportedStateVersion,
       `Unsupported state version: ${String((state as { version: unknown }).version)}`,
     );
   }
@@ -78,6 +93,7 @@ export function importEngineState(
     }
 
     pruneCollections(host, state, dispatch);
+    host.restoreCollectionRows?.(state.rowKeys);
   });
 }
 
@@ -86,7 +102,10 @@ function ensureCollectionStructure(
   hooks: EngineStateIoHooks,
   state: ExportedEngineState,
 ): void {
-  for (const [collectionPath, indices] of presentCollectionIndices(state)) {
+  const entries = Array.from(presentCollectionIndices(state).entries()).sort(
+    ([a], [b]) => a.length - b.length,
+  );
+  for (const [collectionPath, indices] of entries) {
     if (!host.getSchema()[collectionPath]?.collection) continue;
     const existing = new Set(existingCollectionIndices(host.getSchema(), collectionPath));
     let appended = false;

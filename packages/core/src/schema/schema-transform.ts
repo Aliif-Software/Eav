@@ -1,3 +1,5 @@
+import { ErrorCode } from '../constants';
+import { EavProtocolError } from '../core/errors';
 import type {
   EavField,
   EavSchema,
@@ -12,6 +14,21 @@ export interface AuthoringSchema {
   version: string;
   fields: Record<string, AuthoringField>;
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * Optional text resolver for localized labels, hints, validation messages, and option labels across
+ * UI adapters.
+ */
+export interface EavTextResolver {
+  label?(path: string, field: AuthoringField): string | undefined;
+  hint?(path: string, field: AuthoringField): string | undefined;
+  error?(messageOrCode: string, path: string, field: AuthoringField): string | undefined;
+  option?(
+    value: string | number | boolean,
+    fallbackLabel: string,
+    path: string,
+  ): string | undefined;
 }
 
 export interface AuthoringField {
@@ -87,7 +104,7 @@ export class SchemaTransform {
 
   transform(authoring: AuthoringSchema): SchemaTransformResult {
     if (!authoring.version || authoring.version.trim() === '') {
-      throw new Error('Schema version is required');
+      throw new EavProtocolError(ErrorCode.InvalidSchemaVersion, 'Schema version is required');
     }
 
     const toCanonical = new Map<string, string>();
@@ -111,7 +128,8 @@ export class SchemaTransform {
     }
     const resolved = this.options.schemaRegistry?.[itemSchema];
     if (!resolved) {
-      throw new Error(
+      throw new EavProtocolError(
+        ErrorCode.CompileInvalidMetadata,
         `Unknown collection schema reference "${itemSchema}" at "${path}". ` +
           'Register it via SchemaTransformOptions.schemaRegistry.',
       );
@@ -193,7 +211,8 @@ export class SchemaTransform {
       const currentPath = parentPath ? `${parentPath}.${key}` : key;
 
       if (key.includes('.') || key.includes('[') || key.includes(']')) {
-        throw new Error(
+        throw new EavProtocolError(
+          ErrorCode.CompileInvalidMetadata,
           `Invalid field key "${key}" at path "${currentPath}". ` +
             'Keys cannot contain ".", "[", or "]" in v0.1',
         );

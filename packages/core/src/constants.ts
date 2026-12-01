@@ -35,6 +35,19 @@ export const ErrorCode = {
   MaxDerivationPassesExceeded: 'MAX_DERIVATION_PASSES_EXCEEDED',
   ReentrantTransaction: 'REENTRANT_TRANSACTION',
   HistorySchemaVersionMismatch: 'HISTORY_SCHEMA_VERSION_MISMATCH',
+  UndoInsideBatch: 'EAV_UNDO_INSIDE_BATCH',
+  RedoInsideBatch: 'EAV_REDO_INSIDE_BATCH',
+  RecompileInsideBatch: 'EAV_RECOMPILE_INSIDE_BATCH',
+  EngineNotCompiled: 'EAV_ENGINE_NOT_COMPILED',
+  UnsupportedStateVersion: 'EAV_UNSUPPORTED_STATE_VERSION',
+  TransactionAlreadyActive: 'EAV_TRANSACTION_ALREADY_ACTIVE',
+  NoActiveTransaction: 'EAV_NO_ACTIVE_TRANSACTION',
+  ReadOnlyBlackboard: 'EAV_READONLY_BLACKBOARD',
+  RegistryFrozen: 'EAV_REGISTRY_FROZEN',
+  DuplicateFunction: 'EAV_DUPLICATE_FUNCTION',
+  InvalidValidatorName: 'EAV_INVALID_VALIDATOR_NAME',
+  MigrationError: 'EAV_MIGRATION_ERROR',
+  InvalidSchemaVersion: 'EAV_INVALID_SCHEMA_VERSION',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -43,6 +56,7 @@ export const ValidationRuleName = {
   Required: 'required',
   RequiredTrue: 'requiredTrue',
   Email: 'email',
+  Async: 'async',
 } as const;
 export type ValidationRuleName = (typeof ValidationRuleName)[keyof typeof ValidationRuleName];
 
@@ -92,3 +106,27 @@ export const MigrationPolicyKind = {
   Transform: 'transform',
 } as const;
 export type MigrationPolicyKind = (typeof MigrationPolicyKind)[keyof typeof MigrationPolicyKind];
+
+// Shared engine and adapter limits
+export const EngineLimit = {
+  MaxDerivationPasses: 10,
+  MaxHiddenResetPasses: 10,
+  MaxReentrantQueueDepth: 64,
+  MaxEngineHistoryDepth: 50,
+  MaxExpressionDepth: 100,
+  MaxRoundDigits: 15,
+  ScaledDecimalPlaces: 6,
+  MaxDecimalPrecisionDigits: 1000,
+  MaxDecimalExponentMagnitude: 1000,
+  MaxDecimalMagnitude: 1e15,
+  AsyncValidationDebounceMs: 300,
+  AsyncValidationTimeoutMs: 5000,
+} as const;
+
+export const RoundingMode = {
+  HalfUp: 'half-up',
+  HalfEven: 'half-even',
+  Floor: 'floor',
+  Ceil: 'ceil',
+} as const;
+export type RoundingMode = (typeof RoundingMode)[keyof typeof RoundingMode];

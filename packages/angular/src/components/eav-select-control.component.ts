@@ -20,7 +20,7 @@ import { EavControlBase } from './eav-control-base';
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of field().ui?.options || []; track opt.value) {
+        @for (opt of resolvedOptions(); track opt.value) {
           <option [value]="toStringValue(opt.value)">{{ opt.label }}</option>
         }
       </select>
@@ -32,4 +32,11 @@ export class EavSelectControlComponent extends EavControlBase {
     this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
+
+  readonly resolvedOptions = computed(() =>
+    (this.field().ui?.options ?? []).map((opt) => ({
+      value: opt.value,
+      label: this.resolveOptionLabel(opt.value, opt.label),
+    })),
+  );
 }

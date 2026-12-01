@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-beta.3` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-beta.4` packages.
 
 ## Expression Language
 
@@ -26,7 +26,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Plugins
 
-- `afterTransaction` receives a read-only view and is skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after 10 passes with `MAX_DERIVATION_PASSES_EXCEEDED`.
 
 ## Angular Adapter (`@aliifsoftware/eav-angular`)

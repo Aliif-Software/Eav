@@ -14,20 +14,27 @@ pnpm add @aliifsoftware/eav-core
 
 - Deterministic schema compilation with Tarjan cycle detection
 - AST expression parser and evaluator (arithmetic, comparisons, logical, ternary, and custom functions without `eval`)
-- Transactional `dispatch`, `batch`, and `execute` commands with rollback on error
+- Transactional `dispatch`, nested `batch` with savepoints, and `execute` commands with atomic rollback on error and no-op suppression
+- Core-owned transactional collection row identity (`getCollectionRows`, `getCollectionRowKey`, `resolveCollectionPath`, `removeItemByKey`) preserved across rollback, undo, redo, and `importState`
 - Incremental dependency-graph recomputation and wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
 - Versioned `AuthoringSchema` transformation via `SchemaTransform`
-- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`), with async aware `getValidationSummary()`
-- `explain(path)` introspection, `exportState()` / `importState()`, `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
+- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`) with automatic epoch-based cancellation on commit, undo, redo, compile, and destroy, plus `getFieldSlice()` and `getValidationSummary()`
+- `explain(path)` introspection, `exportState()` / `importState()`, atomic `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
 - `EavPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
-- Fixed point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter`
+- Fixed point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` precision helpers
 - Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built ins
 - `lintSchema` static schema linter with visibility and value cycle detection
 
 ## Quick Start
 
 ```typescript
-import { ArityKind, EavEngine, EngineHistory } from '@aliifsoftware/eav-core';
+import {
+  ArityKind,
+  CommandOrigin,
+  CommandType,
+  EavEngine,
+  EngineHistory,
+} from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
 engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 2);
@@ -39,7 +46,12 @@ engine.compile({
 const history = new EngineHistory(engine);
 history.attach();
 
-engine.dispatch({ type: 'SET_VALUE', path: 'n', payload: 10, origin: 'USER' });
+engine.dispatch({
+  type: CommandType.SetValue,
+  path: 'n',
+  payload: 10,
+  origin: CommandOrigin.User,
+});
 history.undo(); // restores n to 21 and out to 42
 ```
 

@@ -1,14 +1,15 @@
 import type {
   AuthoringField,
   AuthoringSchema,
-  CompileOptions,
+  EavEngineWithValidation,
   EavSchema,
-  SchemaTransformOptions,
+  EavTextResolver,
   ValidationSummary,
 } from '@aliifsoftware/eav-core';
 import {
   createContext,
   useContext,
+  useMemo,
   useRef,
   useState,
   type ComponentType,
@@ -16,8 +17,10 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useEavEngine, type UseEavEngineResult } from '../use-eav-engine';
+import { useEavEngine, type UseEavEngineOptions, type UseEavEngineResult } from '../use-eav-engine';
 import type { UseEavFieldResult } from '../use-eav-field';
+
+export type { EavTextResolver } from '@aliifsoftware/eav-core';
 
 export interface EavCustomFieldRendererProps {
   path: string;
@@ -25,6 +28,7 @@ export interface EavCustomFieldRendererProps {
   engine: UseEavEngineResult;
   uiField?: AuthoringField;
   label?: string;
+  hint?: string;
   type: string;
   options?: Array<{ label: string; value: string | number }>;
   disabled?: boolean;
@@ -32,6 +36,30 @@ export interface EavCustomFieldRendererProps {
 }
 
 export type EavFieldRendererMap = Record<string, ComponentType<EavCustomFieldRendererProps>>;
+
+export interface EavEngineContextValue {
+  readonly engine: EavEngineWithValidation;
+  readonly resolveUiField: UseEavEngineResult['resolveUiField'];
+  readonly renderers?: EavFieldRendererMap;
+}
+
+export const EavEngineContext = createContext<EavEngineContextValue | null>(null);
+
+export function useEavEngineContext(): EavEngineContextValue | null {
+  return useContext(EavEngineContext);
+}
+
+export const EavFormSubmitContext = createContext<boolean>(false);
+
+export function useEavFormSubmitted(): boolean {
+  return useContext(EavFormSubmitContext);
+}
+
+export const EavTextResolverContext = createContext<EavTextResolver | undefined>(undefined);
+
+export function useEavTextResolver(): EavTextResolver | undefined {
+  return useContext(EavTextResolverContext);
+}
 
 export interface EavFormContextValue {
   engine: UseEavEngineResult;
@@ -47,8 +75,10 @@ export function useEavFormContext(): EavFormContextValue | null {
 
 export interface EavFormProps {
   schema: EavSchema | AuthoringSchema;
-  options?: CompileOptions & SchemaTransformOptions;
+  options?: UseEavEngineOptions;
   renderers?: EavFieldRendererMap;
+  /** Optional localized text resolver for labels, hints, validation errors, and option labels. */
+  textResolver?: EavTextResolver;
   children: ((api: UseEavEngineResult) => ReactNode) | ReactNode;
   onValidSubmit: (api: UseEavEngineResult) => void | Promise<void>;
   onInvalidSubmit?: (api: UseEavEngineResult, summary: ValidationSummary) => void;
@@ -60,6 +90,7 @@ export function EavForm({
   schema,
   options,
   renderers,
+  textResolver,
   children,
   onValidSubmit,
   onInvalidSubmit,
@@ -86,6 +117,14 @@ export function EavForm({
     }
   };
 
+  const engineContextValue = useMemo<EavEngineContextValue>(
+    () => ({
+      engine: api.engine,
+      resolveUiField: api.resolveUiField,
+      ...(renderers ? { renderers } : {}),
+    }),
+    [api.engine, api.resolveUiField, renderers],
+  );
   const contextValue: EavFormContextValue = {
     engine: api,
     submitted,
@@ -94,10 +133,16 @@ export function EavForm({
   const renderedChildren = typeof children === 'function' ? children(api) : children;
 
   return (
-    <EavFormContext.Provider value={contextValue}>
-      <form className={className} onSubmit={handleSubmit} noValidate>
-        {renderedChildren}
-      </form>
-    </EavFormContext.Provider>
+    <EavEngineContext.Provider value={engineContextValue}>
+      <EavTextResolverContext.Provider value={textResolver}>
+        <EavFormSubmitContext.Provider value={submitted}>
+          <EavFormContext.Provider value={contextValue}>
+            <form className={className} onSubmit={handleSubmit} noValidate>
+              {renderedChildren}
+            </form>
+          </EavFormContext.Provider>
+        </EavFormSubmitContext.Provider>
+      </EavTextResolverContext.Provider>
+    </EavEngineContext.Provider>
   );
 }

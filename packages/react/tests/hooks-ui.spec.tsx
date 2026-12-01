@@ -1,0 +1,423 @@
+// @vitest-environment jsdom
+import {
+  ArityKind,
+  AsyncValidationService,
+  CommandOrigin,
+  CommandType,
+  EavEngineWithValidation,
+  EavProtocolError,
+  EngineHistory,
+  ErrorCode,
+} from '@aliifsoftware/eav-core';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import { StrictMode, act, memo, useEffect, useState } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import {
+  useEavCollection,
+  useEavEngine,
+  useEavField,
+  useEavHistory,
+  useEngineVersion,
+} from '../src';
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(cleanup);
+
+const schema = {
+  a: { value: 0 },
+  b: { value: 0 },
+  items: { collection: { itemSchema: { name: { value: '' } } } },
+};
+
+describe('React hook isolation and core-backed row identity', () => {
+  it('produces zero extra renders in a memoized field-b consumer when field a changes', () => {
+    let aRenders = 0;
+    let bRenders = 0;
+
+    function Probe() {
+      const eav = useEavEngine(schema);
+      const a = useEavField(eav.engine, 'a');
+      aRenders += 1;
+      return (
+        <div>
+          <button onClick={() => a.setValue(5)}>change-a</button>
+          <button onClick={() => eav.setValue('b', 9)}>change-b</button>
+          <BProbe engine={eav.engine} />
+        </div>
+      );
+    }
+
+    const BProbe = memo(function BProbe({ engine }: { engine: EavEngineWithValidation }) {
+      const b = useEavField(engine, 'b');
+      bRenders += 1;
+      return <span data-testid="b-val">{String(b.value)}</span>;
+    });
+
+    const view = render(<Probe />);
+    const initialBRenders = bRenders;
+    expect(aRenders).toBeGreaterThan(0);
+
+    act(() => {
+      view.getByText('change-a').click();
+    });
+    expect(bRenders).toBe(initialBRenders);
+    expect(view.getByTestId('b-val').textContent).toBe('0');
+
+    act(() => {
+      view.getByText('change-b').click();
+    });
+    expect(bRenders).toBe(initialBRenders + 1);
+    expect(view.getByTestId('b-val').textContent).toBe('9');
+  });
+
+  it('switches path props without stale slice leakage', () => {
+    function Host() {
+      const eav = useEavEngine(schema);
+      const [path, setPath] = useState('a');
+      const field = useEavField(eav, path);
+      return (
+        <>
+          <button
+            onClick={() => {
+              eav.setValue('a', 7);
+              eav.setValue('b', 3);
+              setPath('b');
+            }}
+          >
+            switch-to-b
+          </button>
+          <button onClick={() => setPath('a')}>switch-to-a</button>
+          <span data-testid="field">{`${path}:${String(field.value)}`}</span>
+        </>
+      );
+    }
+
+    const view = render(<Host />);
+    expect(view.getByTestId('field').textContent).toBe('a:0');
+
+    act(() => {
+      view.getByText('switch-to-b').click();
+    });
+    expect(view.getByTestId('field').textContent).toBe('b:3');
+
+    act(() => {
+      view.getByText('switch-to-a').click();
+    });
+    expect(view.getByTestId('field').textContent).toBe('a:7');
+  });
+
+  it('keeps stable sparse-index-safe row keys across append, removing index 0, undo, and redo', () => {
+    let latestCollection: ReturnType<typeof useEavCollection> | null = null;
+
+    function Probe() {
+      const eav = useEavEngine(schema);
+      const collection = useEavCollection(eav, 'items');
+      const history = useEavHistory(eav.engine);
+      latestCollection = collection;
+      return (
+        <div>
+          <button
+            onClick={() => {
+              collection.append({ name: 'first' });
+              collection.append({ name: 'second' });
+            }}
+          >
+            append
+          </button>
+          <button onClick={() => collection.removeAt(0)}>remove-0</button>
+          <button onClick={() => history.undo()}>undo</button>
+          <button onClick={() => history.redo()}>redo</button>
+          <span data-testid="keys">
+            {collection.rows.map((row) => `${row.key}@${row.index}`).join(',')}
+          </span>
+        </div>
+      );
+    }
+
+    const view = render(<Probe />);
+    const keysText = () => view.getByTestId('keys').textContent ?? '';
+
+    act(() => {
+      view.getByText('append').click();
+    });
+    const initialPairs = keysText().split(',');
+    expect(initialPairs).toHaveLength(2);
+    const firstKey = latestCollection!.rows[0]!.key;
+    const secondKey = latestCollection!.rows[1]!.key;
+    expect(initialPairs).toEqual([`${firstKey}@0`, `${secondKey}@1`]);
+
+    // Remove index 0 while index 1 stays intact (sparse index!)
+    act(() => {
+      view.getByText('remove-0').click();
+    });
+    expect(keysText()).toBe(`${secondKey}@1`);
+    expect(latestCollection!.resolveFieldPath(firstKey, 'name')).toBe('');
+    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+
+    // Undo restores both exact keys at concrete indices 0 and 1
+    act(() => {
+      view.getByText('undo').click();
+    });
+    expect(keysText()).toBe(`${firstKey}@0,${secondKey}@1`);
+    expect(latestCollection!.resolveFieldPath(firstKey, 'name')).toBe('items[0].name');
+    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+
+    // Redo restores sparse row at index 1 with exact secondKey
+    act(() => {
+      view.getByText('redo').click();
+    });
+    expect(keysText()).toBe(`${secondKey}@1`);
+    expect(latestCollection!.resolveFieldPath(secondKey, 'name')).toBe('items[1].name');
+  });
+
+  it('surfaces async validation updates in useEavField without firing ChangeSet or mutating history', async () => {
+    let stateEmissions = 0;
+    const holder: { history: EngineHistory | null } = { history: null };
+
+    function AsyncProbe() {
+      const eav = useEavEngine({ username: { value: 'taken' } });
+      const field = useEavField(eav.engine, 'username');
+
+      useEffect(() => {
+        const history = new EngineHistory(eav.engine);
+        history.attach();
+        holder.history = history;
+        const unsub = eav.engine.subscribe(() => {
+          stateEmissions += 1;
+        });
+        const asyncService = new AsyncValidationService(eav.engine, { debounceMs: 1 });
+        asyncService.registerAsyncValidator('username', async () => ({
+          path: 'username',
+          valid: false,
+          message: 'Username taken',
+        }));
+        void asyncService.validateAsync('username', 'taken');
+        return () => {
+          unsub();
+          asyncService.destroy();
+          history.detach();
+        };
+      }, [eav.engine]);
+
+      return <span data-testid="error">{field.error ?? 'ok'}</span>;
+    }
+
+    const view = render(<AsyncProbe />);
+    await waitFor(() => expect(view.getByTestId('error').textContent).toBe('Username taken'));
+    expect(stateEmissions).toBe(0);
+    expect(holder.history?.canUndo()).toBe(false);
+  });
+
+  it('updates useEngineVersion(rawEngine) even when useEavEngine() is not mounted', () => {
+    const rawEngine = new EavEngineWithValidation();
+    rawEngine.compile({ count: { value: 1 } });
+
+    function VersionProbe({ engine }: { engine: EavEngineWithValidation }) {
+      const version = useEngineVersion(engine);
+      return <span data-testid="ver">{version}</span>;
+    }
+
+    const view = render(<VersionProbe engine={rawEngine} />);
+    const initial = Number(view.getByTestId('ver').textContent);
+    expect(initial).toBeGreaterThanOrEqual(1);
+
+    act(() => {
+      rawEngine.dispatch({
+        type: CommandType.SetValue,
+        path: 'count',
+        payload: 2,
+        origin: CommandOrigin.User,
+      });
+    });
+    expect(Number(view.getByTestId('ver').textContent)).toBe(initial + 1);
+    rawEngine.destroy();
+  });
+
+  it('keeps useEavHistory subscriptions intact under React StrictMode and detaches on unmount', () => {
+    const rawEngine = new EavEngineWithValidation();
+    rawEngine.compile({ a: { value: 1 } });
+
+    function HistoryProbe({ engine }: { engine: EavEngineWithValidation }) {
+      const history = useEavHistory(engine);
+      return (
+        <div>
+          <button onClick={() => history.undo()}>undo</button>
+          <span data-testid="state">{`${String(history.canUndo)}:${history.depth.undo}`}</span>
+        </div>
+      );
+    }
+
+    const view = render(
+      <StrictMode>
+        <HistoryProbe engine={rawEngine} />
+      </StrictMode>,
+    );
+    expect(view.getByTestId('state').textContent).toBe('false:0');
+
+    act(() => {
+      rawEngine.dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 9,
+        origin: CommandOrigin.User,
+      });
+    });
+    expect(view.getByTestId('state').textContent).toBe('true:1');
+
+    act(() => {
+      view.getByText('undo').click();
+    });
+    expect(view.getByTestId('state').textContent).toBe('false:0');
+    expect(rawEngine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 1 });
+
+    view.unmount();
+    rawEngine.destroy();
+  });
+
+  it('supports removeByKey(rowKey) in useEavCollection without tracking numeric indices', () => {
+    let latestCollection: ReturnType<typeof useEavCollection> | null = null;
+
+    function Probe() {
+      const eav = useEavEngine(schema);
+      const collection = useEavCollection(eav.engine, 'items');
+      latestCollection = collection;
+      return (
+        <div>
+          <button
+            onClick={() => {
+              collection.append({ name: 'alpha' });
+              collection.append({ name: 'beta' });
+            }}
+          >
+            seed
+          </button>
+          <span data-testid="rows">
+            {collection.rows.map((r) => `${r.key}@${r.index}`).join(',')}
+          </span>
+        </div>
+      );
+    }
+
+    const view = render(<Probe />);
+    act(() => {
+      view.getByText('seed').click();
+    });
+    const [first, second] = latestCollection!.rows;
+    expect(first && second).toBeTruthy();
+
+    act(() => {
+      latestCollection!.removeByKey(first!.key);
+    });
+    expect(view.getByTestId('rows').textContent).toBe(`${second!.key}@1`);
+    expect(latestCollection!.resolveFieldPath(second!.key, 'name')).toBe('items[1].name');
+
+    // Deleting an already-removed key is a clean no-op
+    act(() => {
+      latestCollection!.removeByKey(first!.key);
+    });
+    expect(view.getByTestId('rows').textContent).toBe(`${second!.key}@1`);
+  });
+
+  it('registers custom functions, validators, and plugins via useEavEngine options before compile', () => {
+    let latestEav: ReturnType<typeof useEavEngine> | null = null;
+
+    function CustomFnProbe() {
+      const eav = useEavEngine(
+        {
+          amount: {
+            value: 200,
+            validations: [{ rule: 'positiveEven', message: 'Must be positive even' }],
+          },
+          zakat: { rule: 'CALC_ZAKAT(amount)' },
+          audit: { value: 0 },
+        },
+        {
+          functions: [
+            {
+              name: 'CALC_ZAKAT',
+              arity: { kind: ArityKind.Exact, count: 1 },
+              evaluate: ([val]) => Number(val) * 0.025,
+            },
+          ],
+          validators: {
+            positiveEven: (val) => typeof val === 'number' && val > 0 && val % 2 === 0,
+          },
+          plugins: [
+            {
+              name: 'audit-plugin',
+              init() {},
+              deriveCommands(cmd, view) {
+                if (cmd.type === CommandType.SetValue && cmd.path === 'amount') {
+                  const prev = view.getValue('audit');
+                  const next = prev?.kind === 'value' ? Number(prev.value) + 1 : 1;
+                  return [
+                    {
+                      type: CommandType.SetValue,
+                      path: 'audit',
+                      payload: next,
+                      origin: CommandOrigin.System,
+                    },
+                  ];
+                }
+                return [];
+              },
+              onDestroy() {},
+            },
+          ],
+        },
+      );
+      latestEav = eav;
+      return (
+        <span data-testid="out">
+          {`${String(eav.getValue('zakat'))}:${String(eav.getValue('audit'))}:${String(
+            eav.validations.every((r) => r.valid),
+          )}`}
+        </span>
+      );
+    }
+
+    const view = render(<CustomFnProbe />);
+    expect(view.getByTestId('out').textContent).toBe('5:0:true');
+
+    act(() => {
+      latestEav!.setValue('amount', 401);
+    });
+    expect(view.getByTestId('out').textContent).toBe('10.025:1:false');
+  });
+
+  it('supports imperative registerFunction() before compile() and throws RegistryFrozen after compile()', () => {
+    let latestEav: ReturnType<typeof useEavEngine> | null = null;
+
+    function ImperativeFnProbe() {
+      const eav = useEavEngine();
+      latestEav = eav;
+      return <span data-testid="val">{String(eav.getValue('doubled') ?? '')}</span>;
+    }
+
+    const view = render(<ImperativeFnProbe />);
+    act(() => {
+      latestEav!.registerFunction(
+        'DOUBLE_VAL',
+        { kind: ArityKind.Exact, count: 1 },
+        ([v]) => Number(v) * 2,
+      );
+      latestEav!.compile({ x: { value: 7 }, doubled: { rule: 'DOUBLE_VAL(x)' } });
+    });
+    expect(view.getByTestId('val').textContent).toBe('14');
+
+    let caught: unknown;
+    try {
+      latestEav!.registerFunction(
+        'TOO_LATE',
+        { kind: ArityKind.Exact, count: 1 },
+        ([v]) => v ?? null,
+      );
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(EavProtocolError);
+    expect((caught as EavProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+  });
+});

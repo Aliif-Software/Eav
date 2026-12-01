@@ -6,6 +6,8 @@ import { NgEavField } from '../schema-transform';
 import { EavEngineService } from '../services/eav-engine.service';
 import { EavFieldRegistryService } from '../services/eav-field-registry.service';
 import { EavFormService, EavSignalField, EavSignalForm } from '../services/eav-form.service';
+import { EAV_TEXT_RESOLVER } from '../services/eav-text-resolver';
+import { tryInjectOptional } from '../try-inject';
 import { EavComputedControlComponent } from './eav-computed-control.component';
 import { EavFieldShellComponent } from './eav-field-shell.component';
 import { EavTextControlComponent } from './eav-text-control.component';
@@ -34,7 +36,7 @@ import { EavTextControlComponent } from './eav-text-control.component';
           [hideLabel]="hideLabel()"
           [isRequired]="isRequired()"
           [hasError]="hasError()"
-          [errorMessage]="getErrorMessage()"
+          [errorMessage]="resolvedErrorMessage()"
           [level]="level()"
         >
           <ng-container *ngComponentOutlet="activeRenderer(); inputs: customRendererInputs()" />
@@ -55,6 +57,7 @@ export class EavFieldComponent {
   private readonly formService = inject(EavFormService);
   private readonly engineService = inject(EavEngineService);
   private readonly fieldRegistry = inject(EavFieldRegistryService, { optional: true });
+  private readonly textResolver = tryInjectOptional(EAV_TEXT_RESOLVER);
 
   /** Explicit input wins; otherwise resolve the field from the compiled authoring schema. */
   readonly resolvedField = computed(
@@ -91,9 +94,31 @@ export class EavFieldComponent {
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
 
+  readonly resolvedHint = computed(() => {
+    const field = this.resolvedField();
+    if (!field) return undefined;
+    return this.textResolver?.hint?.(this.fieldName(), field) ?? field.ui?.hint;
+  });
+
+  readonly resolvedErrorMessage = computed(() => {
+    const errors = this.formService.getErrors(this.fieldName());
+    let raw = 'Invalid value';
+    if (errors.length > 0) {
+      const first = errors[0];
+      if (first?.message) raw = first.message;
+      else if (first?.kind === EavValidationRule.Required) raw = 'Required';
+      else if (first?.kind === EavValidationRule.Email) raw = 'Invalid email';
+    }
+    const field = this.resolvedField();
+    if (field && this.textResolver?.error) {
+      return this.textResolver.error(raw, this.fieldName(), field) ?? raw;
+    }
+    return raw;
+  });
+
   readonly describedBy = computed(() => {
     if (this.hasError()) return this.errorId();
-    if (this.resolvedField()?.ui?.hint && !this.hideLabel()) return this.hintId();
+    if (this.resolvedHint() && !this.hideLabel()) return this.hintId();
     return null;
   });
 
@@ -130,13 +155,7 @@ export class EavFieldComponent {
   }
 
   getErrorMessage(): string {
-    const errors = this.formService.getErrors(this.fieldName());
-    if (errors.length === 0) return 'Invalid value';
-    const first = errors[0];
-    if (first?.message) return first.message;
-    if (first?.kind === 'required') return 'Required';
-    if (first?.kind === 'email') return 'Invalid email';
-    return 'Invalid value';
+    return this.resolvedErrorMessage();
   }
 
   isRequired(): boolean {

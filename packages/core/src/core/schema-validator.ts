@@ -1,6 +1,7 @@
 import { ErrorCode } from '../constants';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
+import { EavProtocolError } from './errors';
 import type {
   EavField,
   EavSchema,
@@ -82,11 +83,15 @@ export function validateSchemaDefinition(
   for (const [path, field] of Object.entries(schema)) {
     if (field.rule !== undefined) {
       if (field.rule === '' || field.rule.trim() === '') {
-        throw new Error(`COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`);
+        throw new EavProtocolError(
+          ErrorCode.CompileInvalidSyntax,
+          `COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`,
+        );
       }
       const parseResult = parser.parse(field.rule);
       if (!parseResult.ok) {
-        throw new Error(
+        throw new EavProtocolError(
+          ErrorCode.CompileInvalidSyntax,
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
       }
@@ -94,7 +99,8 @@ export function validateSchemaDefinition(
       for (const dep of deps) {
         const normalizedDep = dep.replace(/\[\d+\]/g, '[*]');
         if (!fieldPaths.has(dep) && !fieldPaths.has(normalizedDep) && !resolveDep(dep, schema)) {
-          throw new Error(
+          throw new EavProtocolError(
+            ErrorCode.CompileUndefinedIdentifier,
             `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,
           );
         }
@@ -211,10 +217,16 @@ export function createReadOnlyBlackboardView(
       return node ? cloneNode(node) : undefined;
     },
     set: () => {
-      throw new Error('Blackboard is read-only through the public engine API');
+      throw new EavProtocolError(
+        ErrorCode.ReadOnlyBlackboard,
+        'Blackboard is read-only through the public engine API',
+      );
     },
     delete: () => {
-      throw new Error('Blackboard is read-only through the public engine API');
+      throw new EavProtocolError(
+        ErrorCode.ReadOnlyBlackboard,
+        'Blackboard is read-only through the public engine API',
+      );
     },
     snapshot: () => {
       const snapshot: Record<string, ValueNode> = {};

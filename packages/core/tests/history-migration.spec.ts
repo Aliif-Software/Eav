@@ -112,7 +112,7 @@ describe('EngineHistory', () => {
     e.destroy();
   });
 
-  it('preserves history across recompile until an explicit migration policy', () => {
+  it('clears history atomically on recompile under the beta.4 schema history policy', () => {
     engine.dispatch({
       type: CommandType.SetValue,
       path: 'a',
@@ -122,7 +122,9 @@ describe('EngineHistory', () => {
     expect(history.canUndo()).toBe(true);
 
     engine.compile({ a: { value: 1 } });
-    expect(history.canUndo()).toBe(true);
+    expect(history.canUndo()).toBe(false);
+    expect(history.canRedo()).toBe(false);
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
 
     history.migrate({ kind: MigrationPolicyKind.Clear });
     expect(history.canUndo()).toBe(false);

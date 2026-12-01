@@ -1,10 +1,16 @@
-import { AsyncValidationService } from '@aliifsoftware/eav-core';
+import {
+  ArityKind,
+  AsyncValidationService,
+  EngineHistory,
+  HiddenValueBehavior,
+  type EavTextResolver,
+} from '@aliifsoftware/eav-core';
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+import { memo, Profiler, useEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { EavField, EavForm, EavNode } from '../src/ui';
+import { EavCollection, EavField, EavForm, EavNode } from '../src/ui';
 import { EavInputField } from '../src/ui/eav-input-field';
 import { EavSelectField } from '../src/ui/eav-select-field';
 import { EavTextareaField } from '../src/ui/eav-textarea-field';
@@ -295,5 +301,306 @@ describe('EavNode', () => {
     expect(screen.getByRole('button', { name: 'Ekle' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ekle' }));
     expect(screen.getByRole('button', { name: 'Sil' })).toBeTruthy();
+  });
+});
+
+describe('EavCollection transactional row identity and atomic clear', () => {
+  it('exposes rows, resolveFieldPath, removeByKey, and executes clear() as one atomic transaction', () => {
+    let emissions = 0;
+    const holder: { history: EngineHistory | null } = { history: null };
+
+    function CollectionHarness() {
+      const eav = useEavEngine({
+        items: { collection: { itemSchema: { name: { value: '' } } } },
+      });
+
+      useEffect(() => {
+        const history = new EngineHistory(eav.engine);
+        history.attach();
+        holder.history = history;
+        const unsub = eav.engine.subscribe(() => {
+          emissions += 1;
+        });
+        return () => {
+          unsub();
+          history.detach();
+        };
+      }, [eav.engine]);
+
+      return (
+        <EavCollection engine={eav} path="items">
+          {({ rows, indices, resolveFieldPath, append, removeByKey, clear }) => (
+            <div>
+              <button
+                type="button"
+                onClick={() => {
+                  append({ name: 'Alpha' });
+                  append({ name: 'Beta' });
+                  append({ name: 'Gamma' });
+                }}
+              >
+                seed
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const first = rows[0];
+                  if (first) removeByKey(first.key);
+                }}
+              >
+                remove-first
+              </button>
+              <button type="button" onClick={clear}>
+                clear-all
+              </button>
+              <button type="button" onClick={() => holder.history?.undo()}>
+                undo
+              </button>
+              <span data-testid="summary">
+                {rows
+                  .map(
+                    (row) =>
+                      `${row.key}@${row.index}:${resolveFieldPath(row.key, 'name')}=${String(
+                        eav.getValue(resolveFieldPath(row.key, 'name')),
+                      )}`,
+                  )
+                  .join('|')}
+              </span>
+              <span data-testid="indices">{indices.join(',')}</span>
+            </div>
+          )}
+        </EavCollection>
+      );
+    }
+
+    render(<CollectionHarness />);
+
+    fireEvent.click(screen.getByText('seed'));
+    expect(screen.getByTestId('indices').textContent).toBe('0,1,2');
+    const initialSummary = screen.getByTestId('summary').textContent ?? '';
+    expect(initialSummary).toContain('items[0].name=Alpha');
+    expect(initialSummary).toContain('items[1].name=Beta');
+    expect(initialSummary).toContain('items[2].name=Gamma');
+
+    // Removing index 0 via removeByKey preserves sparse indices 1 and 2
+    fireEvent.click(screen.getByText('remove-first'));
+    expect(screen.getByTestId('indices').textContent).toBe('1,2');
+    const afterRemove = screen.getByTestId('summary').textContent ?? '';
+    expect(afterRemove).not.toContain('Alpha');
+    expect(afterRemove).toContain('items[1].name=Beta');
+    expect(afterRemove).toContain('items[2].name=Gamma');
+
+    // Atomic clear() emits exactly one ChangeSet and creates one history checkpoint
+    const emissionsBeforeClear = emissions;
+    const undoDepthBeforeClear = holder.history!.depth().undo;
+    fireEvent.click(screen.getByText('clear-all'));
+    expect(screen.getByTestId('indices').textContent).toBe('');
+    expect(emissions).toBe(emissionsBeforeClear + 1);
+    expect(holder.history!.depth().undo).toBe(undoDepthBeforeClear + 1);
+
+    // Single undo restores both rows with exact keys and values
+    fireEvent.click(screen.getByText('undo'));
+    expect(screen.getByTestId('summary').textContent).toBe(afterRemove);
+  });
+});
+
+describe('EavForm O(1) stable EavEngineContext isolation', () => {
+  it('triggers zero extra renders in sibling EavField when an unrelated field changes', () => {
+    let probeBRenders = 0;
+    let fieldBCommits = 0;
+
+    const ProbeA = memo(function ProbeA() {
+      return <EavField path="a" label="Field A" />;
+    });
+
+    const ProbeB = memo(function ProbeB() {
+      probeBRenders += 1;
+      return (
+        <Profiler
+          id="field-b"
+          onRender={() => {
+            fieldBCommits += 1;
+          }}
+        >
+          <EavField path="b" label="Field B" />
+        </Profiler>
+      );
+    });
+
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            a: { type: 'text', value: 'alpha', ui: { label: 'Field A' } },
+            b: { type: 'text', value: 'beta', ui: { label: 'Field B' } },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        <ProbeA />
+        <ProbeB />
+      </EavForm>,
+    );
+
+    expect(probeBRenders).toBe(1);
+    expect(fieldBCommits).toBe(1);
+
+    fireEvent.change(screen.getByLabelText('Field A'), { target: { value: 'alpha-updated' } });
+    fireEvent.change(screen.getByLabelText('Field A'), { target: { value: 'alpha-again' } });
+
+    expect((screen.getByLabelText('Field A') as HTMLInputElement).value).toBe('alpha-again');
+    expect((screen.getByLabelText('Field B') as HTMLInputElement).value).toBe('beta');
+    expect(probeBRenders).toBe(1);
+    expect(fieldBCommits).toBe(1);
+  });
+
+  it('keeps EavNode visibility reactive through stable EavEngineContext', () => {
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            showSecret: { type: 'checkbox', value: false, ui: { label: 'Show Secret' } },
+            secret: {
+              type: 'text',
+              value: 'hidden-value',
+              ui: { label: 'Secret' },
+              visibility: {
+                rule: 'showSecret == true',
+                onHide: HiddenValueBehavior.Preserve,
+              },
+            },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        <EavNode path="showSecret" />
+        <EavNode path="secret" />
+      </EavForm>,
+    );
+
+    expect(screen.queryByLabelText('Secret')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Show Secret'));
+    expect(screen.getByLabelText('Secret')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Show Secret'));
+    expect(screen.queryByLabelText('Secret')).toBeNull();
+  });
+
+  it('evaluates custom domain functions passed via EavForm options on initial render and edits', () => {
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            wealth: { type: 'number', value: 1000, ui: { label: 'Wealth' } },
+            due: { type: 'computed', rule: 'ZAKAT_DUE(wealth)', ui: { label: 'Due' } },
+          },
+        }}
+        options={{
+          functions: [
+            {
+              name: 'ZAKAT_DUE',
+              arity: { kind: ArityKind.Exact, count: 1 },
+              evaluate: ([val]) => Number(val) * 0.025,
+            },
+          ],
+        }}
+        onValidSubmit={() => {}}
+      >
+        <EavField path="wealth" />
+        <EavField path="due" />
+      </EavForm>,
+    );
+
+    expect(screen.getByText('25')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Wealth'), { target: { value: '2000' } });
+    expect(screen.getByText('50')).toBeTruthy();
+  });
+
+  it('resolves localized labels, hints, errors, and option labels reactively via EavForm textResolver', () => {
+    function LocalizedFormHarness() {
+      const [locale, setLocale] = useState<'en' | 'ar'>('en');
+      const textResolver = useMemo<EavTextResolver>(
+        () => ({
+          label(path, field) {
+            if (locale === 'ar' && path === 'madhhab') return 'المذهب';
+            if (locale === 'ar' && path === 'agreed') return 'موافق';
+            return field.ui?.label;
+          },
+          hint(path, field) {
+            if (locale === 'ar' && path === 'madhhab') return 'اختر المذهب';
+            return field.ui?.hint;
+          },
+          error(messageOrCode) {
+            if (locale === 'ar' && messageOrCode === 'err.required') return 'مطلوب';
+            return messageOrCode;
+          },
+          option(value, fallback) {
+            if (locale === 'ar' && value === 'hanafi') return 'حنفي';
+            return fallback;
+          },
+        }),
+        [locale],
+      );
+
+      return (
+        <div>
+          <button type="button" onClick={() => setLocale((l) => (l === 'en' ? 'ar' : 'en'))}>
+            toggle-locale
+          </button>
+          <EavForm
+            schema={{
+              version: '1.0',
+              fields: {
+                madhhab: {
+                  type: 'select',
+                  value: '',
+                  validations: [{ rule: 'required', message: 'err.required' }],
+                  ui: {
+                    label: 'School',
+                    hint: 'Choose a school',
+                    options: [
+                      { label: 'Select...', value: '' },
+                      { label: 'Hanafi', value: 'hanafi' },
+                    ],
+                  },
+                },
+                agreed: {
+                  type: 'checkbox',
+                  value: false,
+                  ui: { label: 'Agreed', hint: 'Confirm terms' },
+                },
+              },
+            }}
+            textResolver={textResolver}
+            onValidSubmit={() => {}}
+          >
+            <EavNode path="madhhab" />
+            <EavField path="agreed" />
+          </EavForm>
+        </div>
+      );
+    }
+
+    render(<LocalizedFormHarness />);
+
+    expect(screen.getByLabelText(/School/)).toBeTruthy();
+    expect(screen.getByText('Hanafi')).toBeTruthy();
+    expect(screen.getByText('err.required')).toBeTruthy();
+    expect(screen.getByLabelText('Agreed')).toBeTruthy();
+    expect(screen.getByText('Confirm terms')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('toggle-locale'));
+
+    expect(screen.getByLabelText(/المذهب/)).toBeTruthy();
+    expect(screen.getByText('حنفي')).toBeTruthy();
+    expect(screen.getByText('مطلوب')).toBeTruthy();
+    expect(screen.getByLabelText('موافق')).toBeTruthy();
+
+    // Selecting a valid value hides error and reveals the localized hint
+    fireEvent.change(screen.getByLabelText(/المذهب/), { target: { value: 'hanafi' } });
+    expect(screen.queryByText('مطلوب')).toBeNull();
+    expect(screen.getByText('اختر المذهب')).toBeTruthy();
   });
 });

@@ -1,10 +1,9 @@
-import type { AuthoringField } from '@aliifsoftware/eav-core';
-
 import type { UseEavEngineResult } from '../use-eav-engine';
+import { useEavField } from '../use-eav-field';
 import { EavCollection } from './eav-collection';
 import { EavField } from './eav-field';
-import type { EavFieldType, EavSelectOption } from './eav-field.types';
-import { useEavFormContext } from './eav-form';
+import type { EavFieldType } from './eav-field.types';
+import { useEavEngineContext } from './eav-form';
 
 export interface EavNodeLabels {
   readonly add: string;
@@ -19,52 +18,47 @@ export interface EavNodeProps {
 
 const DEFAULT_NODE_LABELS: EavNodeLabels = { add: 'Add', remove: 'Remove' };
 
-function authoringOptions(field: AuthoringField): EavSelectOption[] | undefined {
-  const options = field.ui?.options;
-  if (!options) return undefined;
-  return options.map((option) => ({
-    label: option.label,
-    value: typeof option.value === 'boolean' ? String(option.value) : option.value,
-  }));
-}
-
 /**
  * Recursive schema renderer. Reads the resolved authoring schema from the engine and renders
  * objects, collections, and leaf fields without duplicating schema knowledge in the page.
  */
 export function EavNode({ path, engine: engineProp, labels }: EavNodeProps) {
-  const formContext = useEavFormContext();
-  const engine = engineProp ?? formContext?.engine;
+  const engineCtx = useEavEngineContext();
+  const rawEngine = engineProp ? engineProp.engine : engineCtx?.engine;
+  const resolveUiField = engineProp ? engineProp.resolveUiField : engineCtx?.resolveUiField;
   const nodeLabels = labels ?? DEFAULT_NODE_LABELS;
-  if (!engine) {
+  if (!rawEngine || !resolveUiField) {
     throw new Error(`EavNode at "${path}" requires an engine prop or an enclosing <EavForm>.`);
   }
 
-  const field = engine.resolveUiField(path);
-  if (!field || engine.visibility[path] === false) return null;
+  const { visible } = useEavField(rawEngine, path);
+  const field = resolveUiField(path);
+  if (!field || !visible) return null;
+
+  const engineProps = engineProp ? { engine: engineProp } : {};
 
   if (field.collection) {
     const itemSchema = field.collection.itemSchema;
     return (
-      <EavCollection engine={engine} path={path}>
-        {({ indices, itemPath, append, remove }) => (
+      <EavCollection {...engineProps} path={path}>
+        {({ rows, resolveFieldPath, append, removeByKey }) => (
           <>
             <button type="button" onClick={() => append()}>
               {nodeLabels.add}
             </button>
-            {indices.map((index) => (
-              <div key={index}>
+            {rows.map((row) => (
+              <div key={row.key}>
                 {itemSchema && typeof itemSchema === 'object'
                   ? Object.keys(itemSchema.fields).map((key) => (
                       <EavNode
                         key={key}
-                        engine={engine}
-                        path={itemPath(index, key)}
+                        {...engineProps}
+                        path={resolveFieldPath(row.key, key)}
                         labels={nodeLabels}
                       />
                     ))
                   : null}
-                <button type="button" onClick={() => remove(index)}>
+                <button type="button" onClick={() => removeByKey(row.key)}>
                   {nodeLabels.remove}
                 </button>
               </div>
@@ -79,20 +73,11 @@ export function EavNode({ path, engine: engineProp, labels }: EavNodeProps) {
     return (
       <>
         {Object.keys(field.fields).map((key) => (
-          <EavNode key={key} engine={engine} path={`${path}.${key}`} labels={nodeLabels} />
+          <EavNode key={key} {...engineProps} path={`${path}.${key}`} labels={nodeLabels} />
         ))}
       </>
     );
   }
 
-  const options = authoringOptions(field);
-  return (
-    <EavField
-      engine={engine}
-      path={path}
-      type={field.type as EavFieldType}
-      {...(field.ui?.label !== undefined ? { label: field.ui.label } : {})}
-      {...(options !== undefined ? { options } : {})}
-    />
-  );
+  return <EavField {...engineProps} path={path} type={field.type as EavFieldType} />;
 }

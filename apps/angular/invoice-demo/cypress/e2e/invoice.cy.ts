@@ -96,4 +96,36 @@ describe('Invoice Demo', () => {
       cy.contains('Quantity must be greater than 0').should('not.exist');
     });
   });
+
+  describe('History and sparse-index row identity', () => {
+    it('restores removed row 0 on undo and reapplies sparse removal on redo', () => {
+      cy.get('[data-cy="add-item-btn"]').click();
+      cy.get('[data-cy="add-item-btn"]').click();
+
+      cy.get('[data-cy="items[0].description-input"]').clear().type('Design').blur();
+      cy.get('[data-cy="items[0].quantity-input"]').clear().type('3').blur();
+      cy.get('[data-cy="items[1].description-input"]').clear().type('Engineering').blur();
+      cy.get('[data-cy="items[1].quantity-input"]').clear().type('7').blur();
+
+      // Remove row 0 while row 1 stays intact at sparse index 1
+      cy.get('eav-collection tbody tr').first().find('button[title="Remove"]').click();
+      cy.get('eav-collection tbody tr').should('have.length', 1);
+      cy.get('[data-cy="items[1].description-input"]').should('have.value', 'Engineering');
+      cy.get('[data-cy="items[1].quantity-input"]').should('have.value', '7');
+
+      // Undo restores both rows and their exact field values
+      cy.get('[data-cy="undo-btn"]').should('not.be.disabled').click();
+      cy.get('eav-collection tbody tr').should('have.length', 2);
+      cy.get('[data-cy="items[0].description-input"]').should('have.value', 'Design');
+      cy.get('[data-cy="items[0].quantity-input"]').should('have.value', '3');
+      cy.get('[data-cy="items[1].description-input"]').should('have.value', 'Engineering');
+      cy.get('[data-cy="items[1].quantity-input"]').should('have.value', '7');
+
+      // Redo leaves only the surviving sparse row with its intact values
+      cy.get('[data-cy="redo-btn"]').should('not.be.disabled').click();
+      cy.get('eav-collection tbody tr').should('have.length', 1);
+      cy.get('[data-cy="items[1].description-input"]').should('have.value', 'Engineering');
+      cy.get('[data-cy="items[1].quantity-input"]').should('have.value', '7');
+    });
+  });
 });

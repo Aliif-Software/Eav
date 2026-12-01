@@ -1,3 +1,4 @@
+import { EngineLimit } from '../constants';
 import { formatScaled, roundDecimal, scaleDecimal } from './decimal';
 
 export const NumericMode = {
@@ -17,10 +18,10 @@ export interface NumericAdapter {
   avg(values: readonly number[]): number | null;
 }
 
-const SCALED_DECIMAL_PLACES = 6;
+const SCALED_DECIMAL_PLACES = EngineLimit.ScaledDecimalPlaces;
 const SCALE = 10 ** SCALED_DECIMAL_PLACES;
 const SCALE_BIGINT = BigInt(SCALE);
-const MAX_DECIMAL_MAGNITUDE = 1e15;
+const MAX_DECIMAL_MAGNITUDE = EngineLimit.MaxDecimalMagnitude;
 
 export class Ieee754Adapter implements NumericAdapter {
   readonly mode = NumericMode.Ieee754;

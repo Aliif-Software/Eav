@@ -9,6 +9,9 @@ export { FunctionRegistry } from './registry';
 export type { IFunctionRegistry } from './registry';
 export { allBuiltins } from './builtins';
 export { EavEngine } from './engine';
+export type { EngineOptions } from './engine';
+export { EavProtocolError } from './errors';
+export type { EngineErrorCode } from './errors';
 export {
   getNextCollectionIndex,
   listCollectionIndices,

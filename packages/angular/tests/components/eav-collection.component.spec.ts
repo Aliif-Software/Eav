@@ -111,9 +111,39 @@ describe('EavCollectionComponent', () => {
     expect(harness.component.getItemField('sku')?.ui?.label).toBe('SKU');
 
     harness.component.addItem();
-    expect(harness.component.items()).toEqual([{ engineIndex: 0 }]);
+    expect(harness.component.items().map((item) => item.engineIndex)).toEqual([0]);
     expect(harness.engineService.getValue('items[0].sku')).toBe('SKU-1');
     expect(harness.engineService.getValue('items[0].price')).toBe(10);
+
+    harness.destroy();
+  });
+
+  it('should track rows by stable keys and return an empty path for a deleted row key', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+    harness.component.addItem();
+    harness.component.addItem();
+    harness.component.addItem();
+
+    const rows = harness.component.items();
+    expect(rows.map((row) => row.key)).toEqual([
+      harness.engineService.rowKeyAt('items', 0),
+      harness.engineService.rowKeyAt('items', 1),
+      harness.engineService.rowKeyAt('items', 2),
+    ]);
+
+    const firstKey = rows[0]?.key ?? '';
+    const secondKey = rows[1]?.key ?? '';
+    const thirdKey = rows[2]?.key ?? '';
+    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('items[0].name');
+
+    harness.component.removeItem(0);
+    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
+    expect(harness.component.getRowFieldPath(secondKey, 'name')).toBe('items[1].name');
+    expect(harness.component.getRowFieldPath(thirdKey, 'name')).toBe('items[2].name');
+    expect(harness.component.items()).toEqual([
+      { engineIndex: 1, key: secondKey },
+      { engineIndex: 2, key: thirdKey },
+    ]);
 
     harness.destroy();
   });

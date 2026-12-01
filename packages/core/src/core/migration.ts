@@ -1,3 +1,5 @@
+import { ErrorCode } from '../constants';
+import { EavProtocolError } from './errors';
 import type { EavSchema, EngineValue, ExportedEngineState } from './model';
 
 export interface SchemaMigration {
@@ -49,7 +51,8 @@ export function applyMigrations(
   const migrations = isFourArg ? toVersionOrMigrations : (maybeMigrations ?? []);
 
   if (!fromVersion) {
-    throw new Error(
+    throw new EavProtocolError(
+      ErrorCode.MigrationError,
       'Cannot infer migration source version: state.schemaVersion is undefined and fromVersion was not provided',
     );
   }
@@ -63,7 +66,10 @@ export function applyMigrations(
   const byFrom = new Map<string, SchemaMigration>();
   for (const m of migrations) {
     if (byFrom.has(m.from)) {
-      throw new Error(`Duplicate migration from version "${m.from}"`);
+      throw new EavProtocolError(
+        ErrorCode.MigrationError,
+        `Duplicate migration from version "${m.from}"`,
+      );
     }
     byFrom.set(m.from, m);
   }
@@ -76,7 +82,8 @@ export function applyMigrations(
   for (let i = 0; i < guard && current !== toVersion; i++) {
     const step = byFrom.get(current);
     if (!step) {
-      throw new Error(
+      throw new EavProtocolError(
+        ErrorCode.MigrationError,
         `No migration path from "${current}" toward "${toVersion}" (missing from="${current}")`,
       );
     }
@@ -87,7 +94,10 @@ export function applyMigrations(
   }
 
   if (current !== toVersion) {
-    throw new Error(`Migration did not reach "${toVersion}" (stopped at "${current}")`);
+    throw new EavProtocolError(
+      ErrorCode.MigrationError,
+      `Migration did not reach "${toVersion}" (stopped at "${current}")`,
+    );
   }
 
   return { from: fromVersion, to: toVersion, steps, state: currentState };

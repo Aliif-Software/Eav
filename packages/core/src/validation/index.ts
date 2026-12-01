@@ -2,6 +2,7 @@ export { EavEngineWithValidation } from './engine-with-validation';
 export type {
   AsyncValidationSource,
   CustomValidatorFn,
+  FieldSlice,
   ValidationResult,
   ValidationSummary,
 } from './engine-with-validation';

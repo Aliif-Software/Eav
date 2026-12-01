@@ -64,12 +64,12 @@ an entry here, update this table first.
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
 | State import | `importEngineState()` skips rule bearing fields and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
-| Transaction rollback | `restoreStateBackup()` restores schema, compiled fields, DAG, blackboard, and validation rules. Nested `batch()` throws `Transaction already active`. | `packages/core/src/core/engine.ts` (`restoreStateBackup`), `packages/core/src/validation/engine-with-validation.ts` (`batch`) |
+| Transaction rollback | `restoreStateBackup()` restores schema, compiled fields, DAG, blackboard, pending transaction buffers, collection row keys, and validation rules. Nested `batch()` frames use per-frame savepoints; only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`restoreStateBackup`, `runTransaction`), `packages/core/src/core/transaction.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/engine-with-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys. There are no `0..length-1` holes. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
-| UI row keying | React and Angular key rows by stable engine index. The demos do not misattach state when a row is removed. | `apps/react/invoice-demo/src/components/LineItemsTable.tsx`, `packages/angular/src/components/eav-collection.component.ts` |
+| UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/eav-collection.component.ts`, `packages/react/src/use-eav-collection.ts` |
 | React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
 ## 4. Settled contracts
@@ -144,7 +144,10 @@ interface EavPlugin {
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with a non-empty `ChangeSet`. It is
   skipped on rollback or no-op transactions.
-- `runTransaction()` throws `REENTRANT_TRANSACTION` when called during `emit()`.
+- `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
+  `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
+  queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
+  exceeded.
 
 ### 4.5 Hidden fields: required `onHide`
 
@@ -204,6 +207,10 @@ interface FieldVisibilityRule {
 - `applyMigrations()` stays pure. `EngineHistory.migrate(policy)` takes one `MigrationPolicy`:
   `{ kind: MigrationPolicyKind.Clear }` or `{ kind: MigrationPolicyKind.Transform, transform }`.
   Adapters reuse the exported `MigrationPolicy` type instead of restating the union.
+- `undo()` and `redo()` reject calls inside an active batch (`EAV_UNDO_INSIDE_BATCH`,
+  `EAV_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
+  `importState()` and restore prior stacks if `importState()` throws.
+- `subscribeToCompiles()` clears history atomically when a new schema compiles.
 - `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
   from `engine.getSchemaVersion()`.
 
@@ -236,8 +243,21 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `runTransaction()` is called during `emit()`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
+| `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
+| `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
+| `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` is called while a `batch()` transaction is open. |
+| `EAV_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
+| `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
+| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()` is called while a transaction is active. |
+| `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
+| `EAV_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
+| `EAV_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
+| `EAV_DUPLICATE_FUNCTION` | A function name is registered twice. |
+| `EAV_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
+| `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
+| `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 
 ## 5. Working agreements
 

@@ -1,6 +1,12 @@
 import type { ActionCommand } from './command';
 import type { FunctionArity, FunctionCallback, IFunctionRegistryView } from './function';
-import type { ChangeSet, CompileOptions, ExportedEngineState, FieldExplanation } from './state';
+import type {
+  ChangeSet,
+  CollectionRowEntry,
+  CompileOptions,
+  ExportedEngineState,
+  FieldExplanation,
+} from './state';
 import type { EavSchema, EngineValue, IBlackboard } from './value';
 
 export interface IEavEngine {
@@ -17,10 +23,16 @@ export interface IEavEngine {
   getSchema(): EavSchema;
   getFunctionRegistry(): IFunctionRegistryView;
   isCompiled(): boolean;
+  isInTransaction(): boolean;
+  isEmitting(): boolean;
   evaluateVisibility(): Record<string, boolean>;
   isFieldVisible(path: string): boolean;
   appendItem(collectionPath: string, overrides?: Record<string, EngineValue>): ChangeSet;
   removeItem(collectionPath: string, index: number): ChangeSet;
+  removeItemByKey(collectionPath: string, rowKey: string): ChangeSet;
+  getCollectionRows(collectionPath: string): readonly CollectionRowEntry[];
+  getCollectionRowKey(collectionPath: string, index: number): string | undefined;
+  resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string;
   explain(path: string): FieldExplanation;
   exportState(): ExportedEngineState;
   importState(state: ExportedEngineState): ChangeSet;

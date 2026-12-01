@@ -22,6 +22,12 @@ export const errorStyle: CSSProperties = {
   margin: 0,
 };
 
+export const hintStyle: CSSProperties = {
+  color: 'var(--eav-color-dim)',
+  fontSize: 12,
+  margin: 0,
+};
+
 export function RequiredMark() {
   return (
     <span style={{ color: 'var(--eav-color-danger)' }} aria-hidden="true">
@@ -45,6 +51,14 @@ export function FieldLabel({ label, required }: { label?: string | undefined; re
 export function FieldError({ id, message }: { id: string; message: string }) {
   return (
     <p id={id} role="alert" style={errorStyle}>
+      {message}
+    </p>
+  );
+}
+
+export function FieldHint({ id, message }: { id: string; message: string }) {
+  return (
+    <p id={id} style={hintStyle}>
       {message}
     </p>
   );

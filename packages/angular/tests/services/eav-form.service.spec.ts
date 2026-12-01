@@ -213,6 +213,7 @@ describe('EavFormService (Angular Signal Forms)', () => {
 
     const resolvedUiSchema = scope.formService.getUiSchema();
     expect(typeof resolvedUiSchema?.fields.items?.collection?.itemSchema).toBe('object');
+    expect(scope.engineService.getUiSchema()).toBe(resolvedUiSchema);
 
     scope.engineService.appendItem('items', { description: '', qty: 0 });
 

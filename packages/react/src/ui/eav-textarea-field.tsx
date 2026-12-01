@@ -1,13 +1,15 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
 import type { FocusEventHandler } from 'react';
 
-import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
+import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
 
 export interface EavTextareaFieldProps {
   id: string;
   errorId: string;
+  hintId?: string | undefined;
   describedBy?: string | undefined;
   label?: string | undefined;
+  hint?: string | undefined;
   required: boolean;
   hasError: boolean;
   error: string | undefined;
@@ -23,8 +25,10 @@ export interface EavTextareaFieldProps {
 export function EavTextareaField({
   id,
   errorId,
+  hintId,
   describedBy,
   label,
+  hint,
   required,
   hasError,
   error,
@@ -37,8 +41,12 @@ export function EavTextareaField({
   onBlur,
 }: EavTextareaFieldProps) {
   return (
-    <label htmlFor={id} style={fieldStyle}>
-      <FieldLabel label={label} required={required} />
+    <div style={fieldStyle}>
+      {label ? (
+        <label htmlFor={id}>
+          <FieldLabel label={label} required={required} />
+        </label>
+      ) : null}
       <textarea
         id={id}
         style={inputStyle}
@@ -59,7 +67,11 @@ export function EavTextareaField({
         required={required}
         aria-required={required}
       />
-      {hasError && error ? <FieldError id={errorId} message={error} /> : null}
-    </label>
+      {hasError && error ? (
+        <FieldError id={errorId} message={error} />
+      ) : hint && hintId ? (
+        <FieldHint id={hintId} message={hint} />
+      ) : null}
+    </div>
   );
 }

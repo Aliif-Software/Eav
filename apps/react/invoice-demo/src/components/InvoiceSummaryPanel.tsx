@@ -11,7 +11,7 @@ export function InvoiceSummaryPanel({
   showDiscount: boolean;
   isFinalized: boolean;
   validationError: string | null;
-  onFinalize: () => void;
+  onFinalize: () => void | Promise<void>;
 }) {
   return (
     <div>

@@ -18,7 +18,7 @@ import { EavControlBase } from './eav-control-base';
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >
-        @for (opt of field().ui?.options || []; track opt.value) {
+        @for (opt of resolvedOptions(); track opt.value) {
           <label class="inline-flex items-center gap-2 text-sm text-foreground">
             <input
               type="radio"
@@ -38,4 +38,11 @@ export class EavRadioControlComponent extends EavControlBase {
     this.observeEngine();
     return this.formService.getStringField(this.fieldName());
   });
+
+  readonly resolvedOptions = computed(() =>
+    (this.field().ui?.options ?? []).map((opt) => ({
+      value: opt.value,
+      label: this.resolveOptionLabel(opt.value, opt.label),
+    })),
+  );
 }

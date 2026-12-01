@@ -1,4 +1,4 @@
-import { AstNodeType, ErrorCode } from '../constants';
+import { AstNodeType, EngineLimit, ErrorCode } from '../constants';
 import type {
   ASTNode,
   BinaryExpressionNode,
@@ -7,7 +7,7 @@ import type {
   ParseResult,
 } from './ast';
 
-export const MAX_EXPRESSION_DEPTH = 100;
+export const MAX_EXPRESSION_DEPTH = EngineLimit.MaxExpressionDepth;
 
 export type ParserBinaryOperator = BinaryExpressionNode['operator'];
 

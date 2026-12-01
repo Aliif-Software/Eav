@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-beta.0).
-# Prerelease versions are staged under the "next" dist-tag; stable versions under "latest".
+# Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-beta.4).
+# Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "beta"); stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
 # Publishing waits for the CI workflow on the tagged commit to finish successfully.
@@ -72,11 +72,25 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
             exit 1
           fi
-          if [[ "$version" == *-* ]]; then
-            echo "tag=next" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=latest" >> "$GITHUB_OUTPUT"
-          fi
+          dist_tag=$(node -e "
+            const pkgs = ['core', 'angular', 'react'].map(p => require('./packages/' + p + '/package.json'));
+            const versions = new Set(pkgs.map(p => p.version));
+            if (versions.size !== 1) throw new Error('Package versions are not in lockstep: ' + [...versions].join(', '));
+            const tags = new Set(pkgs.map(p => p.publishConfig?.tag ?? ''));
+            if (tags.size !== 1) throw new Error('publishConfig.tag values do not match: ' + [...tags].join(', '));
+            const configured = pkgs[0].publishConfig?.tag;
+            const v = pkgs[0].version;
+            if (v.includes('-')) {
+              const fallback = v.includes('-beta.') ? 'beta' : v.includes('-rc.') ? 'rc' : 'next';
+              const resolved = configured || fallback;
+              if (resolved === 'latest') throw new Error('Prerelease version cannot use latest dist-tag');
+              console.log(resolved);
+            } else {
+              if (configured && configured !== 'latest') throw new Error('Stable version must use latest dist-tag, got: ' + configured);
+              console.log('latest');
+            }
+          ")
+          echo "tag=$dist_tag" >> "$GITHUB_OUTPUT"
       - name: Ensure npm CLI supports trusted publishing
         run: npm install -g npm@latest
       - name: Publish packages

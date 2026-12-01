@@ -34,12 +34,19 @@ export interface IExecutionEngine {
   execute(commands: ActionCommand[]): ChangeSet;
 }
 
+/** Stable identity pairing a synthetic row key with its concrete engine index. */
+export interface CollectionRowEntry {
+  readonly key: string;
+  readonly index: number;
+}
+
 /** Serialized engine state for persistence / rehydration after compile. */
 export interface ExportedEngineState {
   version: 1;
   schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
+  rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 
 /** Diagnostic snapshot for a single field path. */

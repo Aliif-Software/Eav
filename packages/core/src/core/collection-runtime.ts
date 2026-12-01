@@ -1,4 +1,6 @@
+import { ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
+import { EavProtocolError } from './errors';
 import type {
   AppendItemCommand,
   EavField,
@@ -85,10 +87,13 @@ export function executeAppendCollectionItem(
   compileField: (path: string, field: EavField) => void,
   recomputeField: (path: string) => void,
   explicitIndex?: number,
-): void {
+): number {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
-    throw new Error(`COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`);
+    throw new EavProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
+    );
   }
 
   const nextIndex = explicitIndex ?? getNextCollectionIndex(schema, command.path);
@@ -122,17 +127,20 @@ export function executeAppendCollectionItem(
     }
   }
 
+  const pending = transactionCoordinator.getPendingChanges();
   for (const path of newPaths) {
-    const node = blackboard.get(path);
+    const node = pending.get(path) ?? blackboard.get(path);
     if (node) {
-      transactionCoordinator.stageNode(path, node);
+      transactionCoordinator.stageNode(path, node, true);
     }
   }
+
+  return nextIndex;
 }
 
 /**
- * Remove all fields for a collection item index from schema, graph, blackboard, and stage
- * deletions.
+ * Remove all fields for a collection item index from schema, graph, and stage deletions. Returns
+ * true if at least one concrete field existed and was removed.
  */
 export function executeRemoveCollectionItem(
   command: RemoveItemCommand,
@@ -141,10 +149,13 @@ export function executeRemoveCollectionItem(
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
-): void {
+): boolean {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
-    throw new Error(`COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`);
+    throw new EavProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `COMPILE_INVALID_METADATA: No collection schema defined at "${command.path}"`,
+    );
   }
 
   const index = command.index;
@@ -153,16 +164,22 @@ export function executeRemoveCollectionItem(
 
   for (const fieldName of Object.keys(itemSchema)) {
     const itemPath = `${command.path}[${index}].${fieldName}`;
+    if (!(itemPath in schema)) continue;
     removedPaths.push(itemPath);
     dependencyGraph.unregister(itemPath);
     compiledFields.delete(itemPath);
     delete schema[itemPath];
-    blackboard.delete(itemPath);
+    if (!transactionCoordinator.isActive()) {
+      blackboard.delete(itemPath);
+    }
   }
+
+  if (removedPaths.length === 0) return false;
 
   syncCollectionWildcards(schema, dependencyGraph, command.path);
 
   for (const path of removedPaths) {
     transactionCoordinator.stageDeletion(path);
   }
+  return true;
 }

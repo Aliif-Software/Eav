@@ -2,14 +2,14 @@ import {
   EavEngineService,
   EavFormComponent,
   EavFormService,
+  EavHistoryService,
   EavNodeComponent,
   provideEavForm,
 } from '@aliifsoftware/eav-angular/runtime';
-import { EngineHistory } from '@aliifsoftware/eav-core';
+import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
 import {
   ChangeDetectionStrategy,
   Component,
-  OnDestroy,
   afterNextRender,
   computed,
   inject,
@@ -51,16 +51,18 @@ import { invoiceSchema } from './invoice.schema';
           <div class="flex items-center gap-2">
             <button
               type="button"
-              [disabled]="!canUndo()"
-              (click)="undo()"
+              data-cy="undo-btn"
+              [disabled]="!history.canUndo()"
+              (click)="history.undo()"
               class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
             >
               Undo
             </button>
             <button
               type="button"
-              [disabled]="!canRedo()"
-              (click)="redo()"
+              data-cy="redo-btn"
+              [disabled]="!history.canRedo()"
+              (click)="history.redo()"
               class="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40 transition-colors"
             >
               Redo
@@ -118,18 +120,14 @@ import { invoiceSchema } from './invoice.schema';
     </eav-form>
   `,
 })
-export class InvoiceDemoComponent implements OnDestroy {
+export class InvoiceDemoComponent {
   readonly schema = invoiceSchema;
   readonly customerPaths = ['customerName', 'customerEmail', 'invoiceDate'] as const;
 
   protected readonly engineService = inject(EavEngineService);
+  protected readonly history = inject(EavHistoryService);
   private readonly formService = inject(EavFormService);
   readonly engineState = this.engineService.state;
-
-  private history: EngineHistory | null = null;
-  private unsubState: (() => void) | null = null;
-  readonly canUndo = signal(false);
-  readonly canRedo = signal(false);
 
   private readonly sampleItems = [
     { description: 'Consulting Services', quantity: 40, unitPrice: 150 },
@@ -146,47 +144,24 @@ export class InvoiceDemoComponent implements OnDestroy {
 
   constructor() {
     afterNextRender(() => {
-      const engine = this.engineService.getEngine();
-      if (!engine) return;
-      this.history = new EngineHistory(engine);
-      this.history.attach();
-      this.unsubState = this.engineService.onStateChange(() =>
-        queueMicrotask(() => this.syncHistory()),
-      );
       if (typeof window === 'undefined' || !(window as unknown as { Cypress?: unknown }).Cypress) {
         this.addSampleItems();
       }
       this.history.clear();
-      this.syncHistory();
     });
   }
 
-  private syncHistory(): void {
-    this.canUndo.set(this.history?.canUndo() ?? false);
-    this.canRedo.set(this.history?.canRedo() ?? false);
-  }
-
-  undo(): void {
-    this.history?.undo();
-    this.syncHistory();
-  }
-
-  redo(): void {
-    this.history?.redo();
-    this.syncHistory();
-  }
-
-  ngOnDestroy(): void {
-    this.unsubState?.();
-    this.unsubState = null;
-    this.history?.detach();
-    this.history = null;
-  }
-
   private addSampleItems(): void {
-    for (const item of this.sampleItems) {
-      this.engineService.appendItem('items', item);
-    }
+    this.engineService.batch((dispatch) => {
+      for (const item of this.sampleItems) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: item,
+          origin: CommandOrigin.System,
+        });
+      }
+    });
   }
 
   readonly customerName = this.engineService.selectString('customerName');
@@ -291,6 +266,7 @@ export class InvoiceDemoComponent implements OnDestroy {
     this.finalizeAttempted.set(false);
     this.historyCurrentPage.set(0);
     this.addSampleItems();
+    this.history.clear();
   }
 
   prevHistoryPage(): void {

@@ -1,46 +1,97 @@
 import { ValidationRuleName } from '@aliifsoftware/eav-core';
-import { useState } from 'react';
+import { useState, type ComponentType } from 'react';
 
 import { useEavField } from '../use-eav-field';
 import { EavCheckboxField } from './eav-checkbox-field';
 import { EavComputedField } from './eav-computed-field';
 import type { EavFieldProps, EavFieldType, EavSelectOption } from './eav-field.types';
-import { useEavFormContext } from './eav-form';
+import {
+  useEavEngineContext,
+  useEavFormContext,
+  useEavFormSubmitted,
+  useEavTextResolver,
+  type EavCustomFieldRendererProps,
+} from './eav-form';
 import { EavInputField } from './eav-input-field';
 import { EavSelectField } from './eav-select-field';
 import { EavTextareaField } from './eav-textarea-field';
 
 export type { EavFieldProps, EavFieldType, EavSelectOption } from './eav-field.types';
 
+interface EavCustomFieldBridgeProps extends Omit<EavCustomFieldRendererProps, 'engine'> {
+  CustomRenderer: ComponentType<EavCustomFieldRendererProps>;
+}
+
+/** Isolates volatile EavFormContext reads to custom renderers inside <EavForm>. */
+function EavCustomFieldBridge({ CustomRenderer, ...props }: EavCustomFieldBridgeProps) {
+  const formCtx = useEavFormContext();
+  if (!formCtx) {
+    throw new Error(
+      `EavField custom renderer at "${props.path}" requires either an engine prop or an enclosing <EavForm>.`,
+    );
+  }
+  return <CustomRenderer {...props} engine={formCtx.engine} />;
+}
+
+function normalizeUiOptions(
+  options: Array<{ label: string; value: string | number | boolean }> | undefined,
+): EavSelectOption[] | undefined {
+  if (!options) return undefined;
+  return options.map((option) => ({
+    label: option.label,
+    value: typeof option.value === 'boolean' ? String(option.value) : option.value,
+  }));
+}
+
 /**
- * Controlled field bound to an EAV engine path. Resolves engine, field type, required state and
- * pluggable renderers, then delegates to a focused input renderer.
+ * Controlled field bound to an EAV engine path. Resolves engine, field type, required state,
+ * optional localized text, and pluggable renderers, then delegates to a focused input renderer.
  */
 export function EavField({
   engine: engineProp,
   path,
   label: labelProp,
+  hint: hintProp,
   type: typeProp,
   options: optionsProp,
   rows,
+  textResolver: textResolverProp,
   showErrorsOnTouchOnly = false,
   renderer,
   id,
   onBlur,
   ...rest
 }: EavFieldProps) {
-  const formCtx = useEavFormContext();
-  const engine = engineProp ?? formCtx?.engine;
-  if (!engine) {
+  const engineCtx = useEavEngineContext();
+  const contextTextResolver = useEavTextResolver();
+  const submitted = useEavFormSubmitted();
+  const textResolver = textResolverProp ?? contextTextResolver;
+  const rawEngine = engineProp ? engineProp.engine : engineCtx?.engine;
+  const resolveUiField = engineProp ? engineProp.resolveUiField : engineCtx?.resolveUiField;
+  if (!rawEngine || !resolveUiField) {
     throw new Error(
       `EavField at "${path}" requires either an engine prop or an enclosing <EavForm>.`,
     );
   }
 
-  const uiField = engine.resolveUiField(path);
+  const uiField = resolveUiField(path);
   const type = typeProp ?? (uiField?.type as EavFieldType | undefined) ?? 'text';
-  const label = labelProp ?? uiField?.ui?.label;
-  const options = optionsProp ?? (uiField?.ui?.options as EavSelectOption[] | undefined);
+  const label =
+    labelProp ??
+    (uiField && textResolver?.label ? textResolver.label(path, uiField) : undefined) ??
+    uiField?.ui?.label;
+  const hint =
+    hintProp ??
+    (uiField && textResolver?.hint ? textResolver.hint(path, uiField) : undefined) ??
+    uiField?.ui?.hint;
+  const rawOptions = optionsProp ?? normalizeUiOptions(uiField?.ui?.options);
+  const options =
+    rawOptions && textResolver?.option
+      ? rawOptions.map((option) => ({
+          ...option,
+          label: textResolver.option!(option.value, option.label, path) ?? option.label,
+        }))
+      : rawOptions;
   const isRequired =
     uiField?.validations?.some(
       (v) =>
@@ -48,49 +99,61 @@ export function EavField({
         v.rule.trim() === ValidationRuleName.RequiredTrue,
     ) ?? false;
 
-  const field = useEavField(engine, path);
+  const field = useEavField(rawEngine, path);
   const [interacted, setInteracted] = useState(false);
   const [rawDraft, setRawDraft] = useState<string | null>(null);
 
   if (!field.visible) return null;
 
+  const resolvedError =
+    field.error && uiField && textResolver?.error
+      ? (textResolver.error(field.error, path, uiField) ?? field.error)
+      : field.error;
+
   const CustomRenderer =
     renderer ??
-    (uiField?.ui?.component ? formCtx?.renderers?.[uiField.ui.component] : undefined) ??
-    formCtx?.renderers?.[type];
+    (uiField?.ui?.component ? engineCtx?.renderers?.[uiField.ui.component] : undefined) ??
+    engineCtx?.renderers?.[type];
 
   if (CustomRenderer) {
-    return (
-      <CustomRenderer
-        path={path}
-        field={field}
-        engine={engine}
-        {...(uiField ? { uiField } : {})}
-        {...(label !== undefined ? { label } : {})}
-        type={type}
-        {...(options ? { options } : {})}
-        {...(rest.disabled !== undefined ? { disabled: rest.disabled } : {})}
-        {...(rest.readOnly !== undefined ? { readOnly: rest.readOnly } : {})}
-      />
-    );
+    const resolvedField =
+      resolvedError === field.error ? field : { ...field, error: resolvedError };
+    const customProps = {
+      path,
+      field: resolvedField,
+      ...(uiField ? { uiField } : {}),
+      ...(label !== undefined ? { label } : {}),
+      ...(hint !== undefined ? { hint } : {}),
+      type,
+      ...(options ? { options } : {}),
+      ...(rest.disabled !== undefined ? { disabled: rest.disabled } : {}),
+      ...(rest.readOnly !== undefined ? { readOnly: rest.readOnly } : {}),
+    };
+    if (engineProp) {
+      return <CustomRenderer {...customProps} engine={engineProp} />;
+    }
+    return <EavCustomFieldBridge {...customProps} CustomRenderer={CustomRenderer} />;
   }
 
   const safeId = path.replace(/[^a-zA-Z0-9_-]/g, '_');
   const inputId = id ?? `eav-field-${safeId}`;
   const errorId = `${inputId}-error`;
-  const shouldGateErrors = showErrorsOnTouchOnly && !interacted && !formCtx?.submitted;
-  const hasError = !!field.error && !shouldGateErrors;
-  const describedBy = hasError ? errorId : undefined;
+  const hintId = `${inputId}-hint`;
+  const shouldGateErrors = showErrorsOnTouchOnly && !interacted && !submitted;
+  const hasError = !!resolvedError && !shouldGateErrors;
+  const describedBy = hasError ? errorId : hint ? hintId : undefined;
   const onInteract = () => setInteracted(true);
 
   const common = {
     id: inputId,
     errorId,
+    hintId,
     describedBy,
     label,
+    hint,
     required: rest.required ?? isRequired,
     hasError,
-    error: field.error,
+    error: resolvedError,
   };
 
   if (type === 'checkbox') {

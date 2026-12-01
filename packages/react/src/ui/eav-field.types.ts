@@ -1,3 +1,4 @@
+import type { EavTextResolver } from '@aliifsoftware/eav-core';
 import type { InputHTMLAttributes, ComponentType } from 'react';
 
 import type { UseEavEngineResult } from '../use-eav-engine';
@@ -26,9 +27,12 @@ export interface EavFieldProps extends Omit<
   engine?: UseEavEngineResult;
   path: string;
   label?: string;
+  hint?: string;
   type?: EavFieldType | (string & {});
   options?: EavSelectOption[];
   rows?: number;
+  /** Optional per-field text resolver override (defaults to enclosing `<EavForm textResolver>`). */
+  textResolver?: EavTextResolver;
   /**
    * When true, only display validation errors after the user edits/blurs the field or submits
    * `<EavForm>`. Defaults to `false` when `engine` is passed directly, or `true` inside `<EavForm>`

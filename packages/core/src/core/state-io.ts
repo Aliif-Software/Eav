@@ -1,4 +1,5 @@
 import type {
+  CollectionRowEntry,
   EavField,
   EavSchema,
   EngineValue,
@@ -13,6 +14,7 @@ import type {
 export function buildExportedState(
   snapshot: Readonly<Record<string, ValueNode>>,
   schemaVersion?: string,
+  rowKeys?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
 ): ExportedEngineState {
   const values: Record<string, EngineValue> = {};
   const errors: Record<string, EvalError> = {};
@@ -26,6 +28,14 @@ export function buildExportedState(
   const state: ExportedEngineState = { version: 1, values, errors };
   if (schemaVersion !== undefined) {
     state.schemaVersion = schemaVersion;
+  }
+  if (rowKeys && Object.keys(rowKeys).length > 0) {
+    state.rowKeys = Object.fromEntries(
+      Object.entries(rowKeys).map(([path, entries]) => [
+        path,
+        entries.map((entry) => ({ key: entry.key, index: entry.index })),
+      ]),
+    );
   }
   return state;
 }
@@ -56,6 +66,18 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
     const index = parseInt(match[2]!, 10);
     if (!present.has(collectionPath)) present.set(collectionPath, new Set());
     present.get(collectionPath)!.add(index);
+  }
+  if (state.rowKeys) {
+    for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
+      if (entries.length === 0) continue;
+      if (!present.has(collectionPath)) present.set(collectionPath, new Set());
+      const bucket = present.get(collectionPath)!;
+      for (const entry of entries) {
+        if (Number.isInteger(entry.index) && entry.index >= 0) {
+          bucket.add(entry.index);
+        }
+      }
+    }
   }
   return present;
 }

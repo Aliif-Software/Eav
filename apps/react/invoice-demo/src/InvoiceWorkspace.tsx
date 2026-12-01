@@ -1,6 +1,6 @@
-import { EngineHistory } from '@aliifsoftware/eav-core';
-import { EavCollection, EavField, type UseEavEngineResult } from '@aliifsoftware/eav-react';
-import { useEffect, useRef, useState } from 'react';
+import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
+import { EavField, useEavHistory, type UseEavEngineResult } from '@aliifsoftware/eav-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
@@ -9,7 +9,7 @@ import { LineItemsTable } from './components/LineItemsTable';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
 
 export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
-  const historyRef = useRef<EngineHistory | null>(null);
+  const history = useEavHistory(eav.engine);
   const seededRef = useRef(false);
   const nextIdRef = useRef(1);
 
@@ -18,21 +18,26 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
   const [finalizedInvoices, setFinalizedInvoices] = useState<FinalizedInvoice[]>([]);
   const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
 
-  if (!historyRef.current && eav.compiled) {
-    const history = new EngineHistory(eav.engine);
-    history.attach();
-    historyRef.current = history;
-  }
+  const seedSampleItems = useCallback(() => {
+    eav.batch((dispatch) => {
+      for (const item of sampleItems) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: item,
+          origin: CommandOrigin.System,
+        });
+      }
+    });
+    history.clear();
+  }, [eav.batch, history.clear]);
 
   useEffect(() => {
     if (!seededRef.current && eav.compiled) {
       seededRef.current = true;
-      for (const item of sampleItems) {
-        eav.appendItem('items', item);
-      }
-      historyRef.current?.clear();
+      seedSampleItems();
     }
-  }, [eav]);
+  }, [eav.compiled, seedSampleItems]);
 
   const values: InvoiceSummary = {
     customerName: String(eav.getValue('customerName') ?? ''),
@@ -55,26 +60,28 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
   const discountVisible = eav.visibility['discountRate'] !== false;
   const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
 
-  const clearAllItems = () => {
-    const indices = Object.keys(eav.snapshot)
-      .filter((key) => key.startsWith('items['))
-      .map((key) => {
-        const match = key.match(/items\[(\d+)\]/);
-        return match ? parseInt(match[1]!, 10) : -1;
-      })
-      .filter((idx) => idx >= 0);
+  const clearAllItems = useCallback(() => {
+    const descending = [...eav.engine.getCollectionRows('items')]
+      .map((row) => row.index)
+      .sort((a, b) => b - a);
+    if (descending.length === 0) return;
+    eav.batch((dispatch) => {
+      for (const index of descending) {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'items',
+          index,
+          origin: CommandOrigin.User,
+        });
+      }
+    });
+  }, [eav.batch, eav.engine]);
 
-    for (const index of Array.from(new Set(indices)).sort((a, b) => b - a)) {
-      eav.removeItem('items', index);
-    }
-  };
-
-  const finalize = () => {
-    const invalid = eav.validations.filter((v) => !v.valid);
-    if (invalid.length > 0) {
-      setValidationError(
-        invalid[0]?.errors[0]?.message ?? 'Please fix the highlighted errors before finalizing.',
-      );
+  const finalize = async () => {
+    const validationSummary = await eav.engine.getValidationSummary();
+    if (!validationSummary.valid) {
+      const firstError = Object.values(validationSummary.errorsByPath)[0]?.[0];
+      setValidationError(firstError ?? 'Please fix the highlighted errors before finalizing.');
       return;
     }
     setValidationError(null);
@@ -94,10 +101,7 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
     setIsFinalized(false);
     setSnapshot(null);
     setValidationError(null);
-    for (const item of sampleItems) {
-      eav.appendItem('items', item);
-    }
-    historyRef.current?.clear();
+    seedSampleItems();
   };
 
   return (
@@ -117,16 +121,16 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={!historyRef.current?.canUndo()}
-              onClick={() => historyRef.current?.undo()}
+              disabled={!history.canUndo}
+              onClick={() => history.undo()}
               className="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40"
             >
               Undo
             </button>
             <button
               type="button"
-              disabled={!historyRef.current?.canRedo()}
-              onClick={() => historyRef.current?.redo()}
+              disabled={!history.canRedo}
+              onClick={() => history.redo()}
               className="h-8 px-3 text-xs font-medium border border-line rounded-md bg-surface text-foreground disabled:opacity-40"
             >
               Redo
@@ -159,9 +163,7 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
                 </section>
               ) : null}
 
-              <EavCollection path="items">
-                {(api) => <LineItemsTable {...api} getValue={eav.getValue} />}
-              </EavCollection>
+              <LineItemsTable engine={eav.engine} onClearAll={clearAllItems} />
             </>
           ) : null}
 

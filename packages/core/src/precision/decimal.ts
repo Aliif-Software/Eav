@@ -1,4 +1,6 @@
-const MAX_ROUND_DIGITS = 15;
+import { EngineLimit } from '../constants';
+
+const MAX_ROUND_DIGITS = EngineLimit.MaxRoundDigits;
 const DIGIT_FIVE = 53;
 
 interface ParsedDecimal {

@@ -1,12 +1,14 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
 
-import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
+import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
 
 export interface EavComputedFieldProps {
   id: string;
   errorId: string;
+  hintId?: string | undefined;
   describedBy?: string | undefined;
   label?: string | undefined;
+  hint?: string | undefined;
   required: boolean;
   hasError: boolean;
   error: string | undefined;
@@ -17,8 +19,10 @@ export interface EavComputedFieldProps {
 export function EavComputedField({
   id,
   errorId,
+  hintId,
   describedBy,
   label,
+  hint,
   required,
   hasError,
   error,
@@ -37,7 +41,11 @@ export function EavComputedField({
       >
         {value === null || value === undefined ? '' : String(value)}
       </output>
-      {hasError && error ? <FieldError id={errorId} message={error} /> : null}
+      {hasError && error ? (
+        <FieldError id={errorId} message={error} />
+      ) : hint && hintId ? (
+        <FieldHint id={hintId} message={hint} />
+      ) : null}
     </div>
   );
 }

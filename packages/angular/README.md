@@ -16,7 +16,7 @@ pnpm add @aliifsoftware/eav-angular @aliifsoftware/eav-core
 | Import | Description |
 |--------|-------------|
 | `@aliifsoftware/eav-angular` | `SchemaTransform` and `NgEavSchema` types |
-| `@aliifsoftware/eav-angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
+| `@aliifsoftware/eav-angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavEngine()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavTextResolver()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
 
 ## Automatic & Custom Layout Rendering
 
@@ -62,13 +62,34 @@ export class PricePageComponent {
 ```typescript
 readonly subtotal = this.engineService.selectNumber('subtotal');
 readonly customer = this.engineService.selectString('customerName');
+readonly taxable = this.engineService.selectBoolean('isTaxable');
 readonly discount = this.engineService.selectValue('discountAmount');
+readonly amountSlice = this.engineService.selectFieldSlice('amount');
 readonly items = computed(() => this.engineService.collectionIndices('items'));
+readonly rowKeys = this.engineService.collectionRowKeys('items');
 
 this.engineService.clearCollection('items');
 ```
 
-`selectValue`, `selectNumber`, and `selectString` accept a path string, a `Signal<string>`, or a lazy getter `() => string`. Use `onStateChange(fn)` for lightweight imperative notifications (returns an unsubscribe function).
+`selectValue`, `selectNumber`, `selectString`, `selectBoolean`, and `selectFieldSlice` accept a path string, a `Signal<string>`, or a lazy getter `() => string`. `selectFieldSlice()` returns a cached `FieldSlice` with `Object.is` equality so unrelated field edits or async validations trigger zero downstream recomputations. When compiled from an `AuthoringSchema`, `getUiSchema()` and `resolveUiField(path)` expose the resolved authoring metadata directly on `EavEngineService`, and `getValidationResults()` / `getValidationSummary()` surface merged sync and async validations. Use `onStateChange(fn)` for lightweight imperative notifications (returns an unsubscribe function). `collectionRowKeys()` returns core-managed stable keys in ascending concrete index order with structural equality so unrelated edits do not trigger downstream recomputation; `rowKeyAt()` resolves a concrete engine index to its key; `fieldPathForRowKey()` returns a sparse-index-safe field path or an empty string for a deleted row; `removeByKey()` removes a row without tracking raw numeric indices. Core preserves exact row keys across rollback, undo, redo, and `importState()`.
+
+## Domain Extensions & Reactive i18n
+
+Register custom functions, validators, plugins, and an optional initial `EavSchema` or `AuthoringSchema` declaratively through composable DI multi-providers so extensions are registered before `compile()` freezes the function registry:
+
+```typescript
+@Component({
+  providers: [
+    ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    provideEavFunctions(domainFunctions),
+    provideEavValidators(domainValidators),
+    provideEavPlugins(domainPlugins),
+    provideEavTextResolver(AppI18nService),
+  ],
+})
+```
+
+`provideEavTextResolver()` binds `EAV_TEXT_RESOLVER` to a plain object (`useValue`) or an injectable signal-backed service (`useExisting`) so built-in `<eav-field-shell>`, `<eav-field>`, `<eav-select-control>`, `<eav-radio-control>`, and `<eav-checkbox-control>` components resolve labels, hints, validation messages, and option labels reactively when locale signals change.
 
 Visibility rules require an explicit `onHide` policy. Hidden paths are skipped by validation in both Core and the Signal Forms adapter. Use `requiredTrue` for consent checkboxes because `required` accepts `false`.
 

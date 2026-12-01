@@ -544,9 +544,8 @@ describe('AsyncValidationService', () => {
     });
   });
 
-  describe('race-safe dispatch', () => {
-    it('should cancel validation on dispatch', async () => {
-      // Setup engine with a simple schema
+  describe('automatic race safety on dispatch', () => {
+    it('should automatically cancel in-flight validation on direct dispatch', async () => {
       engine.compile({
         Price: { value: 100 },
       });
@@ -567,16 +566,13 @@ describe('AsyncValidationService', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(validationStarted).toBe(true);
 
-      // Dispatch should cancel validation
-      const raceSafeDispatch = asyncService.createRaceSafeDispatch((cmd) => engine.dispatch(cmd));
-
-      await raceSafeDispatch({
+      // Direct engine.dispatch automatically invalidates and cancels the in-flight check
+      engine.dispatch({
         path: 'Price',
         type: CommandType.SetValue,
         payload: 50,
       } as SetValueCommand);
 
-      // Validation should have been cancelled
       expect(asyncService['pendingValidations'].has('Price')).toBe(false);
     });
   });
