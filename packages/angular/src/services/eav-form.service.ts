@@ -1,5 +1,6 @@
 import { CommandType } from '@aliifsoftware/eav-core';
 import {
+  DestroyRef,
   Injectable,
   Injector,
   OnDestroy,
@@ -32,6 +33,7 @@ import {
   SchemaTransform,
   SchemaTransformOptions,
 } from '../schema-transform';
+import { tryInjectOptional } from '../try-inject';
 import { EavEngineService } from './eav-engine.service';
 import { createFallbackInjector } from './eav-form-injector';
 import { EavFormModelBuilder, toNumberOrNull } from './eav-form-model';
@@ -43,7 +45,7 @@ import type {
   EavSignalField,
   EavSignalForm,
 } from './eav-form.types';
-import { EavHistoryService } from './eav-history.service';
+import { provideEavHistory } from './eav-history.service';
 
 export type {
   EavFormModel,
@@ -61,7 +63,17 @@ const READONLY_DISABLED_TYPES = new Set<string>([
 
 /** Form-scoped providers. Provide on the host component that declares `<eav-form>`. */
 export function provideEavForm(): Provider[] {
-  return [EavEngineService, EavFormService, EavHistoryService];
+  return [
+    {
+      provide: EavEngineService,
+      useFactory: () => new EavEngineService(),
+    },
+    {
+      provide: EavFormService,
+      useFactory: () => new EavFormService(),
+    },
+    provideEavHistory(),
+  ];
 }
 
 /**
@@ -74,6 +86,7 @@ export function provideEavForm(): Provider[] {
 export class EavFormService implements OnDestroy {
   private readonly engineService = inject(EavEngineService);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = tryInjectOptional(DestroyRef);
   private readonly model = new EavFormModelBuilder({
     getSchema: () => this.engineService.getSchema(),
     getValue: (path) => this.engineService.getValue(path),
@@ -103,6 +116,10 @@ export class EavFormService implements OnDestroy {
   private transformOptions: SchemaTransformOptions = {};
   private unsubState: (() => void) | null = null;
   private readonly destroyCallbacks: Array<() => void> = [];
+
+  constructor() {
+    this.destroyRef?.onDestroy(() => this.ngOnDestroy());
+  }
 
   /** Computed signal of the current Signal Form model values. */
   public readonly value = computed<EavFormModel>(() => this.modelSignal());

@@ -252,12 +252,12 @@ The decimal adapter keeps six decimal places in `BigInt` intermediates and rejec
 
 ## `@aliifsoftware/eav-angular`
 
-Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`).
+Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree`, `FormRoot`, `FormField`). Published with Angular partial Ivy compilation (`ngc` `compilationMode: "partial"`) for AOT consumers while keeping the root (`.`) and `./schema-transform` entrypoints free of `@angular/*` runtime imports.
 
 ### Entrypoints
 
 - `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -323,16 +323,17 @@ class EavFormService {
 
 ### `EavHistoryService`
 
-`EavHistoryService` is form scoped through `provideEavForm()`. It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled. It can also be constructed outside an injection context with `new EavHistoryService(engineService)`. In both cases it listens for compile and state changes at construction time, so it attaches as soon as `compile()` runs without an explicit `attach()` call. Core preserves exact collection row keys across `undo()`, `redo()`, and `importState()`.
+`EavHistoryService` is form scoped through `provideEavForm()` or `provideEavHistory()` (for headless `provideEavEngine()` setups). It wraps `EngineHistory` with `attach`, `canUndo`, `canRedo`, `undo`, `redo`, `clear`, `depth`, and `migrate`. It reattaches when the form engine is recompiled. It can also be constructed outside an injection context with `new EavHistoryService(engineService)`. In both cases it listens for compile and state changes at construction time, so it attaches as soon as `compile()` runs without an explicit `attach()` call. Core preserves exact collection row keys across `undo()`, `redo()`, `applyMigrations()`, and `importState()`.
 
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
-Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` for custom design-system UIs. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
+Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
 
 ```typescript
 @Component({
   providers: [
     ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    provideEavHistory(),
     provideEavFunctions(domainFunctions),
     provideEavValidators(domainValidators),
     provideEavPlugins(domainPlugins),

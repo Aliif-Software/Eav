@@ -129,7 +129,7 @@ export function App() {
           <span className="text-xs text-muted">
             Built with EAV React &middot; {new Date().getFullYear()} &middot; MIT License
           </span>
-          <span className="text-xs font-mono text-muted">v0.1.0-beta.4</span>
+          <span className="text-xs font-mono text-muted">v0.1.0-beta.5</span>
         </div>
       </footer>
     </div>

@@ -173,6 +173,9 @@ importers:
       '@angular/compiler':
         specifier: ^22.3.0
         version: 22.3.0
+      '@angular/compiler-cli':
+        specifier: ^22.3.0
+        version: 22.3.0(@angular/compiler@22.3.0)(typescript@6.0.3)
       '@angular/core':
         specifier: ^22.3.0
         version: 22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)

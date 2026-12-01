@@ -1,7 +1,10 @@
 import '@angular/compiler';
+import { DestroyRef, createEnvironmentInjector } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NgEavSchema } from '../../src/schema-transform';
+import { EavEngineService } from '../../src/services/eav-engine.service';
+import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 import { createFormScope } from '../helpers/form-scope';
 
 describe('EavFormService (Angular Signal Forms)', () => {
@@ -351,5 +354,76 @@ describe('EavFormService (Angular Signal Forms)', () => {
 
     scopeA.destroy();
     scopeB.destroy();
+  });
+
+  it('should populate engineService.getUiSchema() and resolveUiField() after formService.createForm()', () => {
+    const scope = createFormScope();
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        customerName: { type: 'text', value: 'Acme', ui: { label: 'Customer Name' } },
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '1.0',
+              fields: {
+                description: { type: 'text', value: '', ui: { label: 'Line Item' } },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    scope.formService.createForm(schema);
+
+    expect(scope.engineService.getUiSchema()).toBeDefined();
+    expect(scope.engineService.getUiSchema()).toBe(scope.formService.getUiSchema());
+    expect(scope.engineService.resolveUiField('customerName')?.ui?.label).toBe('Customer Name');
+    expect(scope.engineService.resolveUiField('items[0].description')?.ui?.label).toBe('Line Item');
+
+    scope.destroy();
+  });
+
+  it('should register DestroyRef teardown when created through provideEavForm() factory providers', () => {
+    const injector = createEnvironmentInjector(provideEavForm(), null as never);
+    const destroyRef = injector.get(DestroyRef);
+    const registeredCallbacks: Array<() => void> = [];
+    const origOnDestroy = destroyRef.onDestroy.bind(destroyRef);
+    vi.spyOn(destroyRef, 'onDestroy').mockImplementation((cb) => {
+      registeredCallbacks.push(cb);
+      return origOnDestroy(cb);
+    });
+
+    try {
+      const engineService = injector.get(EavEngineService);
+      const countBeforeForm = registeredCallbacks.length;
+      const formService = injector.get(EavFormService);
+      expect(registeredCallbacks.length).toBe(countBeforeForm + 1);
+
+      const formDestroyCallback = registeredCallbacks.at(-1);
+      expect(formDestroyCallback).toBeDefined();
+
+      formService.createForm({
+        version: '1.0',
+        fields: {
+          customerName: { type: 'text', value: 'Acme' },
+        },
+      });
+      expect(formService.value()['customerName']).toBe('Acme');
+
+      // Invoke only the DestroyRef callback registered by EavFormService (simulating component NodeInjector teardown)
+      formDestroyCallback?.();
+
+      // Engine updates after DestroyRef teardown must no longer sync into the destroyed form service
+      engineService.setValue('customerName', 'Updated After Destroy');
+      expect(formService.value()['customerName']).toBe('Acme');
+
+      // Calling ngOnDestroy again stays idempotent
+      expect(() => formService.ngOnDestroy()).not.toThrow();
+    } finally {
+      injector.destroy();
+    }
   });
 });

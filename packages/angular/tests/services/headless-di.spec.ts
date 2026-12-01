@@ -1,8 +1,18 @@
 import '@angular/compiler';
-import { InjectionToken, createEnvironmentInjector, runInInjectionContext } from '@angular/core';
+import {
+  InjectionToken,
+  Type,
+  createEnvironmentInjector,
+  runInInjectionContext,
+} from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
 import { EavEngineService } from '../../src/services/eav-engine.service';
+import {
+  EavFieldRegistryService,
+  provideEavFieldRenderers,
+} from '../../src/services/eav-field-registry.service';
+import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 import { EavHistoryService } from '../../src/services/eav-history.service';
 import { tryInjectOptional } from '../../src/try-inject';
 
@@ -59,5 +69,44 @@ describe('headless Angular DI safety', () => {
 
     history.ngOnDestroy();
     engineService.ngOnDestroy();
+  });
+
+  it('resolves provideEavForm() and provideEavFieldRenderers() via factory providers in EnvironmentInjector', () => {
+    class CustomRenderer {}
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavForm(),
+        ...provideEavFieldRenderers({
+          custom: CustomRenderer as Type<unknown>,
+        }),
+      ],
+      null as never,
+    );
+
+    try {
+      const engine = injector.get(EavEngineService);
+      const form = injector.get(EavFormService);
+      const history = injector.get(EavHistoryService);
+      const registry = injector.get(EavFieldRegistryService);
+
+      form.createForm({
+        version: '1.0',
+        fields: {
+          amount: { type: 'number', value: 10 },
+        },
+      });
+      engine.setValue('amount', 25);
+
+      expect(engine.getValue('amount')).toBe(25);
+      expect(history.canUndo()).toBe(true);
+      expect(registry.get('custom')).toBe(CustomRenderer);
+
+      // Direct construction outside DI falls back to built-in renderers without NG0203
+      const headlessRegistry = new EavFieldRegistryService();
+      expect(headlessRegistry.has('text')).toBe(true);
+      expect(headlessRegistry.has('custom')).toBe(false);
+    } finally {
+      injector.destroy();
+    }
   });
 });

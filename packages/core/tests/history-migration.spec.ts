@@ -275,6 +275,122 @@ describe('applyMigrations', () => {
     engine.destroy();
   });
 
+  it('preserves and deep-clones rowKeys on same-version applyMigrations()', () => {
+    const originalEntries = [
+      { key: 'items#0', index: 0 },
+      { key: 'items#2', index: 2 },
+    ];
+    const snapshot = {
+      version: 1 as const,
+      schemaVersion: '1.2.0',
+      values: { 'items[0].name': 'Gold', 'items[2].name': 'Cash' },
+      errors: {},
+      rowKeys: { items: originalEntries },
+    };
+
+    const result = applyMigrations(snapshot, {}, '1.2.0', []);
+    expect(result.steps).toEqual([]);
+    expect(result.state.rowKeys).toEqual({
+      items: [
+        { key: 'items#0', index: 0 },
+        { key: 'items#2', index: 2 },
+      ],
+    });
+    expect(result.state.rowKeys).not.toBe(snapshot.rowKeys);
+    expect(result.state.rowKeys?.['items']).not.toBe(originalEntries);
+
+    const mutableEntries = result.state.rowKeys?.['items'] as Array<{ key: string; index: number }>;
+    const firstEntry = mutableEntries[0];
+    expect(firstEntry).toBeDefined();
+    if (firstEntry) {
+      firstEntry.key = 'mutated';
+    }
+    mutableEntries.push({ key: 'items#9', index: 9 });
+
+    expect(snapshot.rowKeys.items).toEqual([
+      { key: 'items#0', index: 0 },
+      { key: 'items#2', index: 2 },
+    ]);
+  });
+
+  it('preserves sparse rowKeys through multi-step renamePath() and ensureDefault() into importState()', () => {
+    const v1Schema = {
+      oldTitle: { value: 'Draft' },
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    };
+    const v1Engine = new EavEngine();
+    v1Engine.compile(v1Schema, { schemaVersion: '1.0' });
+    v1Engine.appendItem('items', { name: 'First' });
+    v1Engine.appendItem('items', { name: 'Second' });
+    v1Engine.appendItem('items', { name: 'Third' });
+    v1Engine.removeItem('items', 1);
+
+    const exported = v1Engine.exportState();
+    const expectedRows = v1Engine.getCollectionRows('items');
+    expect(expectedRows).toHaveLength(2);
+    expect(expectedRows.map((row) => row.index)).toEqual([0, 2]);
+    v1Engine.destroy();
+
+    const v2Schema = {
+      title: { value: '' },
+      currency: { value: 'USD' },
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    };
+
+    const migrated = applyMigrations(exported, v2Schema, '2.0', [
+      {
+        from: '1.0',
+        to: '1.1',
+        migrate: (s) => renamePath(s, 'oldTitle', 'title'),
+      },
+      {
+        from: '1.1',
+        to: '2.0',
+        migrate: (s) => ensureDefault(s, 'currency', 'USD'),
+      },
+    ]);
+
+    expect(migrated.steps).toEqual(['1.0→1.1', '1.1→2.0']);
+    expect(migrated.state.rowKeys?.['items']).toEqual(expectedRows);
+
+    const v2Engine = new EavEngine();
+    v2Engine.compile(v2Schema, { schemaVersion: '2.0' });
+    v2Engine.importState(migrated.state);
+
+    expect(v2Engine.getBlackboard().get('title')).toMatchObject({ kind: 'value', value: 'Draft' });
+    expect(v2Engine.getBlackboard().get('currency')).toMatchObject({ kind: 'value', value: 'USD' });
+    expect(v2Engine.getCollectionRows('items')).toEqual(expectedRows);
+    expect(v2Engine.getBlackboard().get('items[0].name')).toMatchObject({
+      kind: 'value',
+      value: 'First',
+    });
+    expect(v2Engine.getBlackboard().get('items[2].name')).toMatchObject({
+      kind: 'value',
+      value: 'Third',
+    });
+    v2Engine.destroy();
+  });
+
+  it('moves the collection rowKeys bucket when renamePath() renames a collection root', () => {
+    const initial = {
+      version: 1 as const,
+      schemaVersion: '1.0',
+      values: { 'oldItems[0].name': 'Alpha', 'other[0].name': 'Beta' },
+      errors: {},
+      rowKeys: {
+        oldItems: [{ key: 'oldItems#0', index: 0 }],
+        other: [{ key: 'other#0', index: 0 }],
+      },
+    };
+
+    const renamed = renamePath(initial, 'oldItems', 'newItems');
+    expect(renamed.rowKeys?.['oldItems']).toBeUndefined();
+    expect(renamed.rowKeys?.['newItems']).toEqual([{ key: 'oldItems#0', index: 0 }]);
+    expect(renamed.rowKeys?.['other']).toEqual([{ key: 'other#0', index: 0 }]);
+    // Input snapshot remains untouched
+    expect(initial.rowKeys.oldItems).toEqual([{ key: 'oldItems#0', index: 0 }]);
+  });
+
   it('invokes EavPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
     const engine = new EavEngine();
     const events: string[] = [];

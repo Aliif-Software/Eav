@@ -25,6 +25,7 @@ import {
   provideEavPlugins,
   provideEavValidators,
 } from '../../src/services/eav-engine.service';
+import { EavHistoryService, provideEavHistory } from '../../src/services/eav-history.service';
 
 describe('EavEngineService', () => {
   let service: EavEngineService;
@@ -353,10 +354,13 @@ describe('EavEngineService', () => {
     expect(calls).toBe(2);
   });
 
-  it('should return provider definitions from provideEavEngine and auto-compile via EAV_SCHEMA', () => {
+  it('should return factory provider definitions from provideEavEngine and auto-compile via EAV_SCHEMA', () => {
     const schema: EavSchema = { x: { value: 42 }, doubled: { rule: 'x * 2' } };
     const providers = provideEavEngine(schema);
-    expect(providers).toContain(EavEngineService);
+    expect(providers).toContainEqual({
+      provide: EavEngineService,
+      useFactory: expect.any(Function),
+    });
     expect(providers).toContainEqual({ provide: EAV_SCHEMA, useValue: schema });
 
     const injector = createEnvironmentInjector(providers, null as never);
@@ -365,6 +369,55 @@ describe('EavEngineService', () => {
       expect(provided.isCompiled()).toBe(true);
       expect(provided.getValue('x')).toBe(42);
       expect(provided.getValue('doubled')).toBe(84);
+    } finally {
+      injector.destroy();
+    }
+  });
+
+  it('should compose provideEavHistory() with provideEavEngine() and provideEavFunctions()', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0.0',
+      fields: {
+        base: { type: 'number', value: 100 },
+        zakat: { type: 'computed', rule: 'DOMAIN_RATE(base)' },
+      },
+    };
+
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(schema),
+        provideEavFunctions([
+          {
+            name: 'DOMAIN_RATE',
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([amount]) => Number(amount) * 0.025,
+          },
+        ]),
+        provideEavHistory(),
+      ],
+      null as never,
+    );
+
+    try {
+      const engine = injector.get(EavEngineService);
+      const history = injector.get(EavHistoryService);
+
+      expect(engine.getValue('zakat')).toBe(2.5);
+      expect(history.canUndo()).toBe(false);
+
+      engine.setValue('base', 400);
+      expect(engine.getValue('zakat')).toBe(10);
+      expect(history.canUndo()).toBe(true);
+      expect(history.canRedo()).toBe(false);
+
+      expect(history.undo()).toBe(true);
+      expect(engine.getValue('base')).toBe(100);
+      expect(engine.getValue('zakat')).toBe(2.5);
+      expect(history.canRedo()).toBe(true);
+
+      expect(history.redo()).toBe(true);
+      expect(engine.getValue('base')).toBe(400);
+      expect(engine.getValue('zakat')).toBe(10);
     } finally {
       injector.destroy();
     }

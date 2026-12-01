@@ -11,7 +11,7 @@ export {
   provideEavValidators,
 } from './eav-engine.service';
 export type { EavFunctionRegistration, EavPathSource } from './eav-engine.service';
-export { EavHistoryService } from './eav-history.service';
+export { EavHistoryService, provideEavHistory } from './eav-history.service';
 export { EavFormService, provideEavForm } from './eav-form.service';
 export {
   EavFieldRegistryService,

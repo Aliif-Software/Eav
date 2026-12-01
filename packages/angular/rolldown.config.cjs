@@ -1,9 +1,9 @@
 /** @type {import('rolldown').Config} */
 module.exports = {
   input: {
-    index: 'src/index.ts',
-    runtime: 'src/runtime.ts',
-    'schema-transform': 'src/schema-transform.ts',
+    index: './.ngc-out/index.js',
+    runtime: './.ngc-out/runtime.js',
+    'schema-transform': './.ngc-out/schema-transform.js',
   },
   treeshake: true,
   output: [

@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-angular",
-	"version": "0.1.0-beta.4",
+	"version": "0.1.0-beta.5",
 	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
 	"sideEffects": false,
 	"main": "./dist/index.js",
@@ -28,8 +28,8 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json",
-		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
+		"build": "node -e \"const fs=require('node:fs');fs.rmSync('dist',{recursive:true,force:true});fs.rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && rolldown -c rolldown.config.cjs && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
+		"build:types": "node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\" && ngc -p tsconfig.build.json && node -e \"require('node:fs').rmSync('.ngc-out',{recursive:true,force:true})\"",
 		"test": "vitest run --config vitest.config.mts",
 		"test:watch": "vitest --config vitest.config.mts",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
@@ -74,6 +74,7 @@
 	"devDependencies": {
 		"@angular/common": "^22.3.0",
 		"@angular/compiler": "^22.3.0",
+		"@angular/compiler-cli": "^22.3.0",
 		"@angular/core": "^22.3.0",
 		"@angular/forms": "^22.3.0",
 		"@angular/platform-browser": "^22.3.0",

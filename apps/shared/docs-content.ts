@@ -536,14 +536,15 @@ yarn add @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta`,
       {
         title: 'Provide the form',
         paragraphs: [
-          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, EavHistoryService, and field registry. Put it in the providers of the component that declares <eav-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideEavEngine(schema, options) binds EAV_SCHEMA (accepting either EavSchema or AuthoringSchema) and EAV_COMPILE_OPTIONS so EavEngineService compiles automatically on construction.',
-          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideEavFunctions, provideEavValidators, provideEavPlugins). EavEngineService applies them before compile() freezes the function registry. Add provideEavTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components.',
+          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, and EavHistoryService. Put it in the providers of the component that declares <eav-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideEavEngine(schema, options) binds EAV_SCHEMA (accepting either EavSchema or AuthoringSchema) and EAV_COMPILE_OPTIONS so EavEngineService compiles automatically on construction, and provideEavHistory() adds form-scoped undo and redo.',
+          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideEavFunctions, provideEavValidators, provideEavPlugins). EavEngineService applies them before compile() freezes the function registry. Add provideEavTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
 import {
   provideEavEngine,
   provideEavForm,
   provideEavFunctions,
+  provideEavHistory,
   provideEavPlugins,
   provideEavTextResolver,
   provideEavValidators,
@@ -567,6 +568,7 @@ export class OrderFormComponent {
 // Headless provider alternative (auto-compiles EavSchema or AuthoringSchema):
 // providers: [
 //   ...provideEavEngine(orderSchema, { schemaVersion: '1.2.0' }),
+//   provideEavHistory(),
 //   provideEavFunctions(domainFunctions),
 // ]`,
       },
@@ -619,8 +621,8 @@ removeRow(rowKey: string): void {
       {
         title: 'History',
         paragraphs: [
-          'EavHistoryService wraps core EngineHistory with reactive computed() signals (canUndo, canRedo, depth) and automatic DestroyRef cleanup. It is registered by provideEavForm(), listens for compile and state events at construction time, and reattaches automatically when the schema recompiles.',
-          'Outside an Angular injection context, instantiate it headlessly with new EavHistoryService(engineService). Exact collection row keys are restored across undo and redo.',
+          'EavHistoryService wraps core EngineHistory with reactive computed() signals (canUndo, canRedo, depth) and automatic DestroyRef cleanup. It is registered by provideEavForm() or standalone provideEavHistory(), listens for compile and state events at construction time, and reattaches automatically when the schema recompiles.',
+          'Outside an Angular injection context, instantiate it headlessly with new EavHistoryService(engineService). Exact collection row keys are restored across undo, redo, applyMigrations(), and importState().',
         ],
         code: `import { inject } from '@angular/core';
 import { EavHistoryService } from '@aliifsoftware/eav-angular/runtime';
@@ -661,8 +663,8 @@ export class OrderFormComponent {}`,
       {
         title: 'Entry points',
         bullets: [
-          '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports.',
-          '@aliifsoftware/eav-angular/runtime: EavEngineService, EavFormService, EavHistoryService, EavFieldRegistryService, EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavEngine(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), provideEavForm(), provideEavFieldRenderers(), components, and directives.',
+          '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports (zero @angular/* runtime imports).',
+          '@aliifsoftware/eav-angular/runtime: partial Ivy AOT compiled EavEngineService, EavFormService, EavHistoryService, EavFieldRegistryService, EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavEngine(), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), provideEavForm(), provideEavFieldRenderers(), components, and directives.',
           '@aliifsoftware/eav-angular/schema-transform: the transform entry point on its own.',
         ],
       },
@@ -841,7 +843,7 @@ const history = useEavHistory(eav.engine);
           'Services: EavEngineService, EavFormService, EavHistoryService (supports headless new EavHistoryService(engineService)), EavFieldRegistryService.',
           'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), getValidationResults(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: EavFormComponent, EavNodeComponent, EavFieldComponent, EavFieldShellComponent, EavCollectionComponent, EavVisibilityDirective.',
-          'Providers and tokens: provideEavForm(), provideEavEngine(schema, options), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavFieldRenderers().',
+          'Providers and tokens: provideEavForm(), provideEavEngine(schema, options), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavFieldRenderers().',
         ],
       },
       {

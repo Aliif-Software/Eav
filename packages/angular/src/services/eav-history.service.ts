@@ -3,7 +3,15 @@ import {
   type EavEngineWithValidation,
   type MigrationPolicy,
 } from '@aliifsoftware/eav-core';
-import { DestroyRef, Injectable, OnDestroy, Optional, computed, signal } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  OnDestroy,
+  Optional,
+  Provider,
+  computed,
+  signal,
+} from '@angular/core';
 
 import { tryInjectOptional } from '../try-inject';
 import { EavEngineService } from './eav-engine.service';
@@ -120,4 +128,12 @@ export class EavHistoryService implements OnDestroy {
       depth: snapshot?.depth ?? { undo: 0, redo: 0 },
     });
   }
+}
+
+/** Provider for a form-scoped `EavHistoryService` bound to the host's `EavEngineService`. */
+export function provideEavHistory(): Provider {
+  return {
+    provide: EavHistoryService,
+    useFactory: () => new EavHistoryService(),
+  };
 }

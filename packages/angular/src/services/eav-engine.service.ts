@@ -536,7 +536,10 @@ export function provideEavEngine(
   options?: CompileOptions & SchemaTransformOptions,
 ): Provider[] {
   const providers: Provider[] = [
-    EavEngineService,
+    {
+      provide: EavEngineService,
+      useFactory: () => new EavEngineService(),
+    },
     {
       provide: EAV_SCHEMA,
       useValue: schema ?? null,

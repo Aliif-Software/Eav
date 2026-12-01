@@ -15,8 +15,8 @@ pnpm add @aliifsoftware/eav-angular @aliifsoftware/eav-core
 
 | Import | Description |
 |--------|-------------|
-| `@aliifsoftware/eav-angular` | `SchemaTransform` and `NgEavSchema` types |
-| `@aliifsoftware/eav-angular/runtime` | Signal Form services, `provideEavForm()`, `provideEavEngine()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavTextResolver()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
+| `@aliifsoftware/eav-angular` | `SchemaTransform` and `NgEavSchema` types (zero `@angular/*` runtime imports) |
+| `@aliifsoftware/eav-angular/runtime` | Partial Ivy AOT Signal Form services, `provideEavForm()`, `provideEavEngine()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavTextResolver()`, `provideEavFieldRenderers()`, components, typed controls, and directives |
 
 ## Automatic & Custom Layout Rendering
 
@@ -75,12 +75,13 @@ this.engineService.clearCollection('items');
 
 ## Domain Extensions & Reactive i18n
 
-Register custom functions, validators, plugins, and an optional initial `EavSchema` or `AuthoringSchema` declaratively through composable DI multi-providers so extensions are registered before `compile()` freezes the function registry:
+Register custom functions, validators, plugins, history, and an optional initial `EavSchema` or `AuthoringSchema` declaratively through composable DI providers so extensions are registered before `compile()` freezes the function registry. `@aliifsoftware/eav-angular/runtime` ships partial Ivy compiled metadata for Angular 22 AOT builds, and its provider helpers use `useFactory` so they also work in Vitest and Node test runners without the Angular Linker:
 
 ```typescript
 @Component({
   providers: [
     ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    provideEavHistory(),
     provideEavFunctions(domainFunctions),
     provideEavValidators(domainValidators),
     provideEavPlugins(domainPlugins),

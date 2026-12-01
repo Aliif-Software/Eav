@@ -103,20 +103,36 @@ export function applyMigrations(
   return { from: fromVersion, to: toVersion, steps, state: currentState };
 }
 
-/** Rename a field path in exported values/errors. */
+/** Rename a field path in exported values, errors, and collection rowKeys. */
 export function renamePath(
   state: ExportedEngineState,
   fromPath: string,
   toPath: string,
 ): ExportedEngineState {
   const next = cloneState(state);
+  if (fromPath === toPath) {
+    return next;
+  }
   if (fromPath in next.values) {
-    next.values[toPath] = next.values[fromPath]!;
+    const val = next.values[fromPath];
+    if (val !== undefined) {
+      next.values[toPath] = val;
+    }
     delete next.values[fromPath];
   }
   if (fromPath in next.errors) {
-    next.errors[toPath] = next.errors[fromPath]!;
+    const err = next.errors[fromPath];
+    if (err !== undefined) {
+      next.errors[toPath] = err;
+    }
     delete next.errors[fromPath];
+  }
+  if (next.rowKeys && fromPath in next.rowKeys) {
+    const entries = next.rowKeys[fromPath];
+    if (entries !== undefined) {
+      next.rowKeys[toPath] = entries;
+    }
+    delete next.rowKeys[fromPath];
   }
   return next;
 }
@@ -150,6 +166,14 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
   };
   if (state.schemaVersion !== undefined) {
     cloned.schemaVersion = state.schemaVersion;
+  }
+  if (state.rowKeys && Object.keys(state.rowKeys).length > 0) {
+    cloned.rowKeys = Object.fromEntries(
+      Object.entries(state.rowKeys).map(([collectionPath, entries]) => [
+        collectionPath,
+        entries.map((entry) => ({ key: entry.key, index: entry.index })),
+      ]),
+    );
   }
   return cloned;
 }

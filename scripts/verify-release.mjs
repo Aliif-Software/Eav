@@ -1,0 +1,354 @@
+#!/usr/bin/env node
+/**
+ * Version-agnostic release hygiene gate for @aliifsoftware/eav-{core,angular,react}.
+ * Usage: node scripts/verify-release.mjs
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const EXPECTED_ANGULAR_NODE_ENGINE = '>=22.22.3';
+const PACKAGES = ['core', 'angular', 'react'];
+const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
+const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
+  'ɵɵngDeclareFactory',
+  'ɵɵngDeclareInjectable',
+  'ɵɵngDeclareComponent',
+  'ɵɵngDeclareDirective',
+];
+const ANGULAR_RUNTIME_BUNDLES = ['dist/runtime.mjs', 'dist/runtime.js'];
+const ANGULAR_LIGHT_ENTRYPOINTS = [
+  'dist/index.mjs',
+  'dist/index.js',
+  'dist/schema-transform.mjs',
+  'dist/schema-transform.js',
+];
+
+const root = process.cwd();
+const errors = [];
+
+function resolveExpectedPublishTag(version) {
+  if (typeof version !== 'string' || version.trim().length === 0) {
+    return null;
+  }
+  if (!version.includes('-')) {
+    return 'latest';
+  }
+  if (version.includes('-beta.')) {
+    return 'beta';
+  }
+  if (version.includes('-rc.')) {
+    return 'rc';
+  }
+  return 'next';
+}
+
+function walkTsFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...walkTsFiles(full));
+    } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function collectExportTargets(exportsField) {
+  const targets = [];
+  if (!exportsField || typeof exportsField !== 'object') return targets;
+  for (const [subpath, target] of Object.entries(exportsField)) {
+    if (typeof target === 'string') {
+      targets.push({ label: `exports["${subpath}"]`, relPath: target });
+    } else if (target && typeof target === 'object') {
+      for (const [condition, condTarget] of Object.entries(target)) {
+        if (typeof condTarget === 'string') {
+          targets.push({ label: `exports["${subpath}"].${condition}`, relPath: condTarget });
+        }
+      }
+    }
+  }
+  return targets;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasForbiddenImport(content, pkgPrefix) {
+  const escaped = escapeRegex(pkgPrefix);
+  const boundary = pkgPrefix.endsWith('/') ? '' : '(?:/|[\'"])';
+  const patterns = [
+    new RegExp(`\\bfrom\\s+['"]${escaped}${boundary}`),
+    new RegExp(`\\bimport\\s+['"]${escaped}${boundary}`),
+    new RegExp(`\\bimport\\s*\\(\\s*['"]${escaped}${boundary}`),
+    new RegExp(`\\brequire\\s*\\(\\s*['"]${escaped}${boundary}`),
+  ];
+  return patterns.some((pattern) => pattern.test(content));
+}
+
+function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eav-release-pack-'));
+  try {
+    const output = execFileSync('pnpm', ['pack', '--pack-destination', tempDir], {
+      cwd: pkgDir,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const tarballName = output
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.endsWith('.tgz'));
+    if (!tarballName) {
+      errors.push(`${pkgName}: failed to locate packed tarball from pnpm pack output`);
+      return;
+    }
+    const tarballPath = path.isAbsolute(tarballName)
+      ? tarballName
+      : path.join(tempDir, path.basename(tarballName));
+    const packedManifestRaw = execFileSync('tar', ['-xOf', tarballPath, 'package/package.json'], {
+      encoding: 'utf8',
+    });
+    const packedManifest = JSON.parse(packedManifestRaw);
+
+    for (const section of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+      const deps = packedManifest[section];
+      if (!deps || typeof deps !== 'object') continue;
+      for (const [depName, spec] of Object.entries(deps)) {
+        if (typeof spec === 'string' && spec.includes('workspace:')) {
+          errors.push(
+            `${pkgName}: packed ${section}["${depName}"] leaked unresolved specifier "${spec}"`,
+          );
+        }
+      }
+    }
+
+    if (isAdapter) {
+      const resolvedCore =
+        packedManifest.dependencies?.['@aliifsoftware/eav-core'] ??
+        packedManifest.peerDependencies?.['@aliifsoftware/eav-core'];
+      if (resolvedCore !== targetVersion && resolvedCore !== `^${targetVersion}`) {
+        errors.push(
+          `${pkgName}: packed @aliifsoftware/eav-core dependency must resolve to ${targetVersion} or ^${targetVersion} (found: ${resolvedCore})`,
+        );
+      }
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function verifyAngularPartialIvyArtifacts(angularDir) {
+  for (const relPath of ANGULAR_RUNTIME_BUNDLES) {
+    const fullPath = path.join(angularDir, relPath);
+    if (!fs.existsSync(fullPath)) {
+      errors.push(`@aliifsoftware/eav-angular: missing runtime bundle "${relPath}"`);
+      continue;
+    }
+    const content = fs.readFileSync(fullPath, 'utf8');
+    for (const decl of REQUIRED_PARTIAL_IVY_RUNTIME_DECLS) {
+      if (!content.includes(decl)) {
+        errors.push(
+          `@aliifsoftware/eav-angular: "${relPath}" is missing partial Ivy declaration "${decl}"`,
+        );
+      }
+    }
+  }
+
+  const engineDtsPath = path.join(angularDir, 'dist/services/eav-engine.service.d.ts');
+  if (!fs.existsSync(engineDtsPath)) {
+    errors.push('@aliifsoftware/eav-angular: missing "dist/services/eav-engine.service.d.ts"');
+  } else {
+    const dts = fs.readFileSync(engineDtsPath, 'utf8');
+    for (const sym of ['ɵfac', 'ɵprov']) {
+      if (!dts.includes(sym)) {
+        errors.push(
+          `@aliifsoftware/eav-angular: "dist/services/eav-engine.service.d.ts" is missing "${sym}"`,
+        );
+      }
+    }
+  }
+
+  const formDtsPath = path.join(angularDir, 'dist/components/eav-form.component.d.ts');
+  if (!fs.existsSync(formDtsPath)) {
+    errors.push('@aliifsoftware/eav-angular: missing "dist/components/eav-form.component.d.ts"');
+  } else {
+    const dts = fs.readFileSync(formDtsPath, 'utf8');
+    if (!dts.includes('ɵcmp')) {
+      errors.push(
+        '@aliifsoftware/eav-angular: "dist/components/eav-form.component.d.ts" is missing "ɵcmp"',
+      );
+    }
+  }
+
+  for (const relPath of ANGULAR_LIGHT_ENTRYPOINTS) {
+    const fullPath = path.join(angularDir, relPath);
+    if (!fs.existsSync(fullPath)) {
+      errors.push(`@aliifsoftware/eav-angular: missing entrypoint bundle "${relPath}"`);
+      continue;
+    }
+    const content = fs.readFileSync(fullPath, 'utf8');
+    if (content.includes('@angular/core') || hasForbiddenImport(content, '@angular/')) {
+      errors.push(
+        `@aliifsoftware/eav-angular: "${relPath}" must not reference @angular/core or @angular/*`,
+      );
+    }
+  }
+
+  // Run Angular's official partial-Ivy Babel linker resolved from packages/angular
+  try {
+    const angularRequire = createRequire(path.join(angularDir, 'package.json'));
+    const linkerBabelUrl = pathToFileURL(
+      angularRequire.resolve('@angular/compiler-cli/linker/babel'),
+    ).href;
+    const compilerCliUrl = pathToFileURL(angularRequire.resolve('@angular/compiler-cli')).href;
+    const { createEs2015LinkerPlugin } = await import(linkerBabelUrl);
+    const { ConsoleLogger, LogLevel, NodeJSFileSystem } = await import(compilerCliUrl);
+
+    let babel;
+    try {
+      babel = angularRequire('@babel/core');
+    } catch {
+      const demoRequire = createRequire(
+        path.join(root, 'apps/angular/invoice-demo', 'package.json'),
+      );
+      const angularBuildPath = demoRequire.resolve('@angular/build');
+      babel = createRequire(angularBuildPath)('@babel/core');
+    }
+
+    const linkerPlugin = createEs2015LinkerPlugin({
+      fileSystem: new NodeJSFileSystem(),
+      logger: new ConsoleLogger(LogLevel.error),
+      sourceMapping: false,
+    });
+    for (const relPath of ANGULAR_RUNTIME_BUNDLES) {
+      const fullPath = path.join(angularDir, relPath);
+      if (!fs.existsSync(fullPath)) continue;
+      const code = fs.readFileSync(fullPath, 'utf8');
+      const result = babel.transformSync(code, {
+        filename: fullPath,
+        plugins: [linkerPlugin],
+        compact: false,
+      });
+      if (!result?.code || result.code.includes('ɵɵngDeclare')) {
+        errors.push(
+          `@aliifsoftware/eav-angular: Angular linker left unlinked ɵɵngDeclare calls in "${relPath}"`,
+        );
+      }
+    }
+  } catch (err) {
+    errors.push(
+      `@aliifsoftware/eav-angular: Angular partial Ivy linker verification failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
+const corePkgPath = path.join(root, 'packages', 'core', 'package.json');
+if (!fs.existsSync(corePkgPath)) {
+  console.error(`Release verification failed: missing ${corePkgPath}`);
+  process.exit(1);
+}
+const coreManifest = JSON.parse(fs.readFileSync(corePkgPath, 'utf8'));
+const TARGET_VERSION = coreManifest.version;
+const EXPECTED_PUBLISH_TAG = resolveExpectedPublishTag(TARGET_VERSION);
+
+if (!TARGET_VERSION || !EXPECTED_PUBLISH_TAG) {
+  console.error(`Release verification failed: invalid core package version "${TARGET_VERSION}"`);
+  process.exit(1);
+}
+
+for (const pkg of PACKAGES) {
+  const pkgDir = path.join(root, 'packages', pkg);
+  const pkgJsonPath = path.join(pkgDir, 'package.json');
+  if (!fs.existsSync(pkgJsonPath)) {
+    errors.push(`Missing ${pkgJsonPath}`);
+    continue;
+  }
+
+  const manifest = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+  if (manifest.version !== TARGET_VERSION) {
+    errors.push(`${manifest.name}: expected version ${TARGET_VERSION}, found ${manifest.version}`);
+  }
+
+  if (pkg === 'react') {
+    const validReactSideEffects =
+      Array.isArray(manifest.sideEffects) &&
+      manifest.sideEffects.length > 0 &&
+      manifest.sideEffects.every((entry) => typeof entry === 'string' && entry.endsWith('.css'));
+    if (!validReactSideEffects) {
+      errors.push(
+        `${manifest.name}: expected CSS-only "sideEffects" array (e.g. ["*.css"]), found ${JSON.stringify(manifest.sideEffects)}`,
+      );
+    }
+  } else if (manifest.sideEffects !== false) {
+    errors.push(`${manifest.name}: expected "sideEffects": false for clean tree-shaking`);
+  }
+
+  const configuredTag = manifest.publishConfig?.tag;
+  const tagMatches =
+    EXPECTED_PUBLISH_TAG === 'latest'
+      ? configuredTag === 'latest' || configuredTag === undefined
+      : configuredTag === EXPECTED_PUBLISH_TAG;
+  if (!tagMatches) {
+    errors.push(
+      `${manifest.name}: expected publishConfig.tag "${EXPECTED_PUBLISH_TAG}" for version ${TARGET_VERSION}, found "${configuredTag}"`,
+    );
+  }
+
+  if (!manifest.exports) {
+    errors.push(`${manifest.name}: missing "exports" map`);
+  } else {
+    for (const { label, relPath } of collectExportTargets(manifest.exports)) {
+      const fullPath = path.resolve(pkgDir, relPath);
+      if (!fs.existsSync(fullPath)) {
+        errors.push(`${manifest.name}: missing ${label} target "${relPath}"`);
+      }
+    }
+  }
+
+  if (pkg === 'angular' && manifest.engines?.node !== EXPECTED_ANGULAR_NODE_ENGINE) {
+    errors.push(
+      `${manifest.name}: expected engines.node "${EXPECTED_ANGULAR_NODE_ENGINE}", found "${manifest.engines?.node}"`,
+    );
+  }
+
+  if (pkg !== 'core') {
+    const depCore = manifest.dependencies?.['@aliifsoftware/eav-core'];
+    const peerCore = manifest.peerDependencies?.['@aliifsoftware/eav-core'];
+    if (!depCore && !peerCore) {
+      errors.push(`${manifest.name}: missing @aliifsoftware/eav-core dependency declaration`);
+    }
+  }
+
+  verifyPackedManifest(pkgDir, manifest.name, pkg !== 'core', TARGET_VERSION);
+}
+
+await verifyAngularPartialIvyArtifacts(path.join(root, 'packages', 'angular'));
+
+// Strict zero-framework boundary check in packages/core/src
+const coreSrcDir = path.join(root, 'packages', 'core', 'src');
+for (const file of walkTsFiles(coreSrcDir)) {
+  const content = fs.readFileSync(file, 'utf8');
+  for (const forbidden of FORBIDDEN_CORE_IMPORTS) {
+    if (hasForbiddenImport(content, forbidden)) {
+      errors.push(`Framework leak in ${path.relative(root, file)}: references "${forbidden}"`);
+    }
+  }
+}
+
+if (errors.length > 0) {
+  console.error(`${TARGET_VERSION} release verification failed:\n`);
+  for (const err of errors) console.error(`  - ${err}`);
+  process.exit(1);
+}
+
+console.log(
+  `All ${PACKAGES.length} packages passed ${TARGET_VERSION} (tag: ${EXPECTED_PUBLISH_TAG}) release hygiene and Angular partial Ivy checks.`,
+);

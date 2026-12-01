@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-core",
-	"version": "0.1.0-beta.4",
+	"version": "0.1.0-beta.5",
 	"description": "Deterministic rule and expression engine for schema-driven forms",
 	"sideEffects": false,
 	"main": "dist/index.js",
