@@ -2,7 +2,7 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@aliifsoftware/eav-core`.
 
-[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Invoice Demo](../../apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/Eav/blob/main/API.md) · [Known Limitations](https://github.com/Aliif-Software/Eav/blob/main/docs/LIMITATIONS.md) · [Invoice Demo](https://github.com/Aliif-Software/Eav/tree/main/apps/react/invoice-demo)
 
 ## Installation
 
