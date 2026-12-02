@@ -12,12 +12,12 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-beta.6`, a matching `publishConfig.tag` (for example `"beta"`), and a matching git tag `v0.1.0-beta.6`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
+Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.1`, a matching `publishConfig.tag` (for example `"beta"`), and a matching git tag `v0.1.0-rc.1`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
 
 ```bash
 # Set the same prerelease version and publishConfig.tag in all three package.json files, then:
-git tag v0.1.0-beta.6
-git push origin v0.1.0-beta.6
+git tag v0.1.0-rc.1
+git push origin v0.1.0-rc.1
 ```
 
 Consumers install the preview with:

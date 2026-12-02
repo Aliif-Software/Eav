@@ -3,7 +3,7 @@ type: software
 message: If you use this software, please cite it using these metadata.
 title: EAV Engine
 abstract: Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
-version: 0.1.0-beta.6
+version: 0.1.0-rc.1
 date-released: '2026-12-02'
 license: MIT
 repository-code: https://github.com/Aliif-Software/Eav
