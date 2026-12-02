@@ -1,25 +1,30 @@
 # EAV
 
-Entity-Attribute-Value rule and computation engine for schema-driven forms.
+Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
 [![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
 
-EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through a deterministic dependency graph and an AST expression parser (no `eval` or `Function` constructor).
+EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@aliifsoftware/eav-core` has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
 ## Packages
 
 | Package | Description |
 |---------|-------------|
-| [`@aliifsoftware/eav-core`](./packages/core) | Rule engine, expression parser, DAG compiler, schema transform, validation, undo/redo history, and state migrations |
-| [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, form-scoped DI (`provideEavForm`), and custom field renderer registry (`provideEavFieldRenderers`) |
-| [`@aliifsoftware/eav-react`](./packages/react) | React hooks (`useEavEngine`, `useEavField`, `useEavHistory`), `<EavForm>` context, recursive `<EavNode>`, pluggable field `renderers`, and headless `<EavCollection>` |
+| [`@aliifsoftware/eav-core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
+| [`@aliifsoftware/eav-angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideEavForm`, `provideEavEngine`), and custom field renderer registry (`provideEavFieldRenderers`) |
+| [`@aliifsoftware/eav-react`](./packages/react) | React 18/19 hooks (`useEavEngine`, `useEavField`, `useEavCollection`, `useEavHistory`), `<EavForm>` context, recursive `<EavNode>`, pluggable field `renderers`, and headless `<EavCollection>` |
 
 ## Quick Start (`@aliifsoftware/eav-core`)
 
 ```typescript
-import { EavEngine } from '@aliifsoftware/eav-core';
+import { CommandOrigin, CommandType, EavEngine, TimeZone } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngine();
+const engine = new EavEngine(undefined, undefined, {
+  clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
+  timeZone: TimeZone.Utc,
+  idGenerator: () => 'tx-1',
+});
+
 engine.compile({
   price: { value: 100 },
   qty: { value: 2 },
@@ -27,20 +32,48 @@ engine.compile({
 });
 
 engine.subscribe((cs) => console.log(cs.changes));
-engine.dispatch({ type: 'SET_VALUE', path: 'qty', payload: 5, origin: 'USER' });
+engine.dispatch({
+  type: CommandType.SetValue,
+  path: 'qty',
+  payload: 5,
+  origin: CommandOrigin.User,
+});
 // cs.changes.total === 500
 ```
 
 Custom functions must be registered before calling `compile()`.
 
-## Angular Usage & Demo
+## Determinism and Replay Contract
 
-```bash
-pnpm run demo:angular
-# http://localhost:4200
-```
+- `EavEngine` accepts `EngineOptions` (`clock`, `timeZone`, `idGenerator`, `onTrace`) as the third constructor parameter.
+- `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+- Two engines compiled with the same schema and driven by the same command sequence, fixed `clock`, `timeZone`, and `idGenerator` produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots.
+- `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` when its owning rule executes. It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
+- Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
+- Call `lintSchema(schema, { registry })` to detect calls to `TODAY()` or custom `pure: false` functions across rules, visibility expressions, validations, and nested collections (`SchemaLintCode.ImpureFunctionCall`).
 
-`<eav-form [schema]="schema" />` automatically renders the entire schema hierarchy (nested object sections by depth level, collection tables, computed displays, conditional visibility, and validation errors). For custom page layouts, project `<eav-node path="..." />` or `<eav-field fieldName="..." />` inside `<eav-form>` and provide `provideEavForm()` on the host component:
+## Numeric Precision Boundary
+
+- Fields with `precision: NumericMode.Decimal` use `ScaledBigIntDecimalAdapter`, which performs six-decimal fixed-point arithmetic in `BigInt` intermediates and rejects magnitudes above `1e15`.
+- Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
+- Computed values are stored and returned as JS `number` values (about 15 significant digits in total). Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Store values requiring higher precision as strings or scaled integers in application storage.
+
+## Benchmarks and Scale
+
+Incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints keep single-field updates proportional to affected nodes rather than total schema size.
+
+Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows. See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+
+## Edge, Server, and UI Reference Apps
+
+All three invoice reference apps execute the same authoring schema from [`apps/shared/invoice-schema.ts`](./apps/shared/invoice-schema.ts):
+
+- **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@aliifsoftware/eav-core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
+- **Angular 22 Demo (`apps/angular/invoice-demo`)**: start with `pnpm run demo:angular` on `http://localhost:4200`. Non-DOM Angular SSR compatibility is verified in [`packages/angular/tests/ssr.spec.ts`](./packages/angular/tests/ssr.spec.ts).
+- **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4201`.
+- **Domain reference applications**: `@aliifsoftware/eav-core` powers domain rule engines including `zakatcalc` and `mirathcalc`.
+
+### Angular Usage
 
 ```typescript
 import { Component } from '@angular/core';
@@ -51,14 +84,7 @@ import { EavFormComponent, EavNodeComponent, provideEavForm } from '@aliifsoftwa
   imports: [EavFormComponent, EavNodeComponent],
   providers: provideEavForm(),
   template: `
-    <!-- Auto-render the full schema tree: -->
     <eav-form [schema]="schema" />
-
-    <!-- Or arrange specific schema nodes in a custom layout: -->
-    <eav-form [schema]="schema">
-      <eav-node path="price" />
-      <eav-node path="total" />
-    </eav-form>
   `,
 })
 export class InvoiceComponent {
@@ -72,14 +98,9 @@ export class InvoiceComponent {
 }
 ```
 
-See [`packages/angular/README.md`](./packages/angular/README.md) for `EavEngineService` signal selectors (`selectNumber`, `selectString`, `selectValue`) and custom renderer registration via `provideEavFieldRenderers()`.
+See [`packages/angular/README.md`](./packages/angular/README.md) for signal selectors, DI providers, and custom renderers.
 
-## React Usage & Demo
-
-```bash
-pnpm run demo:react
-# http://localhost:4201
-```
+### React Usage
 
 ```tsx
 import { EavField, EavForm } from '@aliifsoftware/eav-react';
@@ -97,34 +118,52 @@ export function PriceForm() {
 }
 ```
 
-See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and the optional `@aliifsoftware/eav-react/styles.css` export.
+See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<EavCollection>`, custom `renderers`, and `@aliifsoftware/eav-react/styles.css`.
 
 Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
+
+## API Stability and Compatibility
+
+Packages are published under `0.1.0-beta.*`. Minor breaking contract refinements may occur before `1.0.0` and are recorded in [CHANGELOG.md](./CHANGELOG.md).
+
+| Target | Supported Versions |
+|--------|--------------------|
+| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-react`) | `>= 20.0.0` |
+| Node.js (`@aliifsoftware/eav-angular`) | `>= 22.22.3` |
+| Edge / Browser Runtimes (`@aliifsoftware/eav-core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
+| TypeScript | `5.x` / `6.x` (strict mode) |
+| Angular (`@aliifsoftware/eav-angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
+| React (`@aliifsoftware/eav-react`) | `^18.0.0 \|\| ^19.0.0` |
 
 ## Workspace Scripts
 
 ```bash
-pnpm run demo:angular # Start Angular invoice demo on :4200
-pnpm run demo:react   # Start React invoice demo on :4201
-pnpm run check        # Run typecheck, lint, format:check, tests, benchmarks, build, and verify:pack
-pnpm run test         # Run unit tests across all packages
-pnpm run benchmark    # Run @aliifsoftware/eav-core performance benchmarks
-pnpm run build        # Build all packages and demo apps
+pnpm run demo:angular      # Start Angular invoice demo on :4200
+pnpm run demo:react        # Start React invoice demo on :4201
+pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, and docs:check
+pnpm run test              # Run unit tests across all workspace packages and edge API
+pnpm run benchmark         # Run @aliifsoftware/eav-core smoke benchmarks
+pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
+pnpm run build             # Build all packages and apps
 ```
 
 ## Repository Layout
 
 ```
-apps/angular/invoice-demo     Angular invoice demo application
-apps/react/invoice-demo       React invoice demo application
-packages/core                 Framework-agnostic rule engine and schema transform
-packages/angular              Angular Signal Forms adapter and field registry
-packages/react                React hooks, form context, and headless primitives
+apps/shared/invoice-schema.ts  Shared invoice schema executed across edge, Angular, and React
+apps/edge/rules-api            Cloudflare Workers + Hono stateless rules API reference app
+apps/angular/invoice-demo      Angular 22 invoice demo application
+apps/react/invoice-demo        React 19 invoice demo application
+packages/core                  Zero-dependency deterministic computation and rules runtime
+packages/angular               Angular Signal Forms adapter and field registry
+packages/react                 React hooks, form context, and headless primitives
 ```
 
 ## Documentation
 
 - [API Reference](./API.md)
+- [Design Contract](./DESIGN.md)
+- [Benchmarks](./docs/BENCHMARKS.md)
 - [Known Limitations](./docs/LIMITATIONS.md)
 - [Release Guide](./docs/RELEASING.md)
 - [Changelog](./CHANGELOG.md)

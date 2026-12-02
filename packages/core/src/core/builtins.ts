@@ -1,4 +1,4 @@
-import { ErrorCode } from '../constants';
+import { DateConstant, EngineLimit, ErrorCode } from '../constants';
 import type { ASTNode } from '../parser/ast';
 import { roundDecimal } from '../precision/decimal';
 import {
@@ -10,6 +10,7 @@ import {
   type FunctionDefinition,
   type LazyEvalContext,
 } from './model';
+import { formatUtcIsoDate } from './runtime-clock';
 
 function valueAt(args: readonly EngineValue[], index: number): EngineValue {
   const value = args[index];
@@ -122,12 +123,12 @@ export const roundDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'ROUND expected two numbers' },
       };
     }
-    if (!Number.isInteger(digits) || Math.abs(digits) > 15) {
+    if (!Number.isInteger(digits) || Math.abs(digits) > EngineLimit.MaxRoundDigits) {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalInvalidArgument,
-          message: `ROUND digits must be an integer between -15 and 15, got ${digits}`,
+          message: `ROUND digits must be an integer between -${EngineLimit.MaxRoundDigits} and ${EngineLimit.MaxRoundDigits}, got ${digits}`,
         },
       };
     }
@@ -581,21 +582,28 @@ export const dateDiffDefinition: FunctionDefinition = {
     }
     const leftTime = Date.parse(`${left}T00:00:00Z`);
     const rightTime = Date.parse(`${right}T00:00:00Z`);
-    return numericResult((leftTime - rightTime) / 86_400_000);
+    return numericResult((leftTime - rightTime) / DateConstant.MsPerDay);
   },
 };
-
-const ISO_DATE_PART_LENGTH = 2;
 
 export const todayDefinition: FunctionDefinition = {
   name: FunctionName.Today,
   mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 0 },
-  evaluate: () => {
-    const now = new Date();
-    const month = String(now.getMonth() + 1).padStart(ISO_DATE_PART_LENGTH, '0');
-    const day = String(now.getDate()).padStart(ISO_DATE_PART_LENGTH, '0');
-    return { ok: true, value: `${now.getFullYear()}-${month}-${day}` };
+  pure: false,
+  evaluate: (_args, runtime) => {
+    const nowMs = runtime ? runtime.clock() : Date.now();
+    if (!Number.isFinite(nowMs) || Number.isNaN(new Date(nowMs).getTime())) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'TODAY received an invalid timestamp from clock',
+        },
+      };
+    }
+    const formatted = runtime ? runtime.formatDate(nowMs) : formatUtcIsoDate(nowMs);
+    return { ok: true, value: formatted };
   },
 };
 

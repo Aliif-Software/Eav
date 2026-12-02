@@ -16,6 +16,7 @@ import {
   FieldExplanation,
   FunctionArity,
   FunctionCallback,
+  FunctionRegistrationOptions,
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
@@ -50,7 +51,12 @@ export interface UseEavEngineResult {
   uiSchema: AuthoringSchema | undefined;
   resolveUiField: (path: string) => AuthoringField | undefined;
   compile: (schema: EavSchema | AuthoringSchema, options?: UseEavEngineOptions) => void;
-  registerFunction: (name: string, arity: FunctionArity, evaluate: FunctionCallback) => void;
+  registerFunction: (
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ) => void;
   registerValidator: (name: string, validate: CustomValidatorFn) => void;
   registerPlugin: (plugin: EavPlugin) => void;
   dispatch: (command: ActionCommand) => ChangeSet;
@@ -96,7 +102,12 @@ function registerEngineExtensions(
   if (!options) return;
   if (options.functions) {
     for (const fn of options.functions) {
-      target.registerFunction(fn.name, fn.arity, fn.evaluate);
+      target.registerFunction(
+        fn.name,
+        fn.arity,
+        fn.evaluate,
+        fn.pure !== undefined ? { pure: fn.pure } : undefined,
+      );
     }
   }
   if (options.validators) {
@@ -187,8 +198,12 @@ export function useEavEngine(
   );
 
   const registerFunction = useCallback(
-    (name: string, arity: FunctionArity, evaluate: FunctionCallback) =>
-      engine.registerFunction(name, arity, evaluate),
+    (
+      name: string,
+      arity: FunctionArity,
+      evaluate: FunctionCallback,
+      registrationOptions?: FunctionRegistrationOptions,
+    ) => engine.registerFunction(name, arity, evaluate, registrationOptions),
     [engine],
   );
   const registerValidator = useCallback(

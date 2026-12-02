@@ -9,6 +9,7 @@ import type {
   FieldValidationRule,
   ValueNode,
 } from './model';
+import { cloneEvalError } from './transaction';
 
 /** Build a serializable state snapshot from blackboard value and error nodes. */
 export function buildExportedState(
@@ -22,7 +23,7 @@ export function buildExportedState(
     if (node.kind === 'value') {
       values[path] = Array.isArray(node.value) ? structuredClone(node.value) : node.value;
     } else {
-      errors[path] = { ...node.error };
+      errors[path] = cloneEvalError(node.error);
     }
   }
   const state: ExportedEngineState = { version: 1, values, errors };
@@ -122,7 +123,7 @@ export function buildFieldExplanation(input: ExplainInput): FieldExplanation {
   if (field?.rule !== undefined) explanation.rule = field.rule;
   if (field?.visibility?.rule !== undefined) explanation.visibilityRule = field.visibility.rule;
   if (node?.kind === 'value') explanation.value = node.value;
-  if (node?.kind === 'error') explanation.error = { ...node.error };
+  if (node?.kind === 'error') explanation.error = cloneEvalError(node.error);
 
   return explanation;
 }

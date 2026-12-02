@@ -8,6 +8,7 @@
     "typecheck": "pnpm --filter @aliifsoftware/eav-core run build:types && pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "benchmark": "pnpm --filter @aliifsoftware/eav-core run benchmark",
+    "benchmark:report": "pnpm --filter @aliifsoftware/eav-core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs",
     "build": "pnpm -r run build",
     "verify:pack": "node scripts/verify-pack.mjs",
     "docs:generate": "node scripts/generate-llms.mjs",

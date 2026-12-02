@@ -62,3 +62,14 @@ export interface FieldExplanation {
   visible: boolean;
   validations: FieldValidationRule[];
 }
+
+/** Opt-in per-transaction execution trace emitted to `EngineOptions.onTrace`. */
+export interface EvaluationTraceEvent {
+  readonly transactionId: string;
+  readonly triggeredPaths: readonly string[];
+  readonly executionPlan: readonly string[];
+  readonly evaluatedPaths: readonly string[];
+  readonly skippedNoOpCount: number;
+  readonly durationMs: number;
+  readonly visibilityErrors?: readonly EvalError[];
+}

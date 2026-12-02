@@ -17,7 +17,8 @@ Use named constants for every fixed value. Keep shared error codes in `ErrorCode
 `constants.ts`, and shared behavior names in a union type or const object. Do not repeat literal
 strings or numbers in implementation code and tests when a name already exists. Command fields use
 `CommandType` and `CommandOrigin`, built in names use `FunctionName`, errors use `ErrorCode`, hidden
-policies use `HiddenValueBehavior`, and numeric modes use `NumericMode`. This applies to tests in the
+policies use `HiddenValueBehavior`, numeric modes use `NumericMode`, evaluation phases use
+`EvalPhase`, lint codes use `SchemaLintCode`, and default time zones use `TimeZone`. This applies to tests in the
 same way as source. Scan the full diff for quoted literals that match a named constant before
 calling a change complete. Use globally defined design tokens instead of raw color or size literals
 in components.
@@ -64,7 +65,8 @@ an entry here, update this table first.
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
 | State import | `importEngineState()` skips rule bearing fields and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
-| Transaction rollback | `restoreStateBackup()` restores schema, compiled fields, DAG, blackboard, pending transaction buffers, collection row keys, and validation rules. Nested `batch()` frames use per-frame savepoints; only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`restoreStateBackup`, `runTransaction`), `packages/core/src/core/transaction.ts` |
+| Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
+| Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/engine-with-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
@@ -93,17 +95,40 @@ type FunctionArity =
   | { readonly kind: 'range'; readonly min: number; readonly max: number }
   | { readonly kind: 'variadic'; readonly min: number };
 
+interface EvalRuntimeContext {
+  readonly clock: () => number;
+  readonly timeZone: string;
+}
+
 type FunctionDefinition =
-  | { readonly mode: 'eager'; name: string; arity: FunctionArity;
-      evaluate(args: readonly EngineValue[]): EvalResult<EngineValue> }
-  | { readonly mode: 'lazy'; name: string; arity: FunctionArity;
+  | { readonly mode: 'eager'; name: string; arity: FunctionArity; readonly pure?: boolean;
+      evaluate(args: readonly EngineValue[], runtime?: EvalRuntimeContext): EvalResult<EngineValue> }
+  | { readonly mode: 'lazy'; name: string; arity: FunctionArity; readonly pure?: boolean;
       evaluate(args: readonly ASTNode[], ctx: LazyEvalContext): EvalResult<EngineValue> };
 ```
 
 - There are no `arity: number | 'variadic'` overloads.
+- `pure` defaults to `true` when omitted on `FunctionDefinition` and `EavFunctionRegistration`.
+  `todayDefinition` is marked `pure: false`. `pure` is an author-declared static-analysis contract
+  indicating whether a function depends on hidden external or contextual state. The engine trusts
+  the declaration and does not alter runtime scheduling, dependency tracking, or caching based on
+  `pure`.
+- Purity inspection lives in `lintSchema(schema, options?)` rather than runtime engine or registry
+  query methods. `lintSchema()` accepts optional `{ registry?: IFunctionRegistryView }` (defaulting
+  to `FunctionRegistry.createWithBuiltins()`), walks every parsed expression AST across rules,
+  visibility, validations, and nested `collection.itemSchema` definitions (including lazy branches),
+  and emits a warning with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`) per distinct
+  impure callee in each expression.
 - `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
-- `TODAY()` builds the date from local year, month, and day parts. It does not use UTC.
+- `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in the configured `timeZone`
+  (default `TimeZone.Utc`, `'UTC'`) when its owning rule executes. This aligns `TODAY()` with
+  `DATE_DIFF()` and prevents drift across host time zones. `TODAY()` does not subscribe to
+  wall-clock changes; callers wanting reactive date updates bind an explicit date input field such
+  as `effectiveDate`. When `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other
+  IANA time zones it uses `Intl.DateTimeFormat`. Browser callers that want local dates pass
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
+  `EavProtocolError` with `EAV_INVALID_TIME_ZONE` at engine construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
   accepts `(string, string)` for substring checks and `(array, value)` for membership.
 - The evaluator checks arity once before dispatch, then branches on `mode`.
@@ -164,11 +189,21 @@ interface FieldVisibilityRule {
   `preserve` reads the raw value. Hidden with `reset` commits `null` when a field transitions from
   visible to hidden, and on `compile()` or `importEngineState()` if the field starts hidden with a
   non-null value.
-- Visibility is evaluated from raw blackboard values. `buildEvaluationContext(path,
-  useEffectiveValues)` passes `false` from `isFieldVisible` and `true` from `recomputeField`.
+- Visibility is evaluated from raw blackboard values. Rule recomputation reads effective values
+  through a scoped evaluation context built from the field's dependencies rather than cloning the
+  full blackboard on every recomputed field.
+- `EavEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
+  `HiddenValueBehavior.Reset` during `compile()` and keeps both indexes updated on `PatchMetadata`,
+  `AppendItem`, and `RemoveItem`. Neither visibility masking nor hidden resets scan
+  `Object.entries(schema)`. `Omit` visibility checks are evaluated only for indexed `Omit` paths
+  and memoized within the active recomputation pass, invalidating only when a visibility dependency
+  changes.
+- Visibility evaluation stays non-throwing and returns `false` on evaluation errors. When the
+  opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
 - `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
   dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
-- Reset policies check current visibility and recompute dependents until no further reset is needed.
+- Reset policies check current visibility for indexed `Reset` paths and recompute dependents until
+  no further reset is needed.
 
 ### 4.6 Validation and submit
 
@@ -185,9 +220,17 @@ interface FieldVisibilityRule {
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
 
-### 4.7 DAG cleanup
+### 4.7 DAG cleanup and incremental reverse edges
 
 - `dynamicEdges` is `Map<target, Map<wildcardPath, Set<concretePath>>>`.
+- `DependencyGraph` maintains incremental reverse edge indexes alongside `staticEdges` and
+  `dynamicEdges` across `register()`, `unregister()`, `replaceWildcardEdges()`,
+  `clearDynamicEdgesForPrefix()`, `resetDynamic()`, and `clone()`.
+- `IDependencyGraph` requires `getDependents(path: string): string[]`. `EavEngine.explain(path)`
+  uses the graph reverse index instead of scanning all `compiledFields`.
+- `getExecutionPlan(changedPaths)` traverses only the affected subgraph and runs Kahn topological
+  sort with an index pointer instead of `Array.prototype.shift()`, keeping execution planning
+  proportional to affected nodes and edges.
 - `replaceWildcardEdges()` replaces a bucket. `clearDynamicEdgesForPrefix(prefix)` removes stale
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
@@ -232,7 +275,49 @@ interface FieldVisibilityRule {
   any of them so the check sees the full item.
 - Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, and string and date helpers.
 
-### 4.11 Error codes
+### 4.11 Determinism and injectable runtime sources
+
+- `EngineOptions` accepts optional `clock?: () => number` (default `() => Date.now()`),
+  `timeZone?: string` (default `TimeZone.Utc`, `'UTC'`), and `idGenerator?: () => string`.
+- `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
+  `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
+- Two engines with identical schema, initial state, command sequence, fixed `clock`, `timeZone`,
+  and `idGenerator` produce deeply identical `ChangeSet` values (including `transactionId` and
+  `timestamp`) and `exportState()` snapshots.
+
+### 4.12 Two-tier transaction savepoints
+
+- Value-only transactions (`SetValue`, `Delete`, `Reset`) do not deep-clone `schema`,
+  `compiledFields`, `dependencyGraph`, or the full blackboard. Each active transaction frame records
+  lightweight deltas for touched pending values and deleted paths.
+- Collection structural commands (`AppendItem`, `RemoveItem`) record lightweight LIFO structural
+  undo operations (`append` and `remove`) instead of cloning the full schema, keeping collection
+  mutations proportional to the touched row.
+- Full-schema mutations (`PatchMetadata` and `restoreCollectionRows`) lazily capture a structural
+  backup (`schema`, `compiledFields`, `dependencyGraph`, `collectionRows`, visibility indexes, and
+  validation rules) immediately before the first full structural mutation in a frame.
+- When an inner frame commits into an outer frame, its undo entries merge into the outer frame
+  without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
+  inner frame, and an outer failure still rolls back value and structural changes committed by inner
+  frames.
+
+### 4.13 Structured evaluation diagnostics and trace hook
+
+- `EvalPhase` defines `compile`, `visibility`, `evaluate`, and `derive`.
+- `EvalError.path` consistently holds the owning field path matching `ChangeSet.errors[path]`.
+  Failing identifier, property, index, or callee references produced by `Evaluator` are placed on
+  `EvalError.dependencyPath`.
+- `EvalError` accepts optional `phase?: EvalPhase`, `rowKey?: string`, and
+  `dependencyChain?: readonly string[]`. Error messages must not interpolate sensitive runtime
+  values.
+- `EngineOptions` accepts optional `onTrace?: (event: EvaluationTraceEvent) => void`. Each trace
+  event reports `transactionId`, `triggeredPaths`, `executionPlan`, `evaluatedPaths`,
+  `skippedNoOpCount`, `durationMs`, and optional `visibilityErrors`. `durationMs` uses wall-clock
+  `performance.now()` (not `EngineOptions.clock`) so profiling traces remain meaningful under a
+  fixed mock clock, and `onTrace` never mutates engine state or affects `ChangeSet` equality. When
+  `onTrace` is omitted, no trace allocations or timing calls run.
+
+### 4.14 Error codes
 
 Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `API.md`.
 
@@ -258,13 +343,20 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_INVALID_VALIDATOR_NAME` | A custom validator is registered with an empty name. |
 | `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
+| `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
 
 ## 5. Working agreements
 
 - Tests: `pnpm -r run test` from the repo root. `pnpm run check` runs typecheck, lint, format,
-  tests, benchmarks, build, and `verify:pack`.
-- Test style: Vitest with `environment: 'node'` in Core, Angular, and React. React DOM tests use a
-  per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev dependencies.
+  tests, benchmarks, build, `verify:pack`, and `docs:check`. `pnpm run benchmark:report` runs
+  scale benchmarks and records real measured results in `docs/BENCHMARKS.md`.
+- Test style: Vitest with `environment: 'node'` in Core, Angular, React, and the edge API. React
+  DOM tests use a per file `// @vitest-environment jsdom` directive and the jsdom and react-dom dev
+  dependencies. `packages/angular/tests/ssr.spec.ts` verifies Angular DI, visibility, and history
+  in a non-DOM Node environment.
+- Shared reference schemas: `apps/shared/invoice-schema.ts` is the single invoice authoring schema
+  shared by the Angular demo, React demo, and Cloudflare Workers Hono reference app
+  (`apps/edge/rules-api`).
 - Packaging: `scripts/verify-pack.mjs` checks package exports, the React stylesheet export, the
   absence of raw `--color-*` references in React sources, and CJS and ESM smoke imports. It also
   packs `@aliifsoftware/eav-core`, installs the tarball in an isolated temporary directory, and runs

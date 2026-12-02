@@ -1,6 +1,6 @@
 import type { ParseResult } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
-import type { EavField, EavSchema, ValueNode } from './model';
+import type { EavField, EavSchema, EvalError, ValueNode } from './model';
 
 export interface CompiledField {
   path: string;
@@ -8,9 +8,37 @@ export interface CompiledField {
   ruleAST?: ParseResult;
   visibilityAST?: ParseResult;
   dependencies: string[];
+  rawRuleDependencies?: string[];
+  rawVisibilityDependencies?: string[];
 }
 
 export type VisibilityEvaluatorResolver = (compiled: CompiledField) => Evaluator;
+
+/** Bind `$index`, `$item.index`, and ancestor `$parent*.index` entries for a concrete item path. */
+export function bindRowIndexAliases(
+  path: string,
+  context: Record<string, ValueNode>,
+): RegExpMatchArray[] {
+  const indexMatches = [...path.matchAll(/\[(\d+)\]/g)];
+  if (indexMatches.length === 0) return indexMatches;
+
+  for (let level = indexMatches.length - 2; level >= 0; level--) {
+    const match = indexMatches[level];
+    if (!match) continue;
+    const alias =
+      level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
+    context[`${alias}.index`] = { kind: 'value', value: Number(match[1]) };
+  }
+
+  const innermost = indexMatches[indexMatches.length - 1];
+  if (innermost) {
+    const idx = Number(innermost[1]);
+    context['$index'] = { kind: 'value', value: idx };
+    context['$item.index'] = { kind: 'value', value: idx };
+  }
+
+  return indexMatches;
+}
 
 /**
  * Build an evaluation context snapshot merging pending changes, deletions, and collection sibling
@@ -33,11 +61,12 @@ export function buildEvaluationContextForPath(
     Object.assign(context, pendingContext);
   }
 
-  const indexMatches = [...path.matchAll(/\[(\d+)\]/g)];
+  const indexMatches = bindRowIndexAliases(path, context);
   if (indexMatches.length > 0) {
     const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
-    if (itemMatch) {
-      const siblingPrefix = `${itemMatch[1]!}.`;
+    const itemPrefix = itemMatch?.[1];
+    if (itemPrefix) {
+      const siblingPrefix = `${itemPrefix}.`;
       for (const [fullPath, node] of Object.entries(context)) {
         if (fullPath.startsWith(siblingPrefix)) {
           const shortName = fullPath.slice(siblingPrefix.length);
@@ -47,7 +76,8 @@ export function buildEvaluationContextForPath(
     }
 
     for (let level = indexMatches.length - 2; level >= 0; level--) {
-      const match = indexMatches[level]!;
+      const match = indexMatches[level];
+      if (!match || match.index === undefined) continue;
       const rowPrefix = `${path.slice(0, match.index + match[0].length)}.`;
       const alias =
         level === indexMatches.length - 2 ? '$parent' : `$parent${indexMatches.length - 1 - level}`;
@@ -57,12 +87,7 @@ export function buildEvaluationContextForPath(
           context[`${alias}.${shortName}`] = node;
         }
       }
-      context[`${alias}.index`] = { kind: 'value', value: Number(match[1]) };
     }
-
-    const innermost = indexMatches[indexMatches.length - 1]!;
-    context['$index'] = { kind: 'value', value: Number(innermost[1]) };
-    context['$item.index'] = { kind: 'value', value: Number(innermost[1]) };
   }
 
   return context;
@@ -75,6 +100,7 @@ export function evaluateFieldVisibility(
   evaluator: Evaluator,
   context: Record<string, ValueNode>,
   resolveEvaluator?: VisibilityEvaluatorResolver,
+  onError?: (error: EvalError) => void,
 ): boolean {
   if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
     return !field?.visibility?.rule;
@@ -82,7 +108,11 @@ export function evaluateFieldVisibility(
 
   const selected = resolveEvaluator ? resolveEvaluator(compiled) : evaluator;
   const evalResult = selected.evaluate(compiled.visibilityAST.node, context);
-  return evalResult.ok ? Boolean(evalResult.value) : false;
+  if (!evalResult.ok) {
+    onError?.(evalResult.error);
+    return false;
+  }
+  return Boolean(evalResult.value);
 }
 
 /**
@@ -96,6 +126,7 @@ export function evaluateAllVisibility(
   baseContext: Record<string, ValueNode>,
   buildContextForPath: (path: string) => Record<string, ValueNode>,
   resolveEvaluator?: VisibilityEvaluatorResolver,
+  onError?: (path: string, error: EvalError) => void,
 ): Record<string, boolean> {
   const result: Record<string, boolean> = {};
 
@@ -107,7 +138,14 @@ export function evaluateAllVisibility(
     }
 
     const context = /\[\d+\]\./.test(path) ? buildContextForPath(path) : baseContext;
-    result[path] = evaluateFieldVisibility(field, compiled, evaluator, context, resolveEvaluator);
+    result[path] = evaluateFieldVisibility(
+      field,
+      compiled,
+      evaluator,
+      context,
+      resolveEvaluator,
+      onError ? (err) => onError(path, err) : undefined,
+    );
   }
 
   return result;

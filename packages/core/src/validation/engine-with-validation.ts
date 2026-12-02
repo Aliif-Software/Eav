@@ -15,6 +15,7 @@ import {
 } from '../core/model';
 import type { IFunctionRegistry } from '../core/registry';
 import { cloneValue, valuesEqual } from '../core/transaction';
+import { extractDependencies } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 import type { AuthoringSchema, SchemaTransformOptions } from '../schema';
 
@@ -317,15 +318,20 @@ export class EavEngineWithValidation extends EavEngine {
     this.updateValidationRulesForPath(path, field);
   }
 
-  protected override handleRemoveItem(command: RemoveItemCommand): boolean {
-    const itemSchema = this.schema[command.path]?.collection?.itemSchema;
+  protected override handleRemoveItem(command: RemoveItemCommand): string[] {
     const removed = super.handleRemoveItem(command);
-    if (removed && itemSchema) {
-      for (const fieldName of Object.keys(itemSchema)) {
-        this.validationRules.delete(`${command.path}[${command.index}].${fieldName}`);
-      }
+    for (const path of removed) {
+      this.validationRules.delete(path);
     }
     return removed;
+  }
+
+  protected override onUndoRemoveField(path: string): void {
+    this.validationRules.delete(path);
+  }
+
+  protected override onUndoRestoreField(path: string, field: EavField): void {
+    this.updateValidationRulesForPath(path, field);
   }
 
   protected applyCommandWithRecomputation(command: ActionCommand): void {
@@ -351,7 +357,7 @@ export class EavEngineWithValidation extends EavEngine {
   protected restoreStateBackup(backup: EngineStateBackup | ValidationStateBackup): void {
     super.restoreStateBackup(backup);
     if ('validationRules' in backup && backup.validationRules) {
-      this.validationRules = backup.validationRules;
+      this.validationRules = this.cloneValidationRules(backup.validationRules);
     }
   }
 
@@ -433,9 +439,12 @@ export class EavEngineWithValidation extends EavEngine {
       return false;
     }
 
-    const context: Record<string, ValueNode> = {
-      ...this.buildEvaluationContext(rule.path),
-    };
+    const rawDeps = extractDependencies(parseResult.node);
+    const context: Record<string, ValueNode> = this.buildScopedEvaluationContext(
+      rule.path,
+      rawDeps.includes(rule.path) ? rawDeps : [...rawDeps, rule.path],
+      true,
+    );
 
     if (value !== undefined) {
       const valueNode: ValueNode = { kind: 'value', value };

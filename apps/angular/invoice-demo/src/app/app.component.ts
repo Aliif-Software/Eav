@@ -103,7 +103,7 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
           <span class="text-xs text-muted"
             >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
-          <span class="text-xs font-mono text-muted">v0.1.0-beta.5</span>
+          <span class="text-xs font-mono text-muted">v0.1.0-beta.6</span>
         </div>
       </footer>
     </div>

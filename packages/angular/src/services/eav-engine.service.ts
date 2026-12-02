@@ -19,6 +19,7 @@ import {
   FieldSlice,
   FunctionArity,
   FunctionCallback,
+  FunctionRegistrationOptions,
   IBlackboard,
   SchemaTransform,
   SchemaTransformOptions,
@@ -167,13 +168,23 @@ export class EavEngineService implements OnDestroy {
    * Register a custom domain function. Must be called before `compile()` freezes the engine's
    * function registry; calling after compile surfaces core's `RegistryFrozen` error.
    */
-  public registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void {
+  public registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void {
     if (this.engine?.isCompiled()) {
-      this.engine.registerFunction(name, arity, evaluate);
+      this.engine.registerFunction(name, arity, evaluate, options);
       return;
     }
-    this.pendingFunctions.set(name, { name, arity, evaluate });
-    this.engine?.registerFunction(name, arity, evaluate);
+    this.pendingFunctions.set(name, {
+      name,
+      arity,
+      evaluate,
+      ...(options?.pure !== undefined ? { pure: options.pure } : {}),
+    });
+    this.engine?.registerFunction(name, arity, evaluate, options);
   }
 
   /** Register a named custom validator (can be called before or after compile). */
@@ -198,7 +209,12 @@ export class EavEngineService implements OnDestroy {
 
     const engine = new EavEngineWithValidation();
     for (const fn of this.pendingFunctions.values()) {
-      engine.registerFunction(fn.name, fn.arity, fn.evaluate);
+      engine.registerFunction(
+        fn.name,
+        fn.arity,
+        fn.evaluate,
+        fn.pure !== undefined ? { pure: fn.pure } : undefined,
+      );
     }
     for (const [name, fn] of this.pendingValidators) {
       engine.registerValidator(name, fn);

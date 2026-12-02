@@ -48,9 +48,29 @@ export const ErrorCode = {
   InvalidValidatorName: 'EAV_INVALID_VALIDATOR_NAME',
   MigrationError: 'EAV_MIGRATION_ERROR',
   InvalidSchemaVersion: 'EAV_INVALID_SCHEMA_VERSION',
+  InvalidTimeZone: 'EAV_INVALID_TIME_ZONE',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
+
+export const TimeZone = {
+  Utc: 'UTC',
+} as const;
+export type TimeZone = (typeof TimeZone)[keyof typeof TimeZone];
+
+export const EvalPhase = {
+  Compile: 'compile',
+  Visibility: 'visibility',
+  Evaluate: 'evaluate',
+  Derive: 'derive',
+} as const;
+export type EvalPhase = (typeof EvalPhase)[keyof typeof EvalPhase];
+
+export const DateConstant = {
+  MsPerDay: 86_400_000,
+  IsoYearLength: 4,
+  IsoDatePartLength: 2,
+} as const;
 
 export const ValidationRuleName = {
   Required: 'required',
@@ -59,6 +79,20 @@ export const ValidationRuleName = {
   Async: 'async',
 } as const;
 export type ValidationRuleName = (typeof ValidationRuleName)[keyof typeof ValidationRuleName];
+
+export const SchemaLintCode = {
+  CycleDetected: 'CYCLE_DETECTED',
+  UnusedComputed: 'UNUSED_COMPUTED',
+  EmptyRule: 'EMPTY_RULE',
+  InvalidRuleSyntax: 'INVALID_RULE_SYNTAX',
+  UndefinedDependency: 'UNDEFINED_DEPENDENCY',
+  EmptyVisibility: 'EMPTY_VISIBILITY',
+  InvalidVisibilitySyntax: 'INVALID_VISIBILITY_SYNTAX',
+  EmptyValidation: 'EMPTY_VALIDATION',
+  InvalidValidationSyntax: 'INVALID_VALIDATION_SYNTAX',
+  ImpureFunctionCall: 'IMPURE_FUNCTION_CALL',
+} as const;
+export type SchemaLintCode = (typeof SchemaLintCode)[keyof typeof SchemaLintCode];
 
 export const ResetMode = {
   ToSchemaDefault: 'TO_SCHEMA_DEFAULT',

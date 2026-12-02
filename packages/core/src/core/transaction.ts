@@ -26,6 +26,7 @@ export interface ITransactionCoordinator {
   applyCommand(command: ActionCommand): void;
   stageNode(path: string, node: ValueNode, structural?: boolean): void;
   stageDeletion(path: string): void;
+  getPendingNode(path: string): ValueNode | undefined;
   getPendingChanges(): Map<string, ValueNode>;
   getDeletedPaths(): Set<string>;
   getTransactionId(): string;
@@ -41,11 +42,18 @@ interface FrameState {
   startTime: number;
 }
 
+export function cloneEvalError(error: EvalError): EvalError {
+  return {
+    ...error,
+    ...(error.dependencyChain !== undefined ? { dependencyChain: [...error.dependencyChain] } : {}),
+  };
+}
+
 function cloneNode(node: ValueNode): ValueNode {
   if (node.kind === 'value') {
     return { kind: 'value', value: cloneValue(node.value) };
   }
-  return { kind: 'error', error: { ...node.error } };
+  return { kind: 'error', error: cloneEvalError(node.error) };
 }
 
 export function cloneValue(value: EngineValue): EngineValue {
@@ -103,7 +111,15 @@ export function nodeEquals(left: ValueNode | undefined, right: ValueNode | undef
     return valuesEqual(left.value, right.value);
   }
   if (left.kind === 'error' && right.kind === 'error') {
-    return left.error.code === right.error.code && left.error.message === right.error.message;
+    return (
+      left.error.code === right.error.code &&
+      left.error.message === right.error.message &&
+      left.error.path === right.error.path &&
+      left.error.dependencyPath === right.error.dependencyPath &&
+      left.error.phase === right.error.phase &&
+      left.error.rowKey === right.error.rowKey &&
+      valuesEqual(left.error.dependencyChain, right.error.dependencyChain)
+    );
   }
   return false;
 }
@@ -135,6 +151,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   constructor(
     private blackboard: IBlackboard,
     private generateId: () => string = () => Math.random().toString(36).substring(2, 15),
+    private clock: () => number = () => Date.now(),
   ) {}
 
   setSchemaProvider(provider: () => EavSchema): void {
@@ -157,7 +174,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         resetPaths: new Set(),
         structuralPaths: new Set(),
         transactionId: this.generateId(),
-        startTime: Date.now(),
+        startTime: this.clock(),
       };
     }
     const frame = this.requireFrame();
@@ -183,7 +200,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       }
       this.blackboard.set(path, node);
       if (node.kind === 'value') changes[path] = node.value;
-      else errors[path] = node.error;
+      else errors[path] = cloneEvalError(node.error);
     }
     for (const path of frame.deletedPaths) this.blackboard.delete(path);
 
@@ -271,6 +288,10 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     }
     this.deletedPaths().add(path);
     this.pendingChanges().delete(path);
+  }
+
+  getPendingNode(path: string): ValueNode | undefined {
+    return this.frame?.pendingChanges.get(path);
   }
 
   getPendingChanges(): Map<string, ValueNode> {

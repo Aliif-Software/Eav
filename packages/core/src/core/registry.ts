@@ -6,16 +6,21 @@ import {
   type FunctionArity,
   type FunctionCallback,
   type FunctionDefinition,
+  type FunctionRegistrationOptions,
   type EvalResult,
   type EngineValue,
+  type IFunctionRegistryView,
 } from './model';
 
-export interface IFunctionRegistry {
-  get(name: string): FunctionDefinition | undefined;
+export interface IFunctionRegistry extends IFunctionRegistryView {
   register(def: FunctionDefinition): void;
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void;
   freeze(): void;
-  isFrozen(): boolean;
 }
 
 export class FunctionRegistry implements IFunctionRegistry {
@@ -45,11 +50,17 @@ export class FunctionRegistry implements IFunctionRegistry {
     this.definitions.set(def.name, def);
   }
 
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void {
+  registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void {
     this.register({
       name,
       arity,
       mode: FunctionMode.Eager,
+      ...(options?.pure !== undefined ? { pure: options.pure } : {}),
       evaluate: (args) => normalizeFunctionResult(evaluate([...args])),
     });
   }

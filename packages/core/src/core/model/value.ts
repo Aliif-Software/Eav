@@ -1,4 +1,4 @@
-import type { ErrorCode } from '../../constants';
+import type { ErrorCode, EvalPhase } from '../../constants';
 
 export type Primitive = number | string | boolean | null;
 export type EngineValue = Primitive | EngineValue[];
@@ -8,6 +8,9 @@ export interface EvalError {
   message: string;
   path?: string;
   dependencyPath?: string;
+  phase?: EvalPhase;
+  rowKey?: string;
+  dependencyChain?: readonly string[];
 }
 
 export type ValueNode = { kind: 'value'; value: EngineValue } | { kind: 'error'; error: EvalError };

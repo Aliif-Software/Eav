@@ -822,18 +822,18 @@ describe('Evaluator', () => {
       if (today.ok) expect(String(today.value)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
 
-    it('computes TODAY from local date parts instead of a UTC string', () => {
+    it('computes TODAY in UTC by default without calling toISOString', () => {
       const utc = vi.spyOn(Date.prototype, 'toISOString').mockImplementation(() => {
-        throw new Error('TODAY used UTC');
+        throw new Error('TODAY should use UTC date parts directly');
       });
       try {
         const result = evaluateExpression('TODAY()');
         expect(result.ok).toBe(true);
         if (result.ok) {
           const now = new Date();
-          const month = String(now.getMonth() + 1).padStart(2, '0');
-          const day = String(now.getDate()).padStart(2, '0');
-          expect(result.value).toBe(`${now.getFullYear()}-${month}-${day}`);
+          const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+          const day = String(now.getUTCDate()).padStart(2, '0');
+          expect(result.value).toBe(`${now.getUTCFullYear()}-${month}-${day}`);
         }
       } finally {
         utc.mockRestore();

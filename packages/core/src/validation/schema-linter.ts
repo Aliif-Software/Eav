@@ -1,13 +1,19 @@
-import { ValidationRuleName } from '../constants';
-import type { EavField, EavSchema } from '../core/model';
-import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import { SchemaLintCode, ValidationRuleName } from '../constants';
+import type { EavField, EavSchema, IFunctionRegistryView } from '../core/model';
+import { FunctionRegistry } from '../core/registry';
+import {
+  DependencyGraph,
+  extractCalledFunctions,
+  extractDependencies,
+} from '../graph/dependency-graph';
+import type { ASTNode } from '../parser/ast';
 import { Parser } from '../parser/parser';
 
 export type SchemaLintSeverity = 'error' | 'warning' | 'info';
 
 export interface SchemaLintIssue {
   severity: SchemaLintSeverity;
-  code: string;
+  code: SchemaLintCode | string;
   path?: string;
   message: string;
 }
@@ -17,26 +23,43 @@ export interface SchemaLintResult {
   issues: SchemaLintIssue[];
 }
 
+export interface SchemaLintOptions {
+  readonly registry?: IFunctionRegistryView;
+}
+
 /**
  * Static analysis for EAV schemas (no engine compile required for basic checks). Detects empty
- * rules, unparseable expressions, missing dependencies, dependency cycles, and unused fields.
+ * rules, unparseable expressions, missing dependencies, dependency cycles, unused fields, and calls
+ * to functions declared with `pure: false`.
  */
-export function lintSchema(schema: EavSchema): SchemaLintResult {
+export function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult {
   const issues: SchemaLintIssue[] = [];
   const parser = new Parser();
+  const registry: IFunctionRegistryView =
+    options?.registry ?? FunctionRegistry.createWithBuiltins();
   const dependencyGraph = new DependencyGraph();
   const fieldPaths = new Set(Object.keys(schema));
   const referenced = new Set<string>();
 
   for (const [path, field] of Object.entries(schema)) {
-    lintField(path, field, parser, dependencyGraph, fieldPaths, referenced, issues, schema);
+    lintField(
+      path,
+      field,
+      parser,
+      registry,
+      dependencyGraph,
+      fieldPaths,
+      referenced,
+      issues,
+      schema,
+    );
   }
 
   const cycles = dependencyGraph.detectCycles();
   for (const cycle of cycles) {
     issues.push({
       severity: 'error',
-      code: 'CYCLE_DETECTED',
+      code: SchemaLintCode.CycleDetected,
       ...(cycle[0] ? { path: cycle[0] } : {}),
       message: `Dependency cycle detected: ${cycle.join(' -> ')}`,
     });
@@ -50,7 +73,7 @@ export function lintSchema(schema: EavSchema): SchemaLintResult {
     if (!isInput && !isCollection && !referenced.has(path) && field.rule) {
       issues.push({
         severity: 'info',
-        code: 'UNUSED_COMPUTED',
+        code: SchemaLintCode.UnusedComputed,
         path,
         message: `Computed field "${path}" is not referenced by other rules`,
       });
@@ -61,10 +84,32 @@ export function lintSchema(schema: EavSchema): SchemaLintResult {
   return { ok, issues };
 }
 
+function lintImpureCalls(
+  ast: ASTNode,
+  path: string,
+  expressionKind: string,
+  registry: IFunctionRegistryView,
+  issues: SchemaLintIssue[],
+): void {
+  // extractCalledFunctions deduplicates by callee name within one AST.
+  for (const callee of extractCalledFunctions(ast)) {
+    const def = registry.get(callee);
+    if (def?.pure === false) {
+      issues.push({
+        severity: 'warning',
+        code: SchemaLintCode.ImpureFunctionCall,
+        path,
+        message: `${expressionKind} at "${path}" calls impure function "${callee}"`,
+      });
+    }
+  }
+}
+
 function lintField(
   path: string,
   field: EavField,
   parser: Parser,
+  registry: IFunctionRegistryView,
   dependencyGraph: DependencyGraph,
   fieldPaths: Set<string>,
   referenced: Set<string>,
@@ -77,7 +122,7 @@ function lintField(
     if (field.rule.trim() === '') {
       issues.push({
         severity: 'error',
-        code: 'EMPTY_RULE',
+        code: SchemaLintCode.EmptyRule,
         path,
         message: `Empty rule at "${path}"`,
       });
@@ -86,11 +131,12 @@ function lintField(
       if (!parseResult.ok) {
         issues.push({
           severity: 'error',
-          code: 'INVALID_RULE_SYNTAX',
+          code: SchemaLintCode.InvalidRuleSyntax,
           path,
           message: `Invalid rule at "${path}": ${parseResult.error.message}`,
         });
       } else {
+        lintImpureCalls(parseResult.node, path, 'Rule', registry, issues);
         const deps = extractDependencies(parseResult.node);
         allDeps.push(...deps);
         for (const dep of deps) {
@@ -99,7 +145,7 @@ function lintField(
           if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
             issues.push({
               severity: 'error',
-              code: 'UNDEFINED_DEPENDENCY',
+              code: SchemaLintCode.UndefinedDependency,
               path,
               message: `Rule at "${path}" references undefined identifier "${dep}"`,
             });
@@ -113,7 +159,7 @@ function lintField(
     if (field.visibility.rule.trim() === '') {
       issues.push({
         severity: 'error',
-        code: 'EMPTY_VISIBILITY',
+        code: SchemaLintCode.EmptyVisibility,
         path,
         message: `Empty visibility rule at "${path}"`,
       });
@@ -122,11 +168,12 @@ function lintField(
       if (!parseResult.ok) {
         issues.push({
           severity: 'error',
-          code: 'INVALID_VISIBILITY_SYNTAX',
+          code: SchemaLintCode.InvalidVisibilitySyntax,
           path,
           message: `Invalid visibility at "${path}": ${parseResult.error.message}`,
         });
       } else {
+        lintImpureCalls(parseResult.node, path, 'Visibility rule', registry, issues);
         const deps = extractDependencies(parseResult.node);
         allDeps.push(...deps);
         for (const dep of deps) {
@@ -135,7 +182,7 @@ function lintField(
           if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
             issues.push({
               severity: 'error',
-              code: 'UNDEFINED_DEPENDENCY',
+              code: SchemaLintCode.UndefinedDependency,
               path,
               message: `Visibility rule at "${path}" references undefined identifier "${dep}"`,
             });
@@ -146,55 +193,73 @@ function lintField(
   }
 
   dependencyGraph.register(path, allDeps);
-  lintValidations(path, field, parser, issues);
+  lintValidations(path, field, parser, registry, issues);
 
   if (field.collection?.itemSchema) {
-    for (const [itemKey, itemField] of Object.entries(field.collection.itemSchema)) {
-      const itemPath = `${path}[*].${itemKey}`;
+    lintCollectionItemSchema(path, field.collection.itemSchema, parser, registry, issues);
+  }
+}
 
-      if (itemField.rule !== undefined) {
-        if (itemField.rule.trim() === '') {
+function lintCollectionItemSchema(
+  collectionPath: string,
+  itemSchema: Record<string, EavField>,
+  parser: Parser,
+  registry: IFunctionRegistryView,
+  issues: SchemaLintIssue[],
+): void {
+  for (const [itemKey, itemField] of Object.entries(itemSchema)) {
+    const itemPath = `${collectionPath}[*].${itemKey}`;
+
+    if (itemField.rule !== undefined) {
+      if (itemField.rule.trim() === '') {
+        issues.push({
+          severity: 'error',
+          code: SchemaLintCode.EmptyRule,
+          path: itemPath,
+          message: `Empty rule on collection item field "${itemKey}"`,
+        });
+      } else {
+        const parseResult = parser.parse(itemField.rule);
+        if (!parseResult.ok) {
           issues.push({
             severity: 'error',
-            code: 'EMPTY_RULE',
+            code: SchemaLintCode.InvalidRuleSyntax,
             path: itemPath,
-            message: `Empty rule on collection item field "${itemKey}"`,
+            message: `Invalid rule at "${itemPath}": ${parseResult.error.message}`,
           });
         } else {
-          const parseResult = parser.parse(itemField.rule);
-          if (!parseResult.ok) {
-            issues.push({
-              severity: 'error',
-              code: 'INVALID_RULE_SYNTAX',
-              path: itemPath,
-              message: `Invalid rule at "${itemPath}": ${parseResult.error.message}`,
-            });
-          }
+          lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
         }
       }
+    }
 
-      if (itemField.visibility?.rule !== undefined) {
-        if (itemField.visibility.rule.trim() === '') {
+    if (itemField.visibility?.rule !== undefined) {
+      if (itemField.visibility.rule.trim() === '') {
+        issues.push({
+          severity: 'error',
+          code: SchemaLintCode.EmptyVisibility,
+          path: itemPath,
+          message: `Empty visibility rule at "${itemPath}"`,
+        });
+      } else {
+        const parseResult = parser.parse(itemField.visibility.rule);
+        if (!parseResult.ok) {
           issues.push({
             severity: 'error',
-            code: 'EMPTY_VISIBILITY',
+            code: SchemaLintCode.InvalidVisibilitySyntax,
             path: itemPath,
-            message: `Empty visibility rule at "${itemPath}"`,
+            message: `Invalid visibility at "${itemPath}": ${parseResult.error.message}`,
           });
         } else {
-          const parseResult = parser.parse(itemField.visibility.rule);
-          if (!parseResult.ok) {
-            issues.push({
-              severity: 'error',
-              code: 'INVALID_VISIBILITY_SYNTAX',
-              path: itemPath,
-              message: `Invalid visibility at "${itemPath}": ${parseResult.error.message}`,
-            });
-          }
+          lintImpureCalls(parseResult.node, itemPath, 'Visibility rule', registry, issues);
         }
       }
+    }
 
-      lintValidations(itemPath, itemField, parser, issues);
+    lintValidations(itemPath, itemField, parser, registry, issues);
+
+    if (itemField.collection?.itemSchema) {
+      lintCollectionItemSchema(itemPath, itemField.collection.itemSchema, parser, registry, issues);
     }
   }
 }
@@ -203,6 +268,7 @@ function lintValidations(
   path: string,
   field: EavField,
   parser: Parser,
+  registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
 ): void {
   if (!field.validations) return;
@@ -217,7 +283,7 @@ function lintValidations(
     if (v.rule.trim() === '') {
       issues.push({
         severity: 'error',
-        code: 'EMPTY_VALIDATION',
+        code: SchemaLintCode.EmptyValidation,
         path,
         message: `Empty validation rule at "${path}"`,
       });
@@ -227,10 +293,12 @@ function lintValidations(
     if (!parseResult.ok) {
       issues.push({
         severity: 'error',
-        code: 'INVALID_VALIDATION_SYNTAX',
+        code: SchemaLintCode.InvalidValidationSyntax,
         path,
         message: `Invalid validation at "${path}": ${parseResult.error.message}`,
       });
+    } else {
+      lintImpureCalls(parseResult.node, path, 'Validation rule', registry, issues);
     }
   }
 }
@@ -243,10 +311,12 @@ function resolvesDependency(dep: string, schema: EavSchema, fieldPaths: Set<stri
   let fields: Record<string, EavField> = schema;
   const parts = dep.split('.');
   for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!;
+    const part = parts[i];
+    if (part === undefined) return false;
     const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
     if (collectionMatch) {
-      const collectionName = collectionMatch[1]!;
+      const collectionName = collectionMatch[1];
+      if (!collectionName) return false;
       const collectionField = fields[collectionName];
       if (!collectionField?.collection?.itemSchema) return false;
       fields = collectionField.collection.itemSchema;

@@ -1,5 +1,10 @@
 import type { ActionCommand } from './command';
-import type { FunctionArity, FunctionCallback, IFunctionRegistryView } from './function';
+import type {
+  FunctionArity,
+  FunctionCallback,
+  FunctionRegistrationOptions,
+  IFunctionRegistryView,
+} from './function';
 import type {
   ChangeSet,
   CollectionRowEntry,
@@ -10,7 +15,12 @@ import type {
 import type { EavSchema, EngineValue, IBlackboard } from './value';
 
 export interface IEavEngine {
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void;
   compile(schema: EavSchema, options?: CompileOptions): void;
   getSchemaVersion(): string | undefined;
   dispatch(command: ActionCommand): ChangeSet;

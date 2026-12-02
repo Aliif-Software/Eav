@@ -1,8 +1,8 @@
 # @aliifsoftware/eav-core
 
-Framework-agnostic EAV rule and expression engine for schema-driven forms.
+Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](../../API.md) · [Known Limitations](../../docs/LIMITATIONS.md) · [Release Guide](../../docs/RELEASING.md)
+[API Reference](../../API.md) | [Design Contract](../../DESIGN.md) | [Benchmarks](../../docs/BENCHMARKS.md) | [Known Limitations](../../docs/LIMITATIONS.md) | [Release Guide](../../docs/RELEASING.md)
 
 ## Installation
 
@@ -10,20 +10,24 @@ Framework-agnostic EAV rule and expression engine for schema-driven forms.
 pnpm add @aliifsoftware/eav-core
 ```
 
+Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
+
 ## Features
 
-- Deterministic schema compilation with Tarjan cycle detection
+- Deterministic schema compilation with Tarjan cycle detection and injectable runtime sources (`clock`, `timeZone`, `idGenerator`)
 - AST expression parser and evaluator (arithmetic, comparisons, logical, ternary, and custom functions without `eval`)
+- Incremental reverse-edge DAG recomputation, indexed `Omit` and `Reset` visibility policies, scoped dependency evaluation, and two-tier transaction savepoints for O(|affected|) updates
 - Transactional `dispatch`, nested `batch` with savepoints, and `execute` commands with atomic rollback on error and no-op suppression
 - Core-owned transactional collection row identity (`getCollectionRows`, `getCollectionRowKey`, `resolveCollectionPath`, `removeItemByKey`) preserved across rollback, undo, redo, and `importState`
-- Incremental dependency-graph recomputation and wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
+- Wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
+- Structured evaluation diagnostics (`EvalError.path`, `dependencyPath`, `phase`, `rowKey`, `dependencyChain`) and zero-overhead opt-in `EngineOptions.onTrace` profiling hook
 - Versioned `AuthoringSchema` transformation via `SchemaTransform`
-- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`) with automatic epoch-based cancellation on commit, undo, redo, compile, and destroy, plus `getFieldSlice()` and `getValidationSummary()`
+- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`) with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
 - `explain(path)` introspection, `exportState()` / `importState()`, atomic `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
 - `EavPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
-- Fixed point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` precision helpers
-- Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built ins
-- `lintSchema` static schema linter with visibility and value cycle detection
+- Fixed-point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` helpers
+- Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built-ins
+- `lintSchema(schema, options?)` static schema linter with cycle checks and impure function warnings (`SchemaLintCode.ImpureFunctionCall`)
 
 ## Quick Start
 
@@ -34,9 +38,13 @@ import {
   CommandType,
   EavEngine,
   EngineHistory,
+  TimeZone,
 } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngine();
+const engine = new EavEngine(undefined, undefined, {
+  clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
+  timeZone: TimeZone.Utc,
+});
 engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 2);
 engine.compile({
   n: { value: 21 },
@@ -54,6 +62,23 @@ engine.dispatch({
 });
 history.undo(); // restores n to 21 and out to 42
 ```
+
+## Determinism and Static Purity Linting
+
+Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers.
+
+- `TODAY()` formats the configured `clock` in the configured `timeZone` when its owning rule executes and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
+- Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine does not alter scheduling, dependency tracking, or caching based on `pure`.
+- Run `lintSchema(schema, { registry })` during CI or authoring to flag calls to `TODAY()` or custom `pure: false` functions (`SchemaLintCode.ImpureFunctionCall`).
+
+## Observability and Diagnostics
+
+- `EvalError` reports the owning field `path`, optional failing reference `dependencyPath`, `phase` (`EvalPhase`), collection `rowKey`, and propagated `dependencyChain`.
+- Pass `onTrace` in `EngineOptions` to receive `EvaluationTraceEvent` records (`transactionId`, `triggeredPaths`, `executionPlan`, `evaluatedPaths`, `skippedNoOpCount`, `durationMs`, and `visibilityErrors`). When omitted, tracing performs zero allocations and zero timing calls.
+
+## Numeric Precision Boundary
+
+Fields with `precision: NumericMode.Decimal` use `ScaledBigIntDecimalAdapter` (six decimal places in `BigInt` intermediates, rejecting magnitudes above `1e15`). Because values are stored and returned as JS `number` values, results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`.
 
 ## Validation
 
@@ -80,7 +105,7 @@ const result = engine.validateField('qty');
 
 Validation rules can reference the field's path, the `value` alias, built-in validators (`required`, `requiredTrue`, `email`), or custom validators registered via `registerValidator()`. Hidden fields are skipped during validation. Every visibility rule requires an explicit `onHide` policy of `omit`, `preserve`, or `reset`.
 
-## State Persistence & Migrations
+## State Persistence and Migrations
 
 1. Persist your schema version alongside `engine.exportState()`.
 2. On load, compile the target schema, run `applyMigrations(savedState, steps, targetVersion, targetSchema)` if the saved state came from an older schema version, and call `engine.importState(migrated.state)`.

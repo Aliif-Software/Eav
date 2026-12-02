@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { CommandOrigin, CommandType, ErrorCode, ResetMode, ResetScope } from '../src/constants';
+import {
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  EvalPhase,
+  ResetMode,
+  ResetScope,
+} from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 import {
@@ -124,6 +131,9 @@ describe('EavEngine', () => {
         error: {
           code: ErrorCode.EvalTypeMismatch,
           message: 'Expected number, got string',
+          path: 'Result',
+          phase: EvalPhase.Evaluate,
+          dependencyChain: ['Result'],
         },
       });
     });

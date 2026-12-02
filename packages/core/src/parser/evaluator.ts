@@ -4,11 +4,14 @@ import {
   FunctionMode,
   FunctionName,
   type EvalResult,
+  type EvalRuntimeContext,
   type EngineValue,
   type ValueNode,
 } from '../core/model';
 import type { PrecisionMode } from '../core/model';
 import type { IFunctionRegistry } from '../core/registry';
+import { createEvalRuntimeContext } from '../core/runtime-clock';
+import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
 import type { IPrecisionPolicy } from '../precision/precision-policy';
 import type {
@@ -60,11 +63,16 @@ export interface NumericPrecisionContext {
 }
 
 export class Evaluator implements IEvaluator {
+  private readonly runtime: EvalRuntimeContext;
+
   constructor(
     private functionRegistry: IFunctionRegistry,
     private numericAdapter: NumericAdapter = new Ieee754Adapter(),
     private precisionContext?: NumericPrecisionContext,
-  ) {}
+    runtime?: EvalRuntimeContext,
+  ) {
+    this.runtime = runtime ?? createEvalRuntimeContext();
+  }
 
   evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     return this.evaluateChecked(ast, context);
@@ -140,7 +148,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Identifier "${node.name}" is not defined`,
-          path: node.name,
+          dependencyPath: node.name,
         },
       };
     }
@@ -152,7 +160,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Identifier "${node.name}" is not defined`,
-          path: node.name,
+          dependencyPath: node.name,
         },
       };
     }
@@ -160,7 +168,13 @@ export class Evaluator implements IEvaluator {
     if (valueNode.kind === 'error') {
       return {
         ok: false,
-        error: valueNode.error,
+        error: {
+          ...valueNode.error,
+          dependencyPath: valueNode.error.path ?? node.name,
+          ...(valueNode.error.dependencyChain !== undefined
+            ? { dependencyChain: [...valueNode.error.dependencyChain] }
+            : {}),
+        },
       };
     }
 
@@ -391,11 +405,22 @@ export class Evaluator implements IEvaluator {
           error: {
             code: ErrorCode.EvalUndefinedRuntimeValue,
             message: `Property "${scopedPath}" is undefined`,
-            path: scopedPath,
+            dependencyPath: scopedPath,
           },
         };
       }
-      if (valueNode.kind === 'error') return { ok: false, error: valueNode.error };
+      if (valueNode.kind === 'error') {
+        return {
+          ok: false,
+          error: {
+            ...valueNode.error,
+            dependencyPath: valueNode.error.path ?? scopedPath,
+            ...(valueNode.error.dependencyChain !== undefined
+              ? { dependencyChain: [...valueNode.error.dependencyChain] }
+              : {}),
+          },
+        };
+      }
       return { ok: true, value: valueNode.value };
     }
 
@@ -410,6 +435,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalNullAccess,
           message: `Cannot access property "${node.property}" on ${typeof obj}`,
+          dependencyPath: node.property,
         },
       };
     }
@@ -421,7 +447,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Property "${node.property}" is undefined`,
-          path: node.property,
+          dependencyPath: node.property,
         },
       };
     }
@@ -433,7 +459,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Property "${node.property}" is undefined`,
-          path: node.property,
+          dependencyPath: node.property,
         },
       };
     }
@@ -445,8 +471,7 @@ export class Evaluator implements IEvaluator {
     wildcardPath: string,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const regexPattern = wildcardPath.replace(/\./g, '\\.').replace(/\[\*\]/g, '\\[\\d+\\]');
-    const regex = new RegExp(`^${regexPattern}$`);
+    const regex = wildcardPatternToRegex(wildcardPath);
 
     const values: EngineValue[] = [];
     for (const [path, valueNode] of Object.entries(context)) {
@@ -485,7 +510,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalOutOfBounds,
           message: `Index ${node.index} is out of bounds for array of length ${obj.length}`,
-          path: `[${node.index}]`,
+          dependencyPath: `[${node.index}]`,
         },
       };
     }
@@ -497,7 +522,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Value at index ${node.index} is undefined`,
-          path: `[${node.index}]`,
+          dependencyPath: `[${node.index}]`,
         },
       };
     }
@@ -553,7 +578,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUnknownFunction,
           message: `Unknown function: ${node.callee}`,
-          path: node.callee,
+          dependencyPath: node.callee,
         },
       };
     }
@@ -572,7 +597,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalInvalidArguments,
           message: `Function ${node.callee} received ${count} arguments, which does not match its arity`,
-          path: node.callee,
+          dependencyPath: node.callee,
         },
       };
     }
@@ -584,13 +609,14 @@ export class Evaluator implements IEvaluator {
     if (func.mode === FunctionMode.Lazy) {
       result = func.evaluate(node.args, {
         scope: context,
+        runtime: this.runtime,
         evaluate: (arg) => this.evaluateChecked(arg, context),
         evaluateIn: (arg, scope) => this.evaluateChecked(arg, scope),
       });
     } else {
       const argsResult = this.evaluateArgumentList(node.args, context);
       if (!argsResult.ok) return argsResult;
-      result = func.evaluate(argsResult.value);
+      result = func.evaluate(argsResult.value, this.runtime);
     }
 
     return result;

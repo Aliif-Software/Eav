@@ -498,4 +498,75 @@ describe('applyMigrations', () => {
     h.detach();
     e.destroy();
   });
+
+  it('preserves nested collection rowKey identity and sparse indices across undo, redo, and importState', () => {
+    const e = new EavEngine();
+    e.compile(
+      {
+        groups: {
+          collection: {
+            itemSchema: {
+              rate: { value: 2 },
+              items: {
+                collection: {
+                  itemSchema: {
+                    amount: { value: 0 },
+                    total: { rule: 'amount * $parent.rate' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        grandTotal: { rule: 'SUM(groups[*].items[*].total)' },
+      },
+      { schemaVersion: '1.0' },
+    );
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.appendItem('groups', { rate: 2 });
+    e.appendItem('groups[0].items', { amount: 10 });
+    e.appendItem('groups[0].items', { amount: 20 });
+    e.appendItem('groups[0].items', { amount: 30 });
+
+    const initialGroups = e.getCollectionRows('groups');
+    const initialItems = e.getCollectionRows('groups[0].items');
+    const firstKey = initialItems[0]?.key ?? '';
+    const secondKey = initialItems[1]?.key ?? '';
+    const thirdKey = initialItems[2]?.key ?? '';
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 120 });
+
+    // Remove first and third rows by stable key -> leaves sparse index 1
+    e.removeItemByKey('groups[0].items', firstKey);
+    e.removeItemByKey('groups[0].items', thirdKey);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([{ key: secondKey, index: 1 }]);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 40 });
+
+    // Undo restores index 2 with its exact original key
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([
+      { key: secondKey, index: 1 },
+      { key: thirdKey, index: 2 },
+    ]);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 100 });
+
+    // Undo again restores index 0 with its exact original key
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('groups')).toEqual(initialGroups);
+    expect(e.getCollectionRows('groups[0].items')).toEqual(initialItems);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 120 });
+
+    // Redo twice returns cleanly to sparse index 1 with the exact surviving key
+    expect(h.redo()).toBe(true);
+    expect(h.redo()).toBe(true);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([{ key: secondKey, index: 1 }]);
+    expect(e.resolveCollectionPath('groups[0].items', secondKey, 'total')).toBe(
+      'groups[0].items[1].total',
+    );
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 40 });
+
+    h.detach();
+    e.destroy();
+  });
 });

@@ -8,9 +8,14 @@ Computation engine for rule compilation, dependency tracking, and transactional 
 
 ```typescript
 class EavEngine implements IEavEngine, IExecutionEngine {
-  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry)
+  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry, options?: EngineOptions)
 
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void
+  registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void
   compile(schema: EavSchema | AuthoringSchema, options?: CompileOptions & SchemaTransformOptions): void
   dispatch(command: ActionCommand): ChangeSet
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
@@ -38,9 +43,27 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   exportState(): ExportedEngineState
   importState(state: ExportedEngineState): ChangeSet
 }
+
+interface EngineOptions {
+  readonly maxReentrantQueueDepth?: number;
+  readonly maxDerivationPasses?: number;
+  readonly maxHiddenResetPasses?: number;
+  readonly clock?: () => number;
+  readonly timeZone?: string;
+  readonly idGenerator?: () => string;
+  readonly onTrace?: (event: EvaluationTraceEvent) => void;
+}
+
+interface FunctionRegistrationOptions {
+  readonly pure?: boolean;
+}
 ```
 
-Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, and `FunctionName` constants instead of raw strings.
+Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
+
+- `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Two engines with identical schema, command sequence, fixed `clock`, `timeZone`, and `idGenerator` produce deeply identical `ChangeSet` values and `exportState()` snapshots.
+- `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
+- `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
 
 ### `EavEngineWithValidation`
 
@@ -94,9 +117,35 @@ Nested object fields inside a collection item schema are flattened into dotted p
 
 Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
-### `lintSchema(schema)`
+### `lintSchema(schema, options?)`
 
-Performs static analysis on an `EavSchema` (checking for empty rules, syntax errors, and undefined dependencies) and returns `{ ok, issues }`.
+```typescript
+interface SchemaLintOptions {
+  readonly registry?: IFunctionRegistryView;
+}
+
+function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult;
+```
+
+Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
+
+When `options.registry` is omitted, `lintSchema()` resolves functions against `FunctionRegistry.createWithBuiltins()`. Calls to impure functions emit a `warning` issue with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`), deduplicated by function name within each expression AST.
+
+### `IDependencyGraph`
+
+```typescript
+interface IDependencyGraph {
+  register(target: string, dependencies: string[]): void;
+  unregister(target: string): void;
+  getExecutionPlan(changedPaths: string[]): string[];
+  resetDynamic(): void;
+  hasPath(path: string): boolean;
+  getDependencies(path: string): string[];
+  getDependents(path: string): string[];
+}
+```
+
+`DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and executes index-pointer Kahn topological sorting over only affected nodes and edges. `EavEngine.explain(path)` reads `getDependents(path)` directly.
 
 ### `EngineHistory` & Migrations
 
@@ -164,9 +213,19 @@ type ActionCommand =
   | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
-### `ChangeSet`
+### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
 ```typescript
+interface EvalError {
+  code: ErrorCode;
+  message: string;
+  path?: string;
+  dependencyPath?: string;
+  phase?: EvalPhase;
+  rowKey?: string;
+  dependencyChain?: readonly string[];
+}
+
 interface ChangeSet {
   transactionId: string;
   timestamp: number;
@@ -174,7 +233,19 @@ interface ChangeSet {
   errors: Record<string, EvalError>;
   deletedPaths: string[];
 }
+
+interface EvaluationTraceEvent {
+  readonly transactionId: string;
+  readonly triggeredPaths: readonly string[];
+  readonly executionPlan: readonly string[];
+  readonly evaluatedPaths: readonly string[];
+  readonly skippedNoOpCount: number;
+  readonly durationMs: number;
+  readonly visibilityErrors?: readonly EvalError[];
+}
 ```
+
+`EvalError.path` consistently holds the owning field path matching `ChangeSet.errors[path]`. Failing identifier, property, index, or callee references produced by the evaluator are recorded on `EvalError.dependencyPath`. `EvalPhase` defines `compile`, `visibility`, `evaluate`, and `derive`. When a field belongs to a collection row, `EvalError.rowKey` holds its innermost row key, and `dependencyChain` traces upstream propagation. Visibility errors remain non-throwing (`false`) and are reported on `EvaluationTraceEvent.visibilityErrors` when `onTrace` is active.
 
 ### `FieldExplanation` & `ExportedEngineState`
 
@@ -197,6 +268,7 @@ interface ExportedEngineState {
   schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
+  rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 ```
 
@@ -236,7 +308,7 @@ interface EavPlugin {
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
 | `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
-| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between ISO dates, and today as an ISO date using local date parts |
+| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between UTC ISO dates, and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). Marked `pure: false`. `TODAY()` runs only when its owning rule executes and does not subscribe to wall-clock changes |
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
@@ -269,7 +341,12 @@ class EavEngineService {
   readonly validations: WritableSignal<ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
-  registerFunction(name: string, arity: FunctionArity, evaluate: FunctionCallback): void;
+  registerFunction(
+    name: string,
+    arity: FunctionArity,
+    evaluate: FunctionCallback,
+    options?: FunctionRegistrationOptions,
+  ): void;
   registerValidator(name: string, validate: CustomValidatorFn): void;
   registerPlugin(plugin: EavPlugin): void;
   getUiSchema(): AuthoringSchema | undefined;
@@ -419,3 +496,4 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `EAV_INVALID_VALIDATOR_NAME` | Attempted to register a custom validator with an empty name |
 | `EAV_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
+| `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option |

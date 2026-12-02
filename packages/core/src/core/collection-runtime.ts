@@ -87,7 +87,9 @@ export function executeAppendCollectionItem(
   compileField: (path: string, field: EavField) => void,
   recomputeField: (path: string) => void,
   explicitIndex?: number,
-): number {
+  useIncrementalWildcards: boolean = false,
+  onRowMaterialized?: (index: number) => void,
+): { index: number; paths: string[] } {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
     throw new EavProtocolError(
@@ -118,7 +120,16 @@ export function executeAppendCollectionItem(
   }
 
   const newPaths = newFields.map((entry) => entry.path);
-  syncCollectionWildcards(schema, dependencyGraph, command.path);
+  if (useIncrementalWildcards) {
+    for (const path of newPaths) {
+      const wildcardPath = path.replace(/\[\d+\]/g, '[*]');
+      dependencyGraph.addWildcardEdge(wildcardPath, path);
+    }
+  } else {
+    syncCollectionWildcards(schema, dependencyGraph, command.path);
+  }
+
+  onRowMaterialized?.(nextIndex);
 
   for (const path of newPaths) {
     const compiled = compiledFields.get(path);
@@ -127,20 +138,19 @@ export function executeAppendCollectionItem(
     }
   }
 
-  const pending = transactionCoordinator.getPendingChanges();
   for (const path of newPaths) {
-    const node = pending.get(path) ?? blackboard.get(path);
+    const node = transactionCoordinator.getPendingNode(path) ?? blackboard.get(path);
     if (node) {
       transactionCoordinator.stageNode(path, node, true);
     }
   }
 
-  return nextIndex;
+  return { index: nextIndex, paths: newPaths };
 }
 
 /**
  * Remove all fields for a collection item index from schema, graph, and stage deletions. Returns
- * true if at least one concrete field existed and was removed.
+ * removed field paths (empty array when nothing existed at that index).
  */
 export function executeRemoveCollectionItem(
   command: RemoveItemCommand,
@@ -149,7 +159,8 @@ export function executeRemoveCollectionItem(
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
-): boolean {
+  useIncrementalWildcards: boolean = false,
+): string[] {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
     throw new EavProtocolError(
@@ -174,12 +185,19 @@ export function executeRemoveCollectionItem(
     }
   }
 
-  if (removedPaths.length === 0) return false;
+  if (removedPaths.length === 0) return removedPaths;
 
-  syncCollectionWildcards(schema, dependencyGraph, command.path);
+  if (useIncrementalWildcards) {
+    for (const path of removedPaths) {
+      const wildcardPath = path.replace(/\[\d+\]/g, '[*]');
+      dependencyGraph.removeWildcardEdge(wildcardPath, path);
+    }
+  } else {
+    syncCollectionWildcards(schema, dependencyGraph, command.path);
+  }
 
   for (const path of removedPaths) {
     transactionCoordinator.stageDeletion(path);
   }
-  return true;
+  return removedPaths;
 }

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 
-import { HiddenValueBehavior } from '../src/core/model';
+import { SchemaLintCode } from '../src/constants';
+import { ArityKind, FunctionName, HiddenValueBehavior } from '../src/core/model';
+import { FunctionRegistry } from '../src/core/registry';
 import { lintSchema } from '../src/validation/schema-linter';
 
 describe('lintSchema', () => {
@@ -107,6 +109,117 @@ describe('lintSchema', () => {
       a: { value: 1, rule: 'SUM_IF(values, $item > 0)' },
       b: { rule: '$parent.name' },
     });
-    expect(result.issues.some((issue) => issue.code === 'UNDEFINED_DEPENDENCY')).toBe(false);
+    expect(result.issues.some((issue) => issue.code === SchemaLintCode.UndefinedDependency)).toBe(
+      false,
+    );
+  });
+
+  describe('static purity checks', () => {
+    it('flags TODAY() across rules, visibility, validations, untaken lazy branches, and nested collection items', () => {
+      const result = lintSchema({
+        dueDate: {
+          value: '2026-06-01',
+          validations: [
+            { rule: 'DATE_DIFF(value, TODAY()) >= 0', message: 'Date cannot be in the past' },
+          ],
+        },
+        asOf: { rule: 'TODAY()' },
+        lazyBranch: { rule: "IF(false, TODAY(), '2026-01-01')" },
+        overdueBanner: {
+          value: 'Overdue',
+          visibility: {
+            rule: 'DATE_DIFF(TODAY(), dueDate) > 0',
+            onHide: HiddenValueBehavior.Omit,
+          },
+        },
+        groups: {
+          collection: {
+            itemSchema: {
+              items: {
+                collection: {
+                  itemSchema: {
+                    recordedOn: { rule: 'TODAY()' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      expect(result.ok).toBe(true);
+      const impureWarnings = result.issues.filter(
+        (issue) => issue.code === SchemaLintCode.ImpureFunctionCall,
+      );
+      expect(impureWarnings).toHaveLength(5);
+      for (const warning of impureWarnings) {
+        expect(warning.severity).toBe('warning');
+        expect(warning.message).toContain(FunctionName.Today);
+      }
+      expect(impureWarnings.map((w) => w.path).sort()).toEqual([
+        'asOf',
+        'dueDate',
+        'groups[*].items[*].recordedOn',
+        'lazyBranch',
+        'overdueBanner',
+      ]);
+    });
+
+    it('deduplicates repeated calls to the same impure function within one expression', () => {
+      const result = lintSchema({
+        zeroDays: { rule: 'DATE_DIFF(TODAY(), TODAY())' },
+        otherDate: { rule: 'TODAY()' },
+      });
+
+      const impureWarnings = result.issues.filter(
+        (issue) => issue.code === SchemaLintCode.ImpureFunctionCall,
+      );
+      expect(impureWarnings).toHaveLength(2);
+      expect(impureWarnings.map((w) => w.path).sort()).toEqual(['otherDate', 'zeroDays']);
+    });
+
+    it('treats custom functions without pure as pure and warns only for pure: false via options.registry', () => {
+      const registry = FunctionRegistry.createWithBuiltins();
+      registry.registerFunction('PURE_FN', { kind: ArityKind.Exact, count: 1 }, ([x]) => x ?? null);
+      registry.registerFunction('IMPURE_FN', { kind: ArityKind.Exact, count: 0 }, () => 42, {
+        pure: false,
+      });
+
+      const pureResult = lintSchema(
+        {
+          x: { value: 1 },
+          y: { rule: 'PURE_FN(x)' },
+        },
+        { registry },
+      );
+      expect(pureResult.issues.filter((i) => i.code === SchemaLintCode.ImpureFunctionCall)).toEqual(
+        [],
+      );
+
+      const impureResult = lintSchema(
+        {
+          x: { value: 1 },
+          y: { rule: 'PURE_FN(x) + IMPURE_FN()' },
+        },
+        { registry },
+      );
+      expect(impureResult.ok).toBe(true);
+      const warnings = impureResult.issues.filter(
+        (i) => i.code === SchemaLintCode.ImpureFunctionCall,
+      );
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.path).toBe('y');
+      expect(warnings[0]?.message).toContain('IMPURE_FN');
+    });
+
+    it('resolves built-in purity metadata when options.registry is omitted', () => {
+      const result = lintSchema({
+        stamp: { rule: 'TODAY()' },
+      });
+      expect(result.ok).toBe(true);
+      expect(
+        result.issues.filter((i) => i.code === SchemaLintCode.ImpureFunctionCall),
+      ).toHaveLength(1);
+    });
   });
 });
