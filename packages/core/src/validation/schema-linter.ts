@@ -272,7 +272,9 @@ function lintValidations(
   issues: SchemaLintIssue[],
 ): void {
   if (!field.validations) return;
-  for (const v of field.validations) {
+  for (let index = 0; index < field.validations.length; index += 1) {
+    const v = field.validations[index];
+    if (!v) continue;
     if (
       v.rule === ValidationRuleName.Required ||
       v.rule === ValidationRuleName.RequiredTrue ||
@@ -298,7 +300,7 @@ function lintValidations(
         message: `Invalid validation at "${path}": ${parseResult.error.message}`,
       });
     } else {
-      lintImpureCalls(parseResult.node, path, 'Validation rule', registry, issues);
+      lintImpureCalls(parseResult.node, path, `Validation rule #${index + 1}`, registry, issues);
     }
   }
 }

@@ -122,11 +122,12 @@ type FunctionDefinition =
 - `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
 - `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in the configured `timeZone`
-  (default `TimeZone.Utc`, `'UTC'`) when its owning rule executes. This aligns `TODAY()` with
-  `DATE_DIFF()` and prevents drift across host time zones. `TODAY()` does not subscribe to
-  wall-clock changes; callers wanting reactive date updates bind an explicit date input field such
-  as `effectiveDate`. When `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other
-  IANA time zones it uses `Intl.DateTimeFormat`. Browser callers that want local dates pass
+  (default `TimeZone.Utc`, `'UTC'`) whenever an expression containing it is evaluated (calculation
+  rules, visibility rules, or validation expressions). This aligns `TODAY()` with `DATE_DIFF()` and
+  prevents drift across host time zones. `TODAY()` does not subscribe to wall-clock changes; callers
+  wanting reactive date updates bind an explicit date input field such as `effectiveDate`. When
+  `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other IANA time zones it uses
+  `Intl.DateTimeFormat`. Browser callers that want local dates pass
   `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
   `EavProtocolError` with `EAV_INVALID_TIME_ZONE` at engine construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`

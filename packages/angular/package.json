@@ -52,7 +52,8 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav"
+		"url": "https://github.com/Aliif-Software/Eav",
+		"directory": "packages/angular"
 	},
 	"bugs": {
 		"url": "https://github.com/Aliif-Software/Eav/issues"

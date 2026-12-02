@@ -67,7 +67,7 @@ history.undo(); // restores n to 21 and out to 42
 
 Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers.
 
-- `TODAY()` formats the configured `clock` in the configured `timeZone` when its owning rule executes and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
+- `TODAY()` formats the configured `clock` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions) and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine does not alter scheduling, dependency tracking, or caching based on `pure`.
 - Run `lintSchema(schema, { registry })` during CI or authoring to flag calls to `TODAY()` or custom `pure: false` functions (`SchemaLintCode.ImpureFunctionCall`).
 

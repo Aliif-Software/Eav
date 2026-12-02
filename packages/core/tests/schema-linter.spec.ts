@@ -221,5 +221,27 @@ describe('lintSchema', () => {
         result.issues.filter((i) => i.code === SchemaLintCode.ImpureFunctionCall),
       ).toHaveLength(1);
     });
+
+    it('numbers validation rule impure-call diagnostics with 1-based validation indices', () => {
+      const result = lintSchema({
+        effectiveDate: {
+          value: '2026-06-01',
+          validations: [
+            { rule: 'DATE_DIFF(value, TODAY()) >= 0', message: 'Cannot be in the past' },
+            { rule: 'DATE_DIFF(value, TODAY()) <= 30', message: 'Must be within 30 days' },
+          ],
+        },
+      });
+
+      expect(result.ok).toBe(true);
+      const warnings = result.issues.filter((i) => i.code === SchemaLintCode.ImpureFunctionCall);
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]?.message).toBe(
+        `Validation rule #1 at "effectiveDate" calls impure function "${FunctionName.Today}"`,
+      );
+      expect(warnings[1]?.message).toBe(
+        `Validation rule #2 at "effectiveDate" calls impure function "${FunctionName.Today}"`,
+      );
+    });
   });
 });

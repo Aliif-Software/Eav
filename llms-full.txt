@@ -54,7 +54,7 @@ Custom functions must be registered before calling `compile()`.
 - `EavEngine` accepts `EngineOptions` (`clock`, `timeZone`, `idGenerator`, `onTrace`) as the third constructor parameter.
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Two engines compiled with the same schema and driven by the same command sequence, fixed `clock`, `timeZone`, and `idGenerator` produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots.
-- `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` when its owning rule executes. It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
+- `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
 - Call `lintSchema(schema, { registry })` to detect calls to `TODAY()` or custom `pure: false` functions across rules, visibility expressions, validations, and nested collections (`SchemaLintCode.ImpureFunctionCall`).
 
@@ -305,11 +305,12 @@ type FunctionDefinition =
 - `ROUND` uses `{ kind: 'exact', count: 2 }` and requires an integer `digits` argument with
   `|digits| <= 15`. Out-of-range or non-integer `digits` fail with `EVAL_INVALID_ARGUMENT`.
 - `TODAY()` reads from the engine `clock` and formats `YYYY-MM-DD` in the configured `timeZone`
-  (default `TimeZone.Utc`, `'UTC'`) when its owning rule executes. This aligns `TODAY()` with
-  `DATE_DIFF()` and prevents drift across host time zones. `TODAY()` does not subscribe to
-  wall-clock changes; callers wanting reactive date updates bind an explicit date input field such
-  as `effectiveDate`. When `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other
-  IANA time zones it uses `Intl.DateTimeFormat`. Browser callers that want local dates pass
+  (default `TimeZone.Utc`, `'UTC'`) whenever an expression containing it is evaluated (calculation
+  rules, visibility rules, or validation expressions). This aligns `TODAY()` with `DATE_DIFF()` and
+  prevents drift across host time zones. `TODAY()` does not subscribe to wall-clock changes; callers
+  wanting reactive date updates bind an explicit date input field such as `effectiveDate`. When
+  `timeZone` is `'UTC'`, `TODAY()` uses a fast UTC date path; for other IANA time zones it uses
+  `Intl.DateTimeFormat`. Browser callers that want local dates pass
   `Intl.DateTimeFormat().resolvedOptions().timeZone`. Invalid `timeZone` values throw
   `EavProtocolError` with `EAV_INVALID_TIME_ZONE` at engine construction.
 - `MIN` and `MAX` accept nested arrays from wildcard paths and skip `null` operands. `CONTAINS`
@@ -680,7 +681,19 @@ function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintR
 
 Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 
-When `options.registry` is omitted, `lintSchema()` resolves functions against `FunctionRegistry.createWithBuiltins()`. Calls to impure functions emit a `warning` issue with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`), deduplicated by function name within each expression AST.
+When `options.registry` is omitted, `lintSchema()` resolves functions against `FunctionRegistry.createWithBuiltins()` and will not see custom functions registered on an engine instance. Calls to impure functions emit a `warning` issue with `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`), deduplicated by function name within each expression AST.
+
+```typescript
+import { ArityKind, EavEngine, lintSchema } from '@aliifsoftware/eav-core';
+
+const engine = new EavEngine();
+engine.registerFunction('NEXT_SEQ', { kind: ArityKind.Exact, count: 0 }, () => 1, { pure: false });
+
+const result = lintSchema(
+  { seq: { rule: 'NEXT_SEQ()' } },
+  { registry: engine.getFunctionRegistry() },
+);
+```
 
 ### `IDependencyGraph`
 
@@ -859,7 +872,7 @@ interface EavPlugin {
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
 | `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
-| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between UTC ISO dates, and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). Marked `pure: false`. `TODAY()` runs only when its owning rule executes and does not subscribe to wall-clock changes |
+| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between UTC ISO dates, and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). Marked `pure: false`. `TODAY()` reads the configured clock whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions) and does not subscribe to wall-clock changes |
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
@@ -1064,7 +1077,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
 - **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
 - **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
-- **Clock-Dependent `TODAY()`:** `TODAY()` defaults to `TimeZone.Utc` (`UTC`) and reads the configured `EngineOptions.clock` when its owning rule evaluates. It does not subscribe to wall-clock ticks or midnight rollovers. Callers that need reactive date updates should bind an explicit date input field such as `effectiveDate`. Use `lintSchema()` to detect `TODAY()` or custom `pure: false` function calls during schema review.
+- **Clock-Dependent `TODAY()`:** `TODAY()` defaults to `TimeZone.Utc` (`UTC`) and reads the configured `EngineOptions.clock` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock ticks or midnight rollovers. Callers that need reactive date updates should bind an explicit date input field such as `effectiveDate`. Use `lintSchema()` to detect `TODAY()` or custom `pure: false` function calls during schema review.
 
 ## State Export, Import, and History
 
