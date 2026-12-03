@@ -67,7 +67,7 @@ an entry here, update this table first.
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
 | Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
-| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/engine-with-validation.ts` |
+| Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/eav-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
 | Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys. There are no `0..length-1` holes. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
@@ -383,6 +383,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
+| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, or invalid command arguments. |
+| `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
 
 ## 5. Working agreements
 

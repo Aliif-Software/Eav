@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.3] - 2026-12-03
+
 ### Upgrading from `0.1.0-rc.2`
 
 Validation now uses composition instead of subclassing `EavEngine`:
@@ -16,11 +18,14 @@ Validation now uses composition instead of subclassing `EavEngine`:
 - Pass `validation` to `new AsyncValidationService(validation, opts)`.
 - In `@aliifsoftware/eav-angular`, `EavEngineService.getEngine()` now returns `EavEngine | null`, and `EavEngineService.getValidation()` returns `EavValidation | null`.
 - In `@aliifsoftware/eav-react`, `useEavEngine()` and `EavEngineContext` now expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Call `api.validation.getValidationSummary()` instead of `api.engine.getValidationSummary()`.
+- Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field now throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update its inputs or use `PATCH_METADATA` to change or clear the rule.
+- Unknown or malformed runtime commands now throw `EavProtocolError` with `ErrorCode.InvalidCommand` instead of being ignored or throwing untyped errors.
 
 ### Added
 
 - Composed `EavValidation(engine)` runtime replacing `EavEngineWithValidation`, backed by an internal lifecycle and read-only query seam (`ENGINE_INTERNAL_HOST`) with zero `protected` members on `EavEngine`.
 - Opt-in `EngineOptions.defaultPrecision?: PrecisionMode` so financial and currency engines can default every field to `PrecisionMode.Decimal` while allowing per-field overrides.
+- Runtime command validation (`ErrorCode.InvalidCommand`) and read-only computed-field write protection (`ErrorCode.ReadOnlyComputedField`) across `dispatch()`, `execute()`, `batch()`, `preview()`, plugin `deriveCommands`, and `TransactionCoordinator.applyCommand()`.
 - `EngineOptions` forwarding in both UI adapters: `EAV_ENGINE_OPTIONS`, `provideEavEngineOptions()`, and `EavCompileOptions.engineOptions` in `@aliifsoftware/eav-angular`, plus `UseEavEngineOptions.engineOptions` in `@aliifsoftware/eav-react`.
 - `SchemaLintCode.NonDecimalRound` (`NON_DECIMAL_ROUND`) lint warning in `lintSchema(schema, { defaultPrecision })` when `ROUND(...)` is called on a non-decimal rule.
 - Randomized `fast-check` property invariants for `exportState()` / `importState()` round-trip idempotence and `preview()` zero-mutation equivalence.
@@ -35,6 +40,7 @@ Validation now uses composition instead of subclassing `EavEngine`:
 
 ### Fixed
 
+- `EavValidation` now clones array values before passing them to custom validators and keeps `getFieldSlice()` references stable across `preview()` rollbacks of `PatchMetadata`.
 - Fixed lazy `decimalEvaluator` initialization so `PrecisionMode.Decimal` fields declared only inside collection `itemSchema` definitions or added via `AppendItem` / `PatchMetadata` always use `ScaledBigIntDecimalAdapter`.
 
 ## [0.1.0-rc.2] - 2026-12-03

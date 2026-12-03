@@ -1,11 +1,12 @@
 import '@angular/compiler';
-import { DestroyRef, createEnvironmentInjector } from '@angular/core';
+import { DestroyRef } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
 
 import { NgEavSchema } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
 import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 import { createFormScope } from '../helpers/form-scope';
+import { createTestInjector } from '../helpers/test-injector';
 
 describe('EavFormService (Angular Signal Forms)', () => {
   it('should build a Signal Form FieldTree keyed by canonical paths including unpopulated editable fields', () => {
@@ -387,7 +388,7 @@ describe('EavFormService (Angular Signal Forms)', () => {
   });
 
   it('should register DestroyRef teardown when created through provideEavForm() factory providers', () => {
-    const injector = createEnvironmentInjector(provideEavForm(), null as never);
+    const injector = createTestInjector(provideEavForm());
     const destroyRef = injector.get(DestroyRef);
     const registeredCallbacks: Array<() => void> = [];
     const origOnDestroy = destroyRef.onDestroy.bind(destroyRef);

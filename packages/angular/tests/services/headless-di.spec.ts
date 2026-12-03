@@ -1,10 +1,5 @@
 import '@angular/compiler';
-import {
-  InjectionToken,
-  Type,
-  createEnvironmentInjector,
-  runInInjectionContext,
-} from '@angular/core';
+import { InjectionToken, Type, runInInjectionContext } from '@angular/core';
 import { describe, expect, it } from 'vitest';
 
 import { EavEngineService } from '../../src/services/eav-engine.service';
@@ -15,6 +10,7 @@ import {
 import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 import { EavHistoryService } from '../../src/services/eav-history.service';
 import { tryInjectOptional } from '../../src/try-inject';
+import { createTestInjector } from '../helpers/test-injector';
 
 describe('headless Angular DI safety', () => {
   it('returns null outside an injection context and rethrows unrelated provider errors', () => {
@@ -22,17 +18,14 @@ describe('headless Angular DI safety', () => {
     expect(tryInjectOptional(token)).toBeNull();
 
     const failingToken = new InjectionToken<string>('FAILING_PROVIDER_TOKEN');
-    const injector = createEnvironmentInjector(
-      [
-        {
-          provide: failingToken,
-          useFactory: () => {
-            throw new Error('Factory boom');
-          },
+    const injector = createTestInjector([
+      {
+        provide: failingToken,
+        useFactory: () => {
+          throw new Error('Factory boom');
         },
-      ],
-      null as never,
-    );
+      },
+    ]);
 
     try {
       expect(() => runInInjectionContext(injector, () => tryInjectOptional(failingToken))).toThrow(
@@ -73,15 +66,12 @@ describe('headless Angular DI safety', () => {
 
   it('resolves provideEavForm() and provideEavFieldRenderers() via factory providers in EnvironmentInjector', () => {
     class CustomRenderer {}
-    const injector = createEnvironmentInjector(
-      [
-        ...provideEavForm(),
-        ...provideEavFieldRenderers({
-          custom: CustomRenderer as Type<unknown>,
-        }),
-      ],
-      null as never,
-    );
+    const injector = createTestInjector([
+      ...provideEavForm(),
+      ...provideEavFieldRenderers({
+        custom: CustomRenderer as Type<unknown>,
+      }),
+    ]);
 
     try {
       const engine = injector.get(EavEngineService);

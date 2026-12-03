@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-angular",
-	"version": "0.1.0-rc.2",
+	"version": "0.1.0-rc.3",
 	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
 	"sideEffects": false,
 	"main": "./dist/index.js",

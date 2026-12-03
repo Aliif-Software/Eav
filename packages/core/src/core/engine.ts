@@ -68,7 +68,7 @@ import {
   cloneValueNode,
   createReadOnlyBlackboardView,
   resolveDependencyInSchema,
-  validatePatchMetadataCommand,
+  validateCommand,
   validateSchemaDefinition,
 } from './schema-validator';
 import { buildFieldExplanation } from './state-io';
@@ -343,6 +343,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   execute(commands: ActionCommand[]): ChangeSet {
     this.assertNotEmitting('execute');
     this.assertCompiled();
+    if (!Array.isArray(commands)) {
+      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+    }
     return this.runTransaction(() => {
       for (const command of commands) {
         this.applyWithDerivations(command);
@@ -353,6 +356,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   preview(commands: ActionCommand[]): ChangeSet {
     this.assertNotEmitting('preview');
     this.assertCompiled();
+    if (!Array.isArray(commands)) {
+      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+    }
     if (this.transactionCoordinator.isActive()) {
       throw new EavProtocolError(
         ErrorCode.TransactionAlreadyActive,
@@ -835,7 +841,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.ensureStructuralBackup();
       this.markAffectedVisibility(command.path);
       const existingField = this.schema[command.path] || {};
-      const newField: EavField = { ...existingField, ...command.payload };
+      const newField: EavField = { ...existingField };
+      for (const [key, entry] of Object.entries(command.payload)) {
+        if (entry === undefined) {
+          delete (newField as Record<string, unknown>)[key];
+        } else {
+          (newField as Record<string, unknown>)[key] = entry;
+        }
+      }
       this.schema[command.path] = newField;
       this.recompileField(command.path, newField);
 
@@ -847,7 +860,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         );
       }
 
-      if (command.payload.value !== undefined) {
+      if (command.payload.value !== undefined && newField.rule === undefined) {
         this.stagePendingValue(command.path, {
           kind: 'value',
           value: cloneValue(command.payload.value),
@@ -1197,14 +1210,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   private assertValidCommand(command: ActionCommand): void {
-    if (command.type !== CommandType.PatchMetadata) return;
-    const validationError = validatePatchMetadataCommand(command, this.parser);
-    if (validationError) {
-      throw new EavProtocolError(
-        validationError.code,
-        `Invalid PATCH_METADATA: ${validationError.message}`,
-      );
-    }
+    validateCommand(command, this.schema, this.parser);
   }
 
   private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver = (compiled) => {

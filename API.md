@@ -237,6 +237,8 @@ type ActionCommand =
   | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
+Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime. Unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, and invalid `RESET` or `REMOVE_ITEM` arguments throw `EavProtocolError` with `ErrorCode.InvalidCommand`. Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or modify/clear the rule with `PATCH_METADATA`.
+
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
 ```typescript
@@ -527,3 +529,5 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `EAV_MIGRATION_ERROR` | State migration could not infer version, had duplicate steps, or failed to reach target version |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option |
+| `EAV_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
+| `EAV_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
