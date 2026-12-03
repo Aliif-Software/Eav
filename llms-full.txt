@@ -280,14 +280,14 @@ an entry here, update this table first.
 | --- | --- | --- |
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
-| State import | `importEngineState()` skips rule bearing fields and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
+| State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
 | Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/eav-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
-| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys. There are no `0..length-1` holes. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
+| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/eav-collection.component.ts`, `packages/react/src/use-eav-collection.ts` |
 | React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
@@ -366,6 +366,8 @@ type FunctionDefinition =
 
 - `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+- `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
+- `validateSchemaDefinition()` and `lintSchema()` share `isRuntimeScopedBinding()` to skip runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) while canonicalizing and validating `$parent*.field` and item sibling dependencies against the schema.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
 
@@ -391,8 +393,8 @@ interface EavPlugin {
 
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
-- `afterTransaction` runs only after a committed transaction with a non-empty `ChangeSet`. It is
-  skipped on rollback or no-op transactions.
+- `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
+- `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
 - `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
@@ -500,6 +502,8 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
+- `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
+- Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections). Structural rollback restores `RemoveItem` in two passes so parent-row dependents ordered after nested children recover dynamic wildcard edges cleanly.
 - `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
   for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
   `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
@@ -653,6 +657,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
 
   getBlackboard(): IBlackboard
   getSchema(): EavSchema
+  getSchemaRevision(): number
   getSchemaVersion(): string | undefined
   getFunctionRegistry(): IFunctionRegistryView
   isCompiled(): boolean
@@ -667,6 +672,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   getCollectionRowKey(collectionPath: string, index: number): string | undefined
   resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string
   explain(path: string): FieldExplanation
+  exportCollectionRows(): Record<string, readonly CollectionRowEntry[]>
   exportState(): ExportedEngineState
   importState(state: ExportedEngineState): ChangeSet
 }
@@ -689,11 +695,12 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
-- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`.
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
 - `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
+- `importState(state)` ensures missing collection rows exist, prunes excess rows (including empty-`itemSchema` rows), restores editable values from `state.values`, resets or deletes absent non-rule scalar and surviving collection row fields using schema defaults, recomputes dependents, and restores collection `rowKeys`.
 
 ### `EavValidation`
 
@@ -746,7 +753,9 @@ const { coreSchema, uiSchema, pathMaps } = new SchemaTransform({
 
 `EavEngine.compile()` also accepts an `AuthoringSchema` directly and records its `version` for `getSchemaVersion()` and `exportState()`.
 
-Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. `$parent.field` is canonicalized to the enclosing concrete row path, so edits to the parent row recompute child rules. The linter accepts `$parent`, `$index`, and `$item` as scoped identifiers. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
+Parser number literals support decimal and scientific notation (`1e6`, `1E-3`, `2.5e+4`) and reject malformed exponents (`1e`, `1e+`, `1e2.5`). Collections support recursive parent removal (deleting all materialized descendant fields and nested row keys with atomic rollback) as well as wildcard error propagation (an errored collection item propagates `EvalError` with `dependencyPath` and `dependencyChain` through wildcard aggregates such as `SUM(items[*].lineTotal)`).
+
+Nested object fields inside a collection item schema are flattened into dotted paths. Collections can be nested inside collection item schemas, and wildcard paths normalize every index segment. Rules in a nested row can read ancestor values through `$parent.field` and `$index`. `$parent.field` is canonicalized to the enclosing concrete row path, so edits to the parent row recompute child rules. Both compile validation (`validateSchemaDefinition()`) and `lintSchema()` accept `$parent`, `$index`, and `$item` runtime bindings, including pre-materialized items in flat schemas. See `packages/core/tests/schema-transform.spec.ts`, `packages/core/tests/nested-collections.spec.ts`, and `packages/core/tests/visibility-runtime.spec.ts` for regression coverage.
 
 ### `AsyncValidationService`
 
@@ -1003,6 +1012,7 @@ class EavEngineService {
   registerValidator(name: string, validate: CustomValidatorFn): void;
   registerPlugin(plugin: EavPlugin): void;
   getUiSchema(): AuthoringSchema | undefined;
+  getCachedSchema(): Readonly<EavSchema>;
   resolveUiField(path: string): AuthoringField | undefined;
   selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
   selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
@@ -1052,6 +1062,8 @@ class EavFormService {
   setDisabled(isDisabled: boolean): void;
 }
 ```
+
+`EavFormService` reads `EavEngineService.getCachedSchema()` to avoid deep-cloning the core schema on keystrokes and validation passes, and evaluates `validateFieldValue()` at most once per field across multiple expression or custom rules.
 
 ### `EavHistoryService`
 
@@ -1115,7 +1127,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction and splits stable `EavEngineContext` (`useEavEngineContext()`), `EavTextResolverContext` (`useEavTextResolver()`), and `EavFormSubmitContext` from volatile `EavFormContext` (`useEavFormContext()`). Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavEngine()` cleans up store subscriptions through `useSyncExternalStore` and keeps metadata in `WeakMap`s with no `useEffect` disposal hook, so bare engines GC cleanly while remaining safe under `<StrictMode>` and React 19 `<Activity mode="hidden">`; callers attaching `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
@@ -1370,6 +1382,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- `EavEngine.getSchemaRevision()` and `IEavEngine.exportCollectionRows()` in `@aliifsoftware/eav-core`, plus `EavEngineService.getCachedSchema()` in `@aliifsoftware/eav-angular`.
+- Scientific notation number literal support (`1e6`, `1E-3`, `2.5e+4`) in `Parser.parseNumberLiteral()` with explicit rejection of malformed exponents (`1e`, `1e+`, `1e2.5`).
+- Shared `isRuntimeScopedBinding()` check across `validateSchemaDefinition()` and `lintSchema()` so runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) and pre-materialized collection item formulas compile cleanly while unknown `$`-prefixed identifiers and missing `$parent.*` fields are rejected at both compile and lint time.
+
+### Changed
+
+- **BREAKING:** Removed dead `PrecisionMode.Scientific` and `PrecisionEvaluator` from `@aliifsoftware/eav-core`; `PrecisionMode` now consists of `PrecisionMode.Standard` and `PrecisionMode.Decimal`.
+- `evaluateWildcardPath()` now propagates the first errored item node (`EvalError` with `dependencyPath` and `dependencyChain`), matching direct identifier lookups rather than silently dropping errored rows from wildcard aggregates.
+- Removed the duplicate `hasChanges` check inside `EavEngine.emit()` so `runTransaction()` is the single source of truth for `plugin.afterTransaction` (including value-less `collectionRowsChanged` edits).
+- `EavFormService` and `EavFormValidation` in `@aliifsoftware/eav-angular` now reuse `EavEngineService.getCachedSchema()` instead of cloning the full schema on keystrokes and field lookups, and invoke `validateFieldValue()` at most once per field across all expression/custom rules.
+- Removed remaining non-null assertions across `state-io.ts`, `parser.ts`, `precision-policy.ts`, `eav-field.component.ts`, and `eav-node.component.ts`, and replaced raw precision string literals with `PrecisionMode`.
+
+### Fixed
+
+- Recursive nested-collection row removal (`collectCollectionRowPaths()` + two-pass `RemoveItem` rollback) now removes and restores materialized descendant fields and nested row keys while preserving `O(|itemSchema|)` performance for flat collections and dynamic wildcard edges for parent-row dependents.
+- `EngineHistory` now compares `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty, capturing value-less collection edits without recording duplicate snapshots on metadata-only visibility flips, and `CollectionRowRegistry` preserves/clears empty-`itemSchema` rows across `importState()` and `undo()`.
+- `importEngineState()` now prunes excess collections first and resets or deletes non-rule surviving collection row fields absent from `state.values`, while `executeAppendCollectionItem()` preserves schema defaults separately from append overrides.
+- Documented `useEavEngine()` subscription cleanup via `useSyncExternalStore` and `WeakMap` storage in `@aliifsoftware/eav-react` (free of `useEffect` disposal so `<StrictMode>` and React 19 `<Activity mode="hidden">` stay safe; callers with `AsyncValidationService` or external-resource plugins dispose them in their own lifecycle hook).
 
 ## [0.1.0-rc.3] - 2026-12-03
 

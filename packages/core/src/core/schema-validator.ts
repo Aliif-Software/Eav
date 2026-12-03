@@ -23,6 +23,18 @@ import type {
 import { cloneEvalError } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
+const PARENT_INDEX_BINDING_PATTERN = /^\$parent\d*\.index$/;
+
+/** True when `dep` is a runtime-only scoped binding rather than a schema field path. */
+export function isRuntimeScopedBinding(dep: string): boolean {
+  return (
+    dep === '$index' ||
+    dep === '$item' ||
+    dep.startsWith('$item.') ||
+    PARENT_INDEX_BINDING_PATTERN.test(dep)
+  );
+}
+
 /** Resolve a single raw AST dependency relative to an owning concrete path. */
 export function canonicalizeSingleDependency(
   path: string,
@@ -121,10 +133,19 @@ export function validateSchemaDefinition(
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
       }
+      const indices = [...path.matchAll(/\[(\d+)\]/g)];
+      const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+      const itemPrefix = itemMatch?.[1];
       const deps = extractDependencies(parseResult.node);
       for (const dep of deps) {
-        const normalizedDep = dep.replace(/\[\d+\]/g, '[*]');
-        if (!fieldPaths.has(dep) && !fieldPaths.has(normalizedDep) && !resolveDep(dep, schema)) {
+        if (isRuntimeScopedBinding(dep)) continue;
+        const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
+        const normalizedDep = resolvedDep.replace(/\[\d+\]/g, '[*]');
+        if (
+          !fieldPaths.has(resolvedDep) &&
+          !fieldPaths.has(normalizedDep) &&
+          !resolveDep(resolvedDep, schema)
+        ) {
           throw new EavProtocolError(
             ErrorCode.CompileUndefinedIdentifier,
             `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,

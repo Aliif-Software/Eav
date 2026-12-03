@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { CommandOrigin, CommandType } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 
@@ -90,5 +91,115 @@ describe('EavEngine explain / export / import', () => {
     expect(line1Exp.visible).toBe(false);
 
     colEngine.destroy();
+  });
+
+  it('prunes or resets surviving collection row fields absent from imported state', () => {
+    const colEngine = new EavEngine();
+    colEngine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+            tag: { value: 'default-tag' },
+            note: {},
+            lineTotal: { rule: 'qty * 10' },
+          },
+        },
+      },
+      subtotal: { rule: 'SUM(items[*].lineTotal)' },
+    });
+
+    colEngine.appendItem('items', { qty: 2, tag: 'stale-tag' });
+    colEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].note',
+      payload: 'stale-note',
+      origin: CommandOrigin.User,
+    });
+    expect(colEngine.getBlackboard().get('items[0].tag')).toEqual({
+      kind: 'value',
+      value: 'stale-tag',
+    });
+    expect(colEngine.getBlackboard().get('items[0].note')).toEqual({
+      kind: 'value',
+      value: 'stale-note',
+    });
+
+    const cs = colEngine.importState({
+      version: 1,
+      values: { 'items[0].qty': 4 },
+      errors: {},
+    });
+
+    expect(cs.deletedPaths).toContain('items[0].note');
+    expect(colEngine.getBlackboard().get('items[0].note')).toBeUndefined();
+    expect(colEngine.getBlackboard().get('items[0].tag')).toEqual({
+      kind: 'value',
+      value: 'default-tag',
+    });
+    expect(colEngine.getBlackboard().get('items[0].lineTotal')).toEqual({
+      kind: 'value',
+      value: 40,
+    });
+    expect(colEngine.getBlackboard().get('subtotal')).toEqual({
+      kind: 'value',
+      value: 40,
+    });
+
+    colEngine.destroy();
+  });
+
+  it('clears and restores empty-itemSchema collection rowKeys across importState()', () => {
+    const emptyColEngine = new EavEngine();
+    emptyColEngine.compile({
+      emptyItems: {
+        collection: {
+          itemSchema: {},
+        },
+      },
+      other: {
+        collection: {
+          itemSchema: { name: { value: '' } },
+        },
+      },
+    });
+
+    emptyColEngine.appendItem('emptyItems');
+    emptyColEngine.appendItem('emptyItems');
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toHaveLength(2);
+
+    const listener = vi.fn();
+    const unsub = emptyColEngine.subscribe(listener);
+
+    // 1. Importing without rowKeys clears empty-itemSchema rows and notifies subscribers
+    emptyColEngine.importState({ version: 1, values: {}, errors: {} });
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // 2. Importing rowKeys with another collection that omits emptyItems also clears emptyItems
+    emptyColEngine.appendItem('emptyItems');
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toHaveLength(1);
+    emptyColEngine.importState({
+      version: 1,
+      values: { 'other[0].name': 'kept' },
+      errors: {},
+      rowKeys: { other: [{ key: 'other#1', index: 0 }] },
+    });
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toEqual([]);
+    expect(emptyColEngine.getCollectionRows('other')).toEqual([{ key: 'other#1', index: 0 }]);
+
+    // 3. Importing sparse rowKeys for emptyItems restores the exact sparse key and index
+    emptyColEngine.importState({
+      version: 1,
+      values: {},
+      errors: {},
+      rowKeys: { emptyItems: [{ key: 'emptyItems#2', index: 1 }] },
+    });
+    expect(emptyColEngine.getCollectionRows('emptyItems')).toEqual([
+      { key: 'emptyItems#2', index: 1 },
+    ]);
+
+    unsub();
+    emptyColEngine.destroy();
   });
 });

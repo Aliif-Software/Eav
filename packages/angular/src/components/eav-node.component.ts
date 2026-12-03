@@ -41,10 +41,10 @@ export interface EavChildNodeEntry {
           <section [class]="groupContainerClass()" [attr.data-level]="level()">
             @if (f.ui?.label && !hideLabel()) {
               @if (level() === 0) {
-                <h2 class="text-sm font-semibold text-foreground mb-4">{{ f.ui!.label }}</h2>
+                <h2 class="text-sm font-semibold text-foreground mb-4">{{ f.ui?.label }}</h2>
               } @else {
                 <h3 class="text-xs font-semibold uppercase tracking-wide text-muted mb-3">
-                  {{ f.ui!.label }}
+                  {{ f.ui?.label }}
                 </h3>
               }
             }

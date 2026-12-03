@@ -23,7 +23,7 @@ const STRICT_RANGE_PATTERN = /value\s*[><]\s*/;
 export interface EavValidationDeps {
   isCompiled(): boolean;
   resolveField(path: string): NgEavField | undefined;
-  getCoreField(path: string): EavField | undefined;
+  getCoreField(path: string): Readonly<EavField> | undefined;
   validateFieldValue(path: string, value: EngineValue): ValidationResult;
   toNumberOrNull(value: unknown): number | null;
 }
@@ -55,8 +55,16 @@ export class EavFormValidation {
     if (validations.length === 0) return undefined;
 
     const errors: ValidationError.WithoutFieldTree[] = [];
+    let coreResult: ValidationResult | undefined;
+    const getCoreResult = (): ValidationResult => {
+      if (coreResult === undefined) {
+        coreResult = this.deps.validateFieldValue(path, this.coerceEngineValue(path, rawValue));
+      }
+      return coreResult;
+    };
+
     for (const validation of validations) {
-      errors.push(...this.evaluateSingleRule(path, rawValue, validation));
+      errors.push(...this.evaluateSingleRule(rawValue, validation, getCoreResult));
     }
     return errors.length > 0 ? errors : undefined;
   }
@@ -84,9 +92,9 @@ export class EavFormValidation {
   }
 
   private evaluateSingleRule(
-    path: string,
     rawValue: EavFormValue,
     validation: ValidationRuleSpec,
+    getCoreResult: () => ValidationResult,
   ): ValidationError.WithoutFieldTree[] {
     if ((validation.severity ?? 'error') === 'warning') return [];
 
@@ -103,7 +111,7 @@ export class EavFormValidation {
       return isValid ? [] : [emailError({ message: validation.message })];
     }
 
-    const result = this.deps.validateFieldValue(path, this.coerceEngineValue(path, rawValue));
+    const result = getCoreResult();
     const isViolated = result.errors.some((e) => e.rule.trim() === rule);
     if (!isViolated) return [];
 

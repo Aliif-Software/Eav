@@ -1,6 +1,6 @@
 import '@angular/compiler';
 import { ValidationRuleName } from '@aliifsoftware/eav-core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { EavFieldType } from '../../src/constants';
 import type { NgEavField } from '../../src/schema-transform';
@@ -38,5 +38,42 @@ describe('EavFormValidation required semantics', () => {
     expect(
       createValidation(ValidationRuleName.RequiredTrue).evaluateFieldErrors('consent', true),
     ).toBeUndefined();
+  });
+
+  it('invokes validateFieldValue once per field across multiple custom/expression rules', () => {
+    const validateFieldValue = vi.fn(() => ({
+      path: 'score',
+      valid: false,
+      errors: [
+        { rule: 'value >= 10', message: 'Min 10', severity: 'error' as const },
+        { rule: 'value > 5', message: 'Above 5', severity: 'error' as const },
+      ],
+      warnings: [],
+    }));
+
+    const validation = new EavFormValidation({
+      isCompiled: () => true,
+      resolveField: () =>
+        ({
+          type: EavFieldType.Number,
+          validations: [
+            { rule: 'value >= 10', message: 'Min 10' },
+            { rule: 'value > 5', message: 'Above 5' },
+            { rule: 'value <= 100', message: 'Max 100' },
+          ],
+        }) as NgEavField,
+      getCoreField: () => undefined,
+      validateFieldValue,
+      toNumberOrNull,
+    });
+
+    const errors = validation.evaluateFieldErrors('score', 2);
+    expect(validateFieldValue).toHaveBeenCalledTimes(1);
+    expect(errors).toEqual([
+      { kind: 'eav', message: 'Min 10' },
+      { kind: 'eavRange', message: 'Min 10' },
+      { kind: 'eav', message: 'Above 5' },
+      { kind: 'eavRange', message: 'Above 5' },
+    ]);
   });
 });

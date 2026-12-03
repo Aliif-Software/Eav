@@ -63,14 +63,14 @@ an entry here, update this table first.
 | --- | --- | --- |
 | Function registry | `FunctionRegistry.createWithBuiltins()` is constructed per engine instance, so there is no module global leakage. | `packages/core/src/core/engine.ts` (`FunctionRegistry.createWithBuiltins`) |
 | Async validation | 300 ms debounce plus `requestId`, `AbortController`, and `isCurrentRequest()` after each `await`. A stale response test exists. | `packages/core/src/validation/async-validation.ts` (`isCurrentRequest`), `packages/core/tests/validation.spec.ts` |
-| State import | `importEngineState()` skips rule bearing fields and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
+| State import | `importEngineState()` prunes excess collections first, skips rule bearing fields, resets or deletes absent non-rule scalar and surviving collection fields, and recomputes dependents. Stale v1 computed values do not survive. | `packages/core/src/core/engine-state-io.ts` (`importEngineState`) |
 | Row local fan out | Editing `items[k].qty` recomputes only `[items[k].lineTotal, grandTotal]`. | `packages/core/src/core/engine.ts` |
 | Transaction rollback | Two-tier per-frame savepoints record touched blackboard value deltas for value-only commands (`SET_VALUE`, `DELETE`, `RESET`), lightweight LIFO structural undo deltas for `APPEND_ITEM` and `REMOVE_ITEM`, and lazy full structural backups for `PATCH_METADATA` and `restoreCollectionRows()`. Only the outermost frame commits and emits one `ChangeSet`. | `packages/core/src/core/engine.ts` (`beginFrameSavepoint`, `rollbackFrameSavepoint`, `restoreStateBackup`), `packages/core/src/core/transaction.ts`, `packages/core/tests/incremental-hotpaths.spec.ts` |
 | Incremental DAG | `DependencyGraph` maintains incremental static and ref-counted dynamic reverse edges and runs index-pointer Kahn topological sorting over affected nodes only. `explain()` reads `getDependents()` directly. | `packages/core/src/graph/dependency-graph.ts` (`getDependents`, `getExecutionPlan`), `packages/core/tests/dependency-graph.spec.ts` |
 | Core `required` | Accepts `0` and `false`. Rejects `null`, `undefined`, and `''`. | `packages/core/src/validation/eav-validation.ts` |
 | Numeric `+` | Requires two numbers. `"" + 10` raises `EVAL_TYPE_MISMATCH`, never string concatenation. | `packages/core/src/parser/evaluator.ts` |
 | React number draft | `EavInputField` keeps a `rawDraft` buffer so `"1."` is not overwritten. | `packages/react/src/ui/eav-input-field.tsx` (`rawDraft`) |
-| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys. There are no `0..length-1` holes. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
+| Wildcard evaluation | `evaluateWildcardPath()` matches actual context keys (no `0..length-1` holes) and propagates the first errored item node (`EvalError`), matching direct identifier lookups. | `packages/core/src/parser/evaluator.ts` (`evaluateWildcardPath`) |
 | UI row keying | Core owns transactional collection row keys (`rowKey` to concrete engine index), preserved across rollback, undo, redo, and `importState()`. Both Angular and React read core row identity. | `packages/core/src/core/engine.ts` (`getCollectionRows`, `resolveCollectionPath`), `packages/angular/src/components/eav-collection.component.ts`, `packages/react/src/use-eav-collection.ts` |
 | React version bump | `bumpEngineVersion()` uses a WeakMap. | `packages/react/src/engine-version.ts` (`bumpEngineVersion`) |
 
@@ -149,6 +149,8 @@ type FunctionDefinition =
 
 - `MAX_EXPRESSION_DEPTH = 100` in `ParserOptions`. One `withDepth()` wraps `parseExpression`,
   `parseConditional`, and `parseUnary`. Exceeding the limit fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+- `parseNumberLiteral()` supports scientific notation literals (`1e6`, `1E-3`, `2.5e+4`) and rejects malformed exponents (`1e`, `1e+`, `1e2.5`).
+- `validateSchemaDefinition()` and `lintSchema()` share `isRuntimeScopedBinding()` to skip runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) while canonicalizing and validating `$parent*.field` and item sibling dependencies against the schema.
 - `Object.hasOwn()` guards both `evaluateIdentifier` and `evaluateMemberExpression`.
 - Schema lint rejects visibility and value feedback cycles in addition to `field.rule` cycles.
 
@@ -174,8 +176,8 @@ interface EavPlugin {
 
 - `deriveCommands` is the only mutation channel for a plugin. Plugins run in registration order
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
-- `afterTransaction` runs only after a committed transaction with a non-empty `ChangeSet`. It is
-  skipped on rollback or no-op transactions.
+- `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
+- `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
 - `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
@@ -283,6 +285,8 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
+- `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
+- Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections). Structural rollback restores `RemoveItem` in two passes so parent-row dependents ordered after nested children recover dynamic wildcard edges cleanly.
 - `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
   for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
   `decimalEvaluator` whenever any field (including dynamically appended collection item fields or

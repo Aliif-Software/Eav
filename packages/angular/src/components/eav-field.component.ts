@@ -124,7 +124,7 @@ export class EavFieldComponent {
 
   readonly customRendererInputs = computed(() => ({
     fieldName: this.fieldName(),
-    field: this.resolvedField()!,
+    field: this.resolvedField(),
     form: this.activeForm(),
     fieldTree: this.fieldTree(),
     controlName: this.controlName(),

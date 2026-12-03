@@ -26,7 +26,6 @@ export interface IBlackboard {
 export const PrecisionMode = {
   Standard: 'STANDARD',
   Decimal: 'DECIMAL',
-  Scientific: 'SCIENTIFIC',
 } as const;
 export type PrecisionMode = (typeof PrecisionMode)[keyof typeof PrecisionMode];
 

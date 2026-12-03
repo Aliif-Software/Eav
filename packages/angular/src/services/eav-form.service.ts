@@ -88,14 +88,14 @@ export class EavFormService implements OnDestroy {
   private readonly injector = inject(Injector);
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private readonly model = new EavFormModelBuilder({
-    getSchema: () => this.engineService.getSchema(),
+    getSchema: () => this.engineService.getCachedSchema(),
     getValue: (path) => this.engineService.getValue(path),
     resolveField: (path) => this.resolveField(path),
   });
   private readonly validation = new EavFormValidation({
     isCompiled: () => this.engineService.isCompiled(),
     resolveField: (path) => this.resolveField(path),
-    getCoreField: (path) => this.engineService.getSchema()[path],
+    getCoreField: (path) => this.engineService.getCachedSchema()[path],
     validateFieldValue: (path, value) => this.engineService.validateFieldValue(path, value),
     toNumberOrNull,
   });

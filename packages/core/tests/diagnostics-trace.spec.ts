@@ -315,4 +315,45 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
 
     engine.destroy();
   });
+
+  it('propagates row evaluation errors through wildcard aggregates such as SUM(items[*].lineTotal)', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      items: {
+        collection: {
+          itemSchema: {
+            amount: { value: 10 },
+            divisor: { value: 1 },
+            lineTotal: { rule: 'amount / divisor' },
+          },
+        },
+      },
+      grandTotal: { rule: 'SUM(items[*].lineTotal)' },
+    });
+
+    engine.appendItem('items', { amount: 20, divisor: 2 });
+    const errCs = engine.appendItem('items', { amount: 15, divisor: 0 });
+
+    expect(errCs.errors['items[1].lineTotal']?.code).toBe(ErrorCode.EvalDivisionByZero);
+    expect(errCs.errors['grandTotal']).toMatchObject({
+      code: ErrorCode.EvalDivisionByZero,
+      path: 'grandTotal',
+      phase: EvalPhase.Evaluate,
+      dependencyPath: 'items[1].lineTotal',
+      dependencyChain: ['items[1].lineTotal', 'grandTotal'],
+    });
+    expect(engine.getBlackboard().get('grandTotal')?.kind).toBe('error');
+
+    // Fixing the errored row recovers grandTotal cleanly
+    const fixedCs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[1].divisor',
+      payload: 3,
+      origin: CommandOrigin.User,
+    });
+    expect(fixedCs.errors).toEqual({});
+    expect(engine.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 15 });
+
+    engine.destroy();
+  });
 });

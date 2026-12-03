@@ -107,6 +107,8 @@ export class EavEngineService implements OnDestroy {
   private engine: EavEngine | null = null;
   private validation: EavValidation | null = null;
   private uiSchema: AuthoringSchema | undefined;
+  private cachedSchema: Readonly<EavSchema> | null = null;
+  private cachedSchemaRevision = -1;
   private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
   private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
   private readonly changeSubject = new Subject<ChangeSet>();
@@ -281,6 +283,21 @@ export class EavEngineService implements OnDestroy {
 
   public getSchema(): EavSchema {
     return this.engine?.getSchema() ?? {};
+  }
+
+  /**
+   * Cached read-only snapshot of the compiled schema, refreshed only when compiled schema structure
+   * changes. Avoids cloning on form hot paths.
+   */
+  public getCachedSchema(): Readonly<EavSchema> {
+    if (!this.engine) return {};
+    const revision = this.engine.getSchemaRevision();
+    if (this.cachedSchema !== null && this.cachedSchemaRevision === revision) {
+      return this.cachedSchema;
+    }
+    this.cachedSchema = this.engine.getSchema();
+    this.cachedSchemaRevision = revision;
+    return this.cachedSchema;
   }
 
   public getSchemaVersion(): string | undefined {
@@ -535,6 +552,8 @@ export class EavEngineService implements OnDestroy {
   }
 
   private disposeCurrentEngine(): void {
+    this.cachedSchema = null;
+    this.cachedSchemaRevision = -1;
     if (!this.engine) return;
     this.unsubValidation?.();
     this.unsubValidation = null;
@@ -558,6 +577,8 @@ export class EavEngineService implements OnDestroy {
     if (this.destroyed) return;
     this.destroyed = true;
     this.uiSchema = undefined;
+    this.cachedSchema = null;
+    this.cachedSchemaRevision = -1;
     this.stateListeners.clear();
     this.compileListeners.clear();
     this.rowKeySignals.clear();

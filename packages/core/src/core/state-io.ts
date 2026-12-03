@@ -47,9 +47,10 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
     const match = path.match(/^(.+)\[(\d+)\]\./);
-    if (!match) continue;
-    const collectionPath = match[1]!;
-    const index = parseInt(match[2]!, 10);
+    const collectionPath = match?.[1];
+    const indexText = match?.[2];
+    if (!collectionPath || !indexText) continue;
+    const index = parseInt(indexText, 10);
     const prev = needed.get(collectionPath) ?? -1;
     if (index > prev) needed.set(collectionPath, index);
   }
@@ -62,17 +63,25 @@ export function presentCollectionIndices(state: ExportedEngineState): Map<string
   const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
   for (const path of allPaths) {
     const match = path.match(/^(.+)\[(\d+)\]\./);
-    if (!match) continue;
-    const collectionPath = match[1]!;
-    const index = parseInt(match[2]!, 10);
-    if (!present.has(collectionPath)) present.set(collectionPath, new Set());
-    present.get(collectionPath)!.add(index);
+    const collectionPath = match?.[1];
+    const indexText = match?.[2];
+    if (!collectionPath || !indexText) continue;
+    const index = parseInt(indexText, 10);
+    let bucket = present.get(collectionPath);
+    if (!bucket) {
+      bucket = new Set();
+      present.set(collectionPath, bucket);
+    }
+    bucket.add(index);
   }
   if (state.rowKeys) {
     for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
       if (entries.length === 0) continue;
-      if (!present.has(collectionPath)) present.set(collectionPath, new Set());
-      const bucket = present.get(collectionPath)!;
+      let bucket = present.get(collectionPath);
+      if (!bucket) {
+        bucket = new Set();
+        present.set(collectionPath, bucket);
+      }
       for (const entry of entries) {
         if (Number.isInteger(entry.index) && entry.index >= 0) {
           bucket.add(entry.index);

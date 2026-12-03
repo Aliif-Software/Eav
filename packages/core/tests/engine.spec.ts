@@ -1094,4 +1094,57 @@ describe('EavEngine', () => {
 
     expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 0.3 });
   });
+
+  it('compiles flat schemas with pre-materialized collection items using $index, $parent.index, $item, and valid $parent bindings', () => {
+    engine.compile({
+      values: { value: [1, 2, 3] },
+      positiveSum: { rule: 'SUM_IF(values, $item > 0)' },
+      groups: {
+        collection: {
+          itemSchema: {
+            rate: { value: 2 },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                  total: { rule: 'qty * $parent.rate * ($index + 1) + $parent.index' },
+                },
+              },
+            },
+          },
+        },
+      },
+      'groups[0].rate': { value: 2 },
+      'groups[0].items[0].qty': { value: 3 },
+      'groups[0].items[0].total': { rule: 'qty * $parent.rate * ($index + 1) + $parent.index' },
+      'groups[0].items[1].qty': { value: 5 },
+      'groups[0].items[1].total': { rule: 'qty * $parent.rate * ($index + 1) + $parent.index' },
+    });
+
+    expect(engine.getBlackboard().get('positiveSum')).toEqual({ kind: 'value', value: 6 });
+    expect(engine.getBlackboard().get('groups[0].items[0].total')).toEqual({
+      kind: 'value',
+      value: 6,
+    });
+    expect(engine.getBlackboard().get('groups[0].items[1].total')).toEqual({
+      kind: 'value',
+      value: 20,
+    });
+  });
+
+  it('rejects unknown $-prefixed identifiers and missing $parent fields at compile time', () => {
+    expect(() =>
+      engine.compile({
+        a: { value: 1 },
+        bad: { rule: '$bogus + a' },
+      }),
+    ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+
+    expect(() =>
+      engine.compile({
+        'groups[0].rate': { value: 2 },
+        'groups[0].items[0].bad': { rule: '$parent.missing + 1' },
+      }),
+    ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+  });
 });

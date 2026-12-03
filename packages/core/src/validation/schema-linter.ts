@@ -7,6 +7,7 @@ import {
   type IFunctionRegistryView,
 } from '../core/model';
 import { FunctionRegistry } from '../core/registry';
+import { canonicalizeSingleDependency, isRuntimeScopedBinding } from '../core/schema-validator';
 import {
   DependencyGraph,
   extractCalledFunctions,
@@ -132,6 +133,38 @@ function lintNonDecimalRound(
   }
 }
 
+function lintExpressionDependencies(params: {
+  readonly path: string;
+  readonly expressionKind: 'Rule' | 'Visibility rule';
+  readonly deps: readonly string[];
+  readonly schema: EavSchema;
+  readonly fieldPaths: Set<string>;
+  readonly referenced: Set<string>;
+  readonly allDeps: string[];
+  readonly issues: SchemaLintIssue[];
+}): void {
+  const { path, expressionKind, deps, schema, fieldPaths, referenced, allDeps, issues } = params;
+  const indices = [...path.matchAll(/\[(\d+)\]/g)];
+  const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+  const itemPrefix = itemMatch?.[1];
+
+  for (const dep of deps) {
+    if (isRuntimeScopedBinding(dep)) continue;
+    const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
+    allDeps.push(resolvedDep);
+    referenced.add(resolvedDep);
+    referenced.add(resolvedDep.replace(/\[\d+\]/g, '[*]'));
+    if (!resolvesDependency(resolvedDep, schema, fieldPaths)) {
+      issues.push({
+        severity: 'error',
+        code: SchemaLintCode.UndefinedDependency,
+        path,
+        message: `${expressionKind} at "${path}" references undefined identifier "${dep}"`,
+      });
+    }
+  }
+}
+
 function lintField(
   path: string,
   field: EavField,
@@ -166,20 +199,16 @@ function lintField(
       } else {
         lintImpureCalls(parseResult.node, path, 'Rule', registry, issues);
         lintNonDecimalRound(parseResult.node, path, field, defaultPrecision, issues);
-        const deps = extractDependencies(parseResult.node);
-        allDeps.push(...deps);
-        for (const dep of deps) {
-          referenced.add(dep);
-          referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
-          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
-            issues.push({
-              severity: 'error',
-              code: SchemaLintCode.UndefinedDependency,
-              path,
-              message: `Rule at "${path}" references undefined identifier "${dep}"`,
-            });
-          }
-        }
+        lintExpressionDependencies({
+          path,
+          expressionKind: 'Rule',
+          deps: extractDependencies(parseResult.node),
+          schema,
+          fieldPaths,
+          referenced,
+          allDeps,
+          issues,
+        });
       }
     }
   }
@@ -203,20 +232,16 @@ function lintField(
         });
       } else {
         lintImpureCalls(parseResult.node, path, 'Visibility rule', registry, issues);
-        const deps = extractDependencies(parseResult.node);
-        allDeps.push(...deps);
-        for (const dep of deps) {
-          referenced.add(dep);
-          referenced.add(dep.replace(/\[\d+\]/g, '[*]'));
-          if (!dep.startsWith('$') && !resolvesDependency(dep, schema, fieldPaths)) {
-            issues.push({
-              severity: 'error',
-              code: SchemaLintCode.UndefinedDependency,
-              path,
-              message: `Visibility rule at "${path}" references undefined identifier "${dep}"`,
-            });
-          }
-        }
+        lintExpressionDependencies({
+          path,
+          expressionKind: 'Visibility rule',
+          deps: extractDependencies(parseResult.node),
+          schema,
+          fieldPaths,
+          referenced,
+          allDeps,
+          issues,
+        });
       }
     }
   }

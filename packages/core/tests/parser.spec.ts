@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { ErrorCode } from '../src/constants';
+import { AstNodeType, ErrorCode } from '../src/constants';
 import { FunctionName } from '../src/core/model';
 import type {
   BinaryExpressionNode,
@@ -51,6 +51,31 @@ describe('Parser', () => {
         ok: true,
         node: { type: 'Literal', value: '' },
       });
+    });
+
+    it('should parse valid scientific notation literals', () => {
+      expect(parser.parse('1e6')).toEqual({
+        ok: true,
+        node: { type: AstNodeType.Literal, value: 1e6 },
+      });
+      expect(parser.parse('1E-3')).toEqual({
+        ok: true,
+        node: { type: AstNodeType.Literal, value: 1e-3 },
+      });
+      expect(parser.parse('2.5e+4')).toEqual({
+        ok: true,
+        node: { type: AstNodeType.Literal, value: 2.5e4 },
+      });
+    });
+
+    it('should reject malformed scientific notation exponents', () => {
+      for (const expr of ['1e', '1e+', '1e2.5']) {
+        const result = parser.parse(expr);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.message.length).toBeGreaterThan(0);
+        }
+      }
     });
   });
 
