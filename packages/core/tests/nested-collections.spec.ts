@@ -462,4 +462,172 @@ describe('nested collections', () => {
     rehydrated.destroy();
     engine.destroy();
   });
+
+  it('recursively removes nested descendants on parent removal, rolls back cleanly, and round-trips state', () => {
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            label: { value: '' },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                  price: { value: 0 },
+                  total: { rule: 'qty * price' },
+                },
+              },
+            },
+          },
+        },
+      },
+      firstGroupTotal: { rule: 'SUM(groups[0].items[*].total)' },
+      allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
+    };
+
+    const engine = new EavEngine();
+    engine.compile(schema, { schemaVersion: '1.0' });
+    engine.appendItem('groups', { label: 'G0' });
+    engine.appendItem('groups', { label: 'G1' });
+    engine.appendItem('groups[0].items', { qty: 2, price: 15 });
+    engine.appendItem('groups[0].items', { qty: 1, price: 20 });
+    engine.appendItem('groups[1].items', { qty: 4, price: 25 });
+
+    const preRollbackNestedRows = engine.getCollectionRows('groups[0].items');
+    expect(preRollbackNestedRows).toHaveLength(2);
+
+    // Atomic rollback restores parent row, nested descendants, nested row keys, and totals
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'groups',
+          index: 0,
+          origin: CommandOrigin.User,
+        });
+        throw new Error('force rollback');
+      }),
+    ).toThrow('force rollback');
+
+    expect(engine.getCollectionRows('groups')).toHaveLength(2);
+    expect(engine.getCollectionRows('groups[0].items')).toEqual(preRollbackNestedRows);
+    expect(engine.getSchema()['groups[0].items[0].total']).toBeDefined();
+    expect(engine.getSchema()['groups[0].items[1].price']).toBeDefined();
+    expect(engine.getBlackboard().get('groups[0].items[0].total')).toEqual({
+      kind: 'value',
+      value: 30,
+    });
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 150 });
+
+    // Forward parent removal clears parent and all nested descendant paths/rows
+    const removeCs = engine.removeItem('groups', 0);
+    expect(removeCs.deletedPaths).toContain('groups[0].label');
+    expect(removeCs.deletedPaths).toContain('groups[0].items[0].qty');
+    expect(removeCs.deletedPaths).toContain('groups[0].items[0].total');
+    expect(removeCs.deletedPaths).toContain('groups[0].items[1].total');
+
+    const schemaAfterRemove = engine.getSchema();
+    expect(Object.keys(schemaAfterRemove).some((p) => p.startsWith('groups[0].'))).toBe(false);
+    expect(engine.getCollectionRows('groups[0].items')).toEqual([]);
+    expect(engine.getBlackboard().get('groups[0].items[0].total')).toBeUndefined();
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 100 });
+
+    // Round-trip via exportState() / importState() has no orphaned descendants
+    const exported = engine.exportState();
+    expect(Object.keys(exported.values).some((p) => p.startsWith('groups[0].'))).toBe(false);
+    expect(exported.rowKeys?.['groups[0].items']).toBeUndefined();
+
+    const rehydrated = new EavEngine();
+    rehydrated.compile(schema, { schemaVersion: '1.0' });
+    rehydrated.importState(exported);
+    expect(Object.keys(rehydrated.getSchema()).some((p) => p.startsWith('groups[0].'))).toBe(false);
+    expect(rehydrated.getCollectionRows('groups[0].items')).toEqual([]);
+    expect(rehydrated.getCollectionRows('groups[1].items')).toHaveLength(1);
+    expect(rehydrated.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
+    expect(rehydrated.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 100 });
+
+    rehydrated.destroy();
+    engine.destroy();
+  });
+
+  it('restores wildcard dynamic edges when nested dependents follow source items during RemoveItem rollback', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      groups: {
+        collection: {
+          itemSchema: {
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                  price: { value: 0 },
+                  total: { rule: 'qty * price' },
+                },
+              },
+            },
+            // Declared after items so groups[0].items[0].total precedes groups[0].summaries[0].groupSum in removedEntries
+            summaries: {
+              collection: {
+                itemSchema: {
+                  groupSum: { value: 0 },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    engine.appendItem('groups');
+    engine.appendItem('groups[0].items', { qty: 2, price: 15 });
+    engine.appendItem('groups[0].summaries');
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'groups[0].summaries[0].groupSum',
+      payload: { rule: 'SUM(groups[0].items[*].total)' },
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('groups[0].summaries[0].groupSum')).toEqual({
+      kind: 'value',
+      value: 30,
+    });
+
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'groups',
+          index: 0,
+          origin: CommandOrigin.User,
+        });
+        throw new Error('rollback group removal');
+      }),
+    ).toThrow('rollback group removal');
+
+    // Pass 2 must restore the dynamic wildcard edge into groups[0].summaries[0].groupSum
+    const graph = (
+      engine as unknown as { dependencyGraph: { getDependencies(p: string): string[] } }
+    ).dependencyGraph;
+    expect(graph.getDependencies('groups[0].summaries[0].groupSum')).toContain(
+      'groups[0].items[0].total',
+    );
+    expect(engine.explain('groups[0].summaries[0].groupSum').dependencies).toEqual([
+      'groups[0].items[*].total',
+    ]);
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'groups[0].items[0].price',
+      payload: 25,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('groups[0].summaries[0].groupSum')).toEqual({
+      kind: 'value',
+      value: 50,
+    });
+
+    engine.destroy();
+  });
 });

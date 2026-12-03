@@ -551,12 +551,27 @@ export class TransactionCoordinator implements ITransactionCoordinator {
         break;
       case CommandType.PatchMetadata:
         if (command.payload.value !== undefined) {
-          this.pendingChanges().set(command.path, {
-            kind: 'value',
-            value: cloneValue(command.payload.value),
-          });
+          const schema = this.getSchema?.();
+          const schemaField =
+            schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
+          if (schemaField?.rule === undefined) {
+            this.pendingChanges().set(command.path, {
+              kind: 'value',
+              value: cloneValue(command.payload.value),
+            });
+          }
         }
         break;
+      case CommandType.AppendItem:
+      case CommandType.RemoveItem:
+        break;
+      default: {
+        const unknownType = (command as { type?: unknown }).type;
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Unknown command type: ${String(unknownType)}`,
+        );
+      }
     }
   }
 
@@ -653,13 +668,17 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   }
 
   private resetSinglePath(path: string, mode: ResetModeType): void {
+    const schema = this.getSchema?.();
+    const field = schema && Object.hasOwn(schema, path) ? schema[path] : undefined;
+    if (field?.rule !== undefined) {
+      return;
+    }
     if (mode === ResetMode.Delete) {
       this.deletedPaths().add(path);
       this.pendingChanges().delete(path);
       this.requireFrame().resetPaths.delete(path);
       return;
     }
-    const field = this.getSchema?.()?.[path];
     if (field?.value !== undefined) {
       this.pendingChanges().set(path, { kind: 'value', value: cloneValue(field.value) });
       this.deletedPaths().delete(path);

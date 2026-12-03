@@ -5,7 +5,7 @@ import type { NgEavField } from '../schema-transform';
 import type { EavFormModel, EavFormValue } from './eav-form.types';
 
 export interface EavModelDeps {
-  getSchema(): EavSchema;
+  getSchema(): Readonly<EavSchema>;
   getValue(path: string): unknown;
   resolveField(path: string): NgEavField | undefined;
 }

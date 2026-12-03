@@ -49,6 +49,8 @@ export const ErrorCode = {
   MigrationError: 'EAV_MIGRATION_ERROR',
   InvalidSchemaVersion: 'EAV_INVALID_SCHEMA_VERSION',
   InvalidTimeZone: 'EAV_INVALID_TIME_ZONE',
+  InvalidCommand: 'EAV_INVALID_COMMAND',
+  ReadOnlyComputedField: 'EAV_READONLY_COMPUTED_FIELD',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -1,6 +1,26 @@
 import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
 import { EavProtocolError } from './errors';
-import type { ChangeSet, ExportedEngineState, IEavEngine } from './model';
+import type { ChangeSet, CollectionRowEntry, ExportedEngineState, IEavEngine } from './model';
+
+function areRowKeysEqual(
+  a: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
+  b: Readonly<Record<string, readonly CollectionRowEntry[]>> | undefined,
+): boolean {
+  const keysA = a ? Object.keys(a).filter((k) => (a[k]?.length ?? 0) > 0) : [];
+  const keysB = b ? Object.keys(b).filter((k) => (b[k]?.length ?? 0) > 0) : [];
+  if (keysA.length !== keysB.length) return false;
+  for (const collectionPath of keysA) {
+    const entriesA = a && Object.hasOwn(a, collectionPath) ? a[collectionPath] : undefined;
+    const entriesB = b && Object.hasOwn(b, collectionPath) ? b[collectionPath] : undefined;
+    if (!entriesA || !entriesB || entriesA.length !== entriesB.length) return false;
+    for (let i = 0; i < entriesA.length; i++) {
+      if (entriesA[i]?.key !== entriesB[i]?.key || entriesA[i]?.index !== entriesB[i]?.index) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 export type MigrationPolicy =
   | { readonly kind: typeof MigrationPolicyKind.Clear }
@@ -118,13 +138,38 @@ export class EngineHistory {
         this.suppressNextEmit = false;
         return;
       }
-      if (
-        Object.keys(cs.changes).length === 0 &&
-        cs.deletedPaths.length === 0 &&
-        Object.keys(cs.errors).length === 0
-      ) {
+      const hasPayloadChanges =
+        Object.keys(cs.changes).length > 0 ||
+        cs.deletedPaths.length > 0 ||
+        Object.keys(cs.errors).length > 0;
+
+      if (!hasPayloadChanges) {
+        if (this.undoStack.length === 0 && this.engine.isCompiled()) {
+          this.resetBaseline();
+          this.refresh();
+          return;
+        }
+        const prev = this.undoStack[this.undoStack.length - 1];
+        if (!prev) return;
+
+        if (this.engine.exportCollectionRows) {
+          if (areRowKeysEqual(this.engine.exportCollectionRows(), prev.rowKeys)) {
+            return;
+          }
+          this.pushCheckpoint();
+          this.refresh();
+          return;
+        }
+
+        const nextState = this.engine.exportState();
+        if (areRowKeysEqual(nextState.rowKeys, prev.rowKeys)) {
+          return;
+        }
+        this.pushCheckpoint(nextState);
+        this.refresh();
         return;
       }
+
       if (this.undoStack.length === 0 && this.engine.isCompiled()) {
         this.resetBaseline();
         this.refresh();
@@ -234,8 +279,7 @@ export class EngineHistory {
     };
   }
 
-  private pushCheckpoint(): void {
-    const snap = this.engine.exportState();
+  private pushCheckpoint(snap: ExportedEngineState = this.engine.exportState()): void {
     this.undoStack.push(snap);
     if (this.undoStack.length > this.maxDepth + 1) {
       this.undoStack.shift();

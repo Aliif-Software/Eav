@@ -11,7 +11,7 @@ import {
 } from '@aliifsoftware/eav-core';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { StrictMode, act, memo, useEffect, useState } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   useEavCollection,
@@ -419,5 +419,45 @@ describe('React hook isolation and core-backed row identity', () => {
     }
     expect(caught).toBeInstanceOf(EavProtocolError);
     expect((caught as EavProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+  });
+
+  it('keeps useEavEngine alive across StrictMode remounts without useEffect disposal', () => {
+    const onDestroySpy = vi.fn();
+    const latestRef: { current: ReturnType<typeof useEavEngine> | null } = { current: null };
+
+    function StrictEngineProbe() {
+      const eav = useEavEngine(
+        { count: { value: 2 }, doubled: { rule: 'count * 2' } },
+        {
+          plugins: [
+            {
+              name: 'disposal-probe',
+              init() {},
+              onDestroy: onDestroySpy,
+            },
+          ],
+        },
+      );
+      latestRef.current = eav;
+      return <span data-testid="doubled">{String(eav.getValue('doubled'))}</span>;
+    }
+
+    const view = render(
+      <StrictMode>
+        <StrictEngineProbe />
+      </StrictMode>,
+    );
+
+    expect(onDestroySpy).not.toHaveBeenCalled();
+    expect(view.getByTestId('doubled').textContent).toBe('4');
+
+    act(() => {
+      latestRef.current?.setValue('count', 7);
+    });
+    expect(view.getByTestId('doubled').textContent).toBe('14');
+    expect(onDestroySpy).not.toHaveBeenCalled();
+    expect(latestRef.current?.engine.isCompiled()).toBe(true);
+
+    view.unmount();
   });
 });

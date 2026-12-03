@@ -1,11 +1,13 @@
 import '@angular/compiler';
-import { DestroyRef, createEnvironmentInjector } from '@angular/core';
+import { DestroyRef } from '@angular/core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { EavFieldType } from '../../src/constants';
 import { NgEavSchema } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
 import { EavFormService, provideEavForm } from '../../src/services/eav-form.service';
 import { createFormScope } from '../helpers/form-scope';
+import { createTestInjector } from '../helpers/test-injector';
 
 describe('EavFormService (Angular Signal Forms)', () => {
   it('should build a Signal Form FieldTree keyed by canonical paths including unpopulated editable fields', () => {
@@ -387,7 +389,7 @@ describe('EavFormService (Angular Signal Forms)', () => {
   });
 
   it('should register DestroyRef teardown when created through provideEavForm() factory providers', () => {
-    const injector = createEnvironmentInjector(provideEavForm(), null as never);
+    const injector = createTestInjector(provideEavForm());
     const destroyRef = injector.get(DestroyRef);
     const registeredCallbacks: Array<() => void> = [];
     const origOnDestroy = destroyRef.onDestroy.bind(destroyRef);
@@ -425,5 +427,52 @@ describe('EavFormService (Angular Signal Forms)', () => {
     } finally {
       injector.destroy();
     }
+  });
+
+  it('reuses cached schema across value edits and refreshes only when compiled schema changes', () => {
+    const scope = createFormScope();
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        price: {
+          type: EavFieldType.Number,
+          value: 10,
+          validations: [{ rule: 'value > 0', message: 'Positive' }],
+        },
+        note: { type: EavFieldType.Text },
+        items: {
+          type: EavFieldType.Collection,
+          collection: {
+            itemSchema: {
+              version: '1.0',
+              fields: {
+                qty: { type: EavFieldType.Number, value: 1 },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    scope.formService.createForm(schema);
+    const engine = scope.engineService.getEngine();
+    expect(engine).not.toBeNull();
+    if (!engine) return;
+    const getSchemaSpy = vi.spyOn(engine, 'getSchema');
+
+    // Repeated cached schema reads and hot-path keystrokes must not invoke engine.getSchema()
+    scope.engineService.getCachedSchema();
+    scope.formService.setFieldValue('price', 25);
+    scope.formService.setFieldValue('note', 'hello');
+    scope.formService.setFieldValue('price', -5);
+    expect(scope.formService.getErrors('price')).toHaveLength(2);
+    expect(getSchemaSpy).toHaveBeenCalledTimes(0);
+
+    // Structural collection mutation bumps schemaRevision and refreshes cache once
+    scope.engineService.appendItem('items', { qty: 3 });
+    expect(scope.engineService.getCachedSchema()['items[0].qty']).toBeDefined();
+    expect(getSchemaSpy).toHaveBeenCalledTimes(1);
+    expect(scope.formService.value()['items[0].qty']).toBe(3);
+    expect(getSchemaSpy).toHaveBeenCalledTimes(1);
   });
 });

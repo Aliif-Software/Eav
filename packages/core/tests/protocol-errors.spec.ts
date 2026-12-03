@@ -11,9 +11,12 @@ import {
   EngineHistory,
   ErrorCode,
   InMemoryBlackboard,
+  ResetMode,
+  ResetScope,
   SchemaTransform,
   TransactionCoordinator,
   applyMigrations,
+  type ActionCommand,
 } from '../src';
 
 function expectProtocolError(fn: () => unknown, code: ErrorCode, messageMatch?: RegExp): void {
@@ -241,5 +244,213 @@ describe('Unified EavProtocolError contract', () => {
         }),
       ErrorCode.MaxDerivationPassesExceeded,
     );
+  });
+
+  it('rejects unknown and malformed commands with InvalidCommand across dispatch, execute, preview, and coordinator', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      a: { value: 1 },
+      items: { collection: { itemSchema: { qty: { value: 1 } } } },
+    });
+
+    const sparseArray = [1, 2];
+    delete sparseArray[1];
+
+    const invalidCommands: unknown[] = [
+      null,
+      'not-an-object',
+      [],
+      { type: 'BOGUS', path: 'a' },
+      { type: CommandType.SetValue, payload: 2, origin: CommandOrigin.User },
+      { type: CommandType.SetValue, path: '   ', payload: 2, origin: CommandOrigin.User },
+      { type: CommandType.SetValue, path: 'a', payload: 2, origin: 'BOGUS' },
+      { type: CommandType.SetValue, path: 'a', payload: undefined },
+      { type: CommandType.SetValue, path: 'a', payload: Number.NaN },
+      { type: CommandType.SetValue, path: 'a', payload: Number.POSITIVE_INFINITY },
+      { type: CommandType.SetValue, path: 'a', payload: { nested: 1 } },
+      { type: CommandType.SetValue, path: 'a', payload: [1, Number.NaN] },
+      { type: CommandType.SetValue, path: 'a', payload: sparseArray },
+      { type: CommandType.Reset, path: 'a', payload: 'bad' },
+      { type: CommandType.Reset, path: 'a', payload: { scope: 'BOGUS' } },
+      { type: CommandType.Reset, path: 'a', payload: { mode: 'BOGUS' } },
+      { type: CommandType.PatchMetadata, path: 'a', payload: null },
+      { type: CommandType.PatchMetadata, path: 'a', payload: { unknownKey: 1 } },
+      { type: CommandType.PatchMetadata, path: 'a', payload: { value: Number.NaN } },
+      { type: CommandType.AppendItem, path: 'items', payload: 'bad' },
+      { type: CommandType.AppendItem, path: 'items', payload: { qty: Number.POSITIVE_INFINITY } },
+      { type: CommandType.RemoveItem, path: 'items', index: -1 },
+      { type: CommandType.RemoveItem, path: 'items', index: 1.5 },
+      { type: CommandType.RemoveItem, path: 'items', index: '0' },
+    ];
+
+    for (const cmd of invalidCommands) {
+      expectProtocolError(() => engine.dispatch(cmd as ActionCommand), ErrorCode.InvalidCommand);
+      expectProtocolError(() => engine.preview([cmd as ActionCommand]), ErrorCode.InvalidCommand);
+    }
+
+    expectProtocolError(
+      () => engine.execute('not-an-array' as unknown as ActionCommand[]),
+      ErrorCode.InvalidCommand,
+    );
+    expectProtocolError(
+      () => engine.preview('not-an-array' as unknown as ActionCommand[]),
+      ErrorCode.InvalidCommand,
+    );
+
+    // State remains completely untouched after rejected commands
+    expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 1 });
+
+    // Standalone TransactionCoordinator also rejects unknown command types
+    const coordinator = new TransactionCoordinator(new InMemoryBlackboard());
+    coordinator.begin();
+    expectProtocolError(
+      () => coordinator.applyCommand({ type: 'BOGUS', path: 'a' } as unknown as ActionCommand),
+      ErrorCode.InvalidCommand,
+    );
+    coordinator.rollback();
+    engine.destroy();
+  });
+
+  it('rejects direct SetValue, Delete, and path-scoped Reset on computed fields while allowing PatchMetadata and subtree Reset', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      'order.price': { value: 10 },
+      'order.qty': { value: 2 },
+      'order.total': { rule: 'order.price * order.qty' },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 3 },
+            unitPrice: { value: 5 },
+            lineTotal: { rule: 'qty * unitPrice' },
+          },
+        },
+      },
+    });
+    engine.appendItem('items');
+
+    let listenerCalls = 0;
+    engine.subscribe(() => {
+      listenerCalls += 1;
+    });
+
+    // Direct writes, deletes, and path-scoped resets on root and item computed fields fail
+    expectProtocolError(
+      () =>
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'order.total',
+          payload: 99,
+          origin: CommandOrigin.User,
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+    expectProtocolError(
+      () =>
+        engine.dispatch({
+          type: CommandType.Delete,
+          path: 'order.total',
+          origin: CommandOrigin.User,
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+    expectProtocolError(
+      () =>
+        engine.dispatch({
+          type: CommandType.Reset,
+          path: 'order.total',
+          payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
+          origin: CommandOrigin.User,
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+    expectProtocolError(
+      () =>
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'items[0].lineTotal',
+          payload: 999,
+          origin: CommandOrigin.User,
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+
+    // Batch rolls back preceding valid writes when a subsequent command targets a computed field
+    expectProtocolError(
+      () =>
+        engine.batch((dispatch) => {
+          dispatch({
+            type: CommandType.SetValue,
+            path: 'order.price',
+            payload: 50,
+            origin: CommandOrigin.User,
+          });
+          dispatch({
+            type: CommandType.SetValue,
+            path: 'order.total',
+            payload: 99,
+            origin: CommandOrigin.User,
+          });
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+    expect(engine.getBlackboard().get('order.price')).toEqual({ kind: 'value', value: 10 });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 20 });
+    expect(listenerCalls).toBe(0);
+
+    // Subtree Reset resets inputs under the prefix and recomputes computed fields cleanly
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'order.price',
+      payload: 25,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 50 });
+
+    engine.dispatch({
+      type: CommandType.Reset,
+      path: 'order',
+      payload: { scope: ResetScope.Subtree, mode: ResetMode.ToSchemaDefault },
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('order.price')).toEqual({ kind: 'value', value: 10 });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 20 });
+
+    // PatchMetadata removing the rule turns a computed field into a writable input field
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'order.total',
+      payload: { rule: undefined, value: 99 },
+      origin: CommandOrigin.System,
+    });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 99 });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'order.total',
+      payload: 123,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 123 });
+
+    // PatchMetadata restoring a rule makes it read-only again
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'order.total',
+      payload: { rule: 'order.price * order.qty' },
+      origin: CommandOrigin.System,
+    });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 20 });
+    expectProtocolError(
+      () =>
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'order.total',
+          payload: 456,
+          origin: CommandOrigin.User,
+        }),
+      ErrorCode.ReadOnlyComputedField,
+    );
+
+    engine.destroy();
   });
 });

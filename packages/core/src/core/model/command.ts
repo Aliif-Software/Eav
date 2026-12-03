@@ -29,9 +29,13 @@ export interface ResetCommand extends BaseCommand {
   };
 }
 
+export type PatchMetadataPayload = {
+  [K in FieldMetadataKey]?: EavField[K] | undefined;
+};
+
 export interface PatchMetadataCommand extends BaseCommand {
   type: typeof CommandType.PatchMetadata;
-  payload: Partial<Pick<EavField, FieldMetadataKey>>;
+  payload: PatchMetadataPayload;
 }
 
 export interface AppendItemCommand extends BaseCommand {

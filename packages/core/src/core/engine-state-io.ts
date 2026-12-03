@@ -136,9 +136,11 @@ export function importEngineState(
 
   return host.batch((dispatch) => {
     ensureCollectionStructure(host, hooks, state);
+    pruneCollections(host, state, dispatch);
+    const currentSchema = host.getSchema();
 
     for (const [path, value] of Object.entries(state.values)) {
-      const field = host.getSchema()[path];
+      const field = currentSchema[path];
       if (field && !field.rule) {
         dispatch({
           type: CommandType.SetValue,
@@ -149,9 +151,9 @@ export function importEngineState(
       }
     }
 
-    for (const [path, field] of Object.entries(host.getSchema())) {
-      if (field.rule || field.collection || /\[\d+\]\./.test(path)) continue;
-      if (!(path in state.values) && host.getBlackboard().get(path) !== undefined) {
+    for (const [path, field] of Object.entries(currentSchema)) {
+      if (field.rule || field.collection) continue;
+      if (!Object.hasOwn(state.values, path) && host.getBlackboard().get(path) !== undefined) {
         if (field.value !== undefined) {
           dispatch({
             type: CommandType.SetValue,
@@ -165,7 +167,6 @@ export function importEngineState(
       }
     }
 
-    pruneCollections(host, state, dispatch);
     host.restoreCollectionRows?.(state.rowKeys);
   });
 }

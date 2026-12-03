@@ -103,15 +103,35 @@ describe('lintSchema', () => {
     expect(result.issues.some((issue) => issue.code === 'CYCLE_DETECTED')).toBe(true);
   });
 
-  it('allows scoped identifiers in lazy and parent rules', () => {
-    const result = lintSchema({
+  it('allows valid scoped bindings and rejects unknown $ identifiers or missing $parent fields', () => {
+    const valid = lintSchema({
       values: { value: [1, 2, 3] },
       a: { value: 1, rule: 'SUM_IF(values, $item > 0)' },
-      b: { rule: '$parent.name' },
+      'groups[0].rate': { value: 2 },
+      'groups[0].items[0].qty': { value: 3 },
+      'groups[0].items[0].b': { rule: 'qty * $parent.rate + $index + $parent.index' },
     });
-    expect(result.issues.some((issue) => issue.code === SchemaLintCode.UndefinedDependency)).toBe(
+    expect(valid.issues.some((issue) => issue.code === SchemaLintCode.UndefinedDependency)).toBe(
       false,
     );
+
+    const bogus = lintSchema({
+      a: { value: 1 },
+      bad: { rule: '$bogus + a' },
+    });
+    expect(bogus.ok).toBe(false);
+    expect(bogus.issues.some((issue) => issue.code === SchemaLintCode.UndefinedDependency)).toBe(
+      true,
+    );
+
+    const missingParent = lintSchema({
+      'groups[0].rate': { value: 2 },
+      'groups[0].items[0].bad': { rule: '$parent.missing + 1' },
+    });
+    expect(missingParent.ok).toBe(false);
+    expect(
+      missingParent.issues.some((issue) => issue.code === SchemaLintCode.UndefinedDependency),
+    ).toBe(true);
   });
 
   describe('static purity checks', () => {

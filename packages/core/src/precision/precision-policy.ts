@@ -1,6 +1,4 @@
-import { ErrorCode } from '../constants';
-import { PrecisionMode, EvalResult, EngineValue, ValueNode } from '../core/model';
-import type { ASTNode } from '../parser/ast';
+import { PrecisionMode } from '../core/model/value';
 
 export interface IPrecisionPolicy {
   promotionEnabled: boolean;
@@ -8,12 +6,11 @@ export interface IPrecisionPolicy {
   validateAssignment(target: PrecisionMode, value: PrecisionMode): boolean;
 }
 
-export interface IBaseEvaluator {
-  evaluate(ast: ASTNode, context: Readonly<Record<string, ValueNode>>): EvalResult<EngineValue>;
-}
-
 export class PrecisionPolicy implements IPrecisionPolicy {
-  private static readonly ORDER: PrecisionMode[] = ['STANDARD', 'DECIMAL', 'SCIENTIFIC'];
+  private static readonly ORDER: readonly PrecisionMode[] = [
+    PrecisionMode.Standard,
+    PrecisionMode.Decimal,
+  ];
 
   constructor(public promotionEnabled: boolean = false) {}
 
@@ -22,7 +19,8 @@ export class PrecisionPolicy implements IPrecisionPolicy {
     if (!this.promotionEnabled) return null;
     const leftIndex = PrecisionPolicy.ORDER.indexOf(left);
     const rightIndex = PrecisionPolicy.ORDER.indexOf(right);
-    return PrecisionPolicy.ORDER[Math.max(leftIndex, rightIndex)]!;
+    if (leftIndex < 0 || rightIndex < 0) return null;
+    return PrecisionPolicy.ORDER[Math.max(leftIndex, rightIndex)] ?? null;
   }
 
   validateAssignment(target: PrecisionMode, value: PrecisionMode): boolean {
@@ -30,49 +28,11 @@ export class PrecisionPolicy implements IPrecisionPolicy {
     if (!this.promotionEnabled) return false;
     const targetIndex = PrecisionPolicy.ORDER.indexOf(target);
     const valueIndex = PrecisionPolicy.ORDER.indexOf(value);
+    if (targetIndex < 0 || valueIndex < 0) return false;
     return valueIndex <= targetIndex;
   }
 
   getDefaultPrecision(): PrecisionMode {
-    return 'STANDARD';
-  }
-}
-
-export class PrecisionEvaluator {
-  constructor(
-    private baseEvaluator: IBaseEvaluator,
-    private precisionPolicy: IPrecisionPolicy,
-    private getFieldPrecision: (path: string) => PrecisionMode | undefined,
-  ) {}
-
-  evaluateWithPrecision(
-    ast: ASTNode,
-    context: Readonly<Record<string, ValueNode>>,
-    leftPath?: string,
-    rightPath?: string,
-    evaluator: IBaseEvaluator = this.baseEvaluator,
-  ): EvalResult<EngineValue> {
-    if (leftPath && rightPath) {
-      const leftPrecision = this.getFieldPrecision(leftPath) || 'STANDARD';
-      const rightPrecision = this.getFieldPrecision(rightPath) || 'STANDARD';
-
-      if (leftPrecision !== rightPrecision) {
-        const resultPrecision = this.precisionPolicy.getResultPrecision(
-          leftPrecision,
-          rightPrecision,
-        );
-        if (resultPrecision === null) {
-          return {
-            ok: false,
-            error: {
-              code: ErrorCode.EvalTypeMismatch,
-              message: `Cannot mix precision modes ${leftPrecision} and ${rightPrecision}`,
-            },
-          };
-        }
-      }
-    }
-
-    return evaluator.evaluate(ast, context);
+    return PrecisionMode.Standard;
   }
 }

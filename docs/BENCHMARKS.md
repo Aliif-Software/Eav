@@ -22,73 +22,73 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 126.37 kB | 31.84 kB |
-| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 126.68 kB | 32.01 kB |
-| `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 115.83 kB | 19.60 kB |
-| `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 16.14 kB | 5.25 kB |
+| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 132.06 kB | 33.15 kB |
+| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 132.36 kB | 33.31 kB |
+| `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 117.38 kB | 19.95 kB |
+| `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 16.21 kB | 5.28 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 
 | Scale | Samples (n) | Compile | Single Edit p50 | Single Edit p95 | Single Edit p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 fields | 200 | 13.236 ms | 0.010 ms | 0.014 ms | 0.024 ms | 1 | 2.44 MB |
-| 10,000 fields | 200 | 85.372 ms | 0.013 ms | 0.016 ms | 0.020 ms | 1 | 8.04 MB |
-| 50,000 fields | 100 | 364.313 ms | 0.014 ms | 0.019 ms | 0.023 ms | 1 | 79.32 MB |
+| 1,000 fields | 200 | 13.402 ms | 0.011 ms | 0.015 ms | 0.032 ms | 1 | 2.51 MB |
+| 10,000 fields | 200 | 90.927 ms | 0.012 ms | 0.017 ms | 0.021 ms | 1 | 11.87 MB |
+| 50,000 fields | 100 | 345.548 ms | 0.014 ms | 0.019 ms | 0.028 ms | 1 | 103.78 MB |
 
 ## 2. Deep Dependency Chain
 
 | Depth | Samples (n) | Compile | Cascade p50 | Cascade p95 | Cascade p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 levels | 100 | 1.908 ms | 0.182 ms | 0.209 ms | 0.227 ms | 100 | 1.46 MB |
-| 1,000 levels | 100 | 11.621 ms | 1.049 ms | 1.276 ms | 1.712 ms | 1000 | 13.70 MB |
-| 5,000 levels | 50 | 49.746 ms | 7.546 ms | 10.020 ms | 10.684 ms | 5000 | 60.50 MB |
+| 100 levels | 100 | 1.988 ms | 0.180 ms | 0.214 ms | 0.243 ms | 100 | 1.50 MB |
+| 1,000 levels | 100 | 11.923 ms | 1.005 ms | 1.209 ms | 1.553 ms | 1000 | 14.04 MB |
+| 5,000 levels | 50 | 48.324 ms | 9.059 ms | 11.744 ms | 12.363 ms | 5000 | 62.02 MB |
 
 ## 3. Collections (`SUM(items[*].lineTotal)`)
 
 | Rows | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Single row edit | 100 | 0.041 ms | 0.045 ms | 0.063 ms | 2 | 6.51 MB |
-| 100 | `appendItem` | 100 | 0.063 ms | 0.084 ms | 0.097 ms | 2 | n/a |
-| 100 | `removeItemByKey` | 100 | 0.056 ms | 0.070 ms | 0.096 ms | 1 | n/a |
-| 1,000 | Single row edit | 100 | 0.253 ms | 0.270 ms | 0.301 ms | 2 | 66.59 MB |
-| 1,000 | `appendItem` | 100 | 0.334 ms | 0.346 ms | 0.376 ms | 2 | n/a |
-| 1,000 | `removeItemByKey` | 100 | 0.333 ms | 0.368 ms | 0.542 ms | 1 | n/a |
-| 10,000 | Single row edit | 50 | 4.783 ms | 5.043 ms | 6.734 ms | 2 | 163.67 MB |
-| 10,000 | `appendItem` | 50 | 5.044 ms | 5.789 ms | 5.921 ms | 2 | n/a |
-| 10,000 | `removeItemByKey` | 50 | 5.196 ms | 6.557 ms | 8.356 ms | 1 | n/a |
+| 100 | Single row edit | 100 | 0.040 ms | 0.048 ms | 0.052 ms | 2 | 6.61 MB |
+| 100 | `appendItem` | 100 | 0.065 ms | 0.088 ms | 0.115 ms | 2 | n/a |
+| 100 | `removeItemByKey` | 100 | 0.057 ms | 0.081 ms | 0.113 ms | 1 | n/a |
+| 1,000 | Single row edit | 100 | 0.255 ms | 0.262 ms | 0.292 ms | 2 | 66.79 MB |
+| 1,000 | `appendItem` | 100 | 0.336 ms | 0.358 ms | 0.426 ms | 2 | n/a |
+| 1,000 | `removeItemByKey` | 100 | 0.335 ms | 0.378 ms | 0.673 ms | 1 | n/a |
+| 10,000 | Single row edit | 50 | 4.610 ms | 4.824 ms | 5.919 ms | 2 | 138.18 MB |
+| 10,000 | `appendItem` | 50 | 4.835 ms | 5.073 ms | 6.150 ms | 2 | n/a |
+| 10,000 | `removeItemByKey` | 50 | 4.979 ms | 6.409 ms | 6.664 ms | 1 | n/a |
 
 ## 4. Nested Collections with Aggregates and `$parent` Scope (20 Groups x 50 Items = 1,000 Rows)
 
 | Operation | Samples (n) | p50 | p95 | p99 | Evaluated Nodes | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| Leaf row edit | 100 | 0.259 ms | 0.278 ms | 0.346 ms | 2 | 34.60 MB |
-| Parent rate edit (50 child rows + aggregate) | 100 | 0.468 ms | 0.696 ms | 1.188 ms | 51 | n/a |
+| Leaf row edit | 100 | 0.255 ms | 0.261 ms | 0.308 ms | 2 | 33.89 MB |
+| Parent rate edit (50 child rows + aggregate) | 100 | 0.457 ms | 0.479 ms | 0.507 ms | 51 | n/a |
 
 ## 5. Batch Updates vs Individual Dispatches
 
 | Commands | Samples (n) | Individual p50 | Individual p95 | Individual p99 | Batch p50 | Batch p95 | Batch p99 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 100 | 0.031 ms | 0.141 ms | 0.232 ms | 0.024 ms | 0.078 ms | 0.099 ms |
-| 100 | 100 | 0.276 ms | 0.348 ms | 0.375 ms | 0.181 ms | 0.236 ms | 0.264 ms |
-| 1,000 | 50 | 3.734 ms | 7.976 ms | 11.532 ms | 2.995 ms | 6.915 ms | 8.224 ms |
+| 10 | 100 | 0.032 ms | 0.058 ms | 0.078 ms | 0.024 ms | 0.041 ms | 0.066 ms |
+| 100 | 100 | 0.267 ms | 0.305 ms | 0.310 ms | 0.185 ms | 0.214 ms | 0.265 ms |
+| 1,000 | 50 | 3.172 ms | 3.441 ms | 3.783 ms | 2.164 ms | 2.406 ms | 2.651 ms |
 
 ## 6. `EngineHistory` Checkpoints (100-Field Engine)
 
 | Checkpoints | Operation | Samples (n) | p50 | p95 | p99 | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- |
-| 100 | Record | 100 | 0.028 ms | 0.072 ms | 0.130 ms | 10.93 MB |
-| 100 | Undo | 100 | 1.646 ms | 1.838 ms | 2.119 ms | n/a |
-| 1,000 | Record | 1000 | 0.022 ms | 0.039 ms | 0.063 ms | 22.08 MB |
-| 1,000 | Undo | 100 | 1.635 ms | 1.865 ms | 2.096 ms | n/a |
+| 100 | Record | 100 | 0.027 ms | 0.053 ms | 0.062 ms | 10.91 MB |
+| 100 | Undo | 100 | 0.159 ms | 0.176 ms | 0.187 ms | n/a |
+| 1,000 | Record | 1000 | 0.022 ms | 0.037 ms | 0.040 ms | 21.36 MB |
+| 1,000 | Undo | 100 | 0.130 ms | 0.151 ms | 0.182 ms | n/a |
 
 ## 7. Incremental Visibility and Transactional `preview()`
 
 | Visibility Rules | Operation | Samples (n) | p50 | p95 | p99 | Visibility Flips | Setup Heap Delta |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1,000 | Single toggle `dispatch` | 100 | 7.62 us | 8.67 us | 0.017 ms | 1 | 12.09 MB |
-| 1,000 | Single toggle `preview` | 100 | 0.011 ms | 0.012 ms | 0.014 ms | 1 | n/a |
-| 10,000 | Single toggle `dispatch` | 100 | 7.46 us | 8.42 us | 0.014 ms | 1 | 52.77 MB |
-| 10,000 | Single toggle `preview` | 100 | 9.79 us | 0.011 ms | 0.012 ms | 1 | n/a |
+| 1,000 | Single toggle `dispatch` | 100 | 7.92 us | 10.00 us | 0.016 ms | 1 | 12.18 MB |
+| 1,000 | Single toggle `preview` | 100 | 0.011 ms | 0.013 ms | 0.014 ms | 1 | n/a |
+| 10,000 | Single toggle `dispatch` | 100 | 7.67 us | 8.46 us | 0.014 ms | 1 | 52.72 MB |
+| 10,000 | Single toggle `preview` | 100 | 9.79 us | 0.011 ms | 0.014 ms | 1 | n/a |
 
 ## Notes
 

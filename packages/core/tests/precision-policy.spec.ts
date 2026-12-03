@@ -1,14 +1,13 @@
 import { describe, it, expect } from 'vitest';
 
 import { ErrorCode } from '../src/constants';
-import type { ValueNode } from '../src/core/model';
+import { PrecisionMode, type ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
 import {
   Ieee754Adapter,
   NumericMode,
-  PrecisionEvaluator,
   PrecisionPolicy,
   ScaledBigIntDecimalAdapter,
 } from '../src/precision';
@@ -16,30 +15,21 @@ import {
 describe('PrecisionPolicy', () => {
   it('should enforce precision without promotion', () => {
     const policy = new PrecisionPolicy(false);
-    expect(policy.getResultPrecision('STANDARD', 'STANDARD')).toBe('STANDARD');
-    expect(policy.getResultPrecision('STANDARD', 'DECIMAL')).toBeNull();
+    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Standard)).toBe(
+      PrecisionMode.Standard,
+    );
+    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBeNull();
   });
 
   it('should promote precision when enabled', () => {
     const policy = new PrecisionPolicy(true);
-    expect(policy.getResultPrecision('STANDARD', 'DECIMAL')).toBe('DECIMAL');
-    expect(policy.getResultPrecision('DECIMAL', 'SCIENTIFIC')).toBe('SCIENTIFIC');
-  });
-});
-
-describe('PrecisionEvaluator', () => {
-  it('should evaluate with precision checking', () => {
-    const mockEvaluator = {
-      evaluate: () => ({ ok: true, value: 42 }),
-    };
-    const policy = new PrecisionPolicy(true);
-    const evaluator = new PrecisionEvaluator(mockEvaluator as any, policy, () => 'STANDARD');
-
-    const result = evaluator.evaluateWithPrecision(null as any, {});
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value).toBe(42);
-    }
+    expect(policy.getResultPrecision(PrecisionMode.Standard, PrecisionMode.Decimal)).toBe(
+      PrecisionMode.Decimal,
+    );
+    expect(policy.getResultPrecision(PrecisionMode.Decimal, PrecisionMode.Standard)).toBe(
+      PrecisionMode.Decimal,
+    );
+    expect(policy.getDefaultPrecision()).toBe(PrecisionMode.Standard);
   });
 });
 

@@ -16,7 +16,7 @@ import {
   TimeZone,
   ValidationResult,
 } from '@aliifsoftware/eav-core';
-import { computed, createEnvironmentInjector, signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import {
@@ -29,6 +29,7 @@ import {
   provideEavValidators,
 } from '../../src/services/eav-engine.service';
 import { EavHistoryService, provideEavHistory } from '../../src/services/eav-history.service';
+import { createTestInjector } from '../helpers/test-injector';
 
 describe('EavEngineService', () => {
   let service: EavEngineService;
@@ -366,7 +367,7 @@ describe('EavEngineService', () => {
     });
     expect(providers).toContainEqual({ provide: EAV_SCHEMA, useValue: schema });
 
-    const injector = createEnvironmentInjector(providers, null as never);
+    const injector = createTestInjector(providers);
     try {
       const provided = injector.get(EavEngineService);
       expect(provided.isCompiled()).toBe(true);
@@ -386,20 +387,17 @@ describe('EavEngineService', () => {
       },
     };
 
-    const injector = createEnvironmentInjector(
-      [
-        ...provideEavEngine(schema),
-        provideEavFunctions([
-          {
-            name: 'DOMAIN_RATE',
-            arity: { kind: ArityKind.Exact, count: 1 },
-            evaluate: ([amount]) => Number(amount) * 0.025,
-          },
-        ]),
-        provideEavHistory(),
-      ],
-      null as never,
-    );
+    const injector = createTestInjector([
+      ...provideEavEngine(schema),
+      provideEavFunctions([
+        {
+          name: 'DOMAIN_RATE',
+          arity: { kind: ArityKind.Exact, count: 1 },
+          evaluate: ([amount]) => Number(amount) * 0.025,
+        },
+      ]),
+      provideEavHistory(),
+    ]);
 
     try {
       const engine = injector.get(EavEngineService);
@@ -521,31 +519,28 @@ describe('EavEngineService', () => {
       onDestroy() {},
     };
 
-    const injector = createEnvironmentInjector(
-      [
-        ...provideEavEngine(authoringSchema, { schemaVersion: '1.2.0' }),
-        provideEavFunctions([
-          {
-            name: 'CALC_TAX',
-            arity: { kind: ArityKind.Exact, count: 2 },
-            evaluate: ([base, rate]) => Number(base) * Number(rate),
-          },
-        ]),
-        // Second multi-provider registration must compose without clobbering the first
-        provideEavFunctions([
-          {
-            name: 'RATE_FOR',
-            arity: { kind: ArityKind.Exact, count: 1 },
-            evaluate: ([policy]) => (policy === 'reduced' ? 0.025 : 0.05),
-          },
-        ]),
-        provideEavValidators({
-          evenAmount: (val) => typeof val === 'number' && val % 2 === 0,
-        }),
-        provideEavPlugins([auditPlugin]),
-      ],
-      null as never,
-    );
+    const injector = createTestInjector([
+      ...provideEavEngine(authoringSchema, { schemaVersion: '1.2.0' }),
+      provideEavFunctions([
+        {
+          name: 'CALC_TAX',
+          arity: { kind: ArityKind.Exact, count: 2 },
+          evaluate: ([base, rate]) => Number(base) * Number(rate),
+        },
+      ]),
+      // Second multi-provider registration must compose without clobbering the first
+      provideEavFunctions([
+        {
+          name: 'RATE_FOR',
+          arity: { kind: ArityKind.Exact, count: 1 },
+          evaluate: ([policy]) => (policy === 'reduced' ? 0.025 : 0.05),
+        },
+      ]),
+      provideEavValidators({
+        evenAmount: (val) => typeof val === 'number' && val % 2 === 0,
+      }),
+      provideEavPlugins([auditPlugin]),
+    ]);
 
     try {
       const provided = injector.get(EavEngineService);
@@ -646,20 +641,17 @@ describe('EavEngineService', () => {
       asOf: { rule: 'TODAY()' },
     };
 
-    const injector = createEnvironmentInjector(
-      [
-        ...provideEavEngine(schema, {
-          engineOptions: {
-            defaultPrecision: PrecisionMode.Decimal,
-            clock: fixedClock,
-            timeZone: TimeZone.Utc,
-            idGenerator: () => `tx-${nextId++}`,
-            onTrace: (event) => traces.push(event.transactionId),
-          },
-        }),
-      ],
-      null as never,
-    );
+    const injector = createTestInjector([
+      ...provideEavEngine(schema, {
+        engineOptions: {
+          defaultPrecision: PrecisionMode.Decimal,
+          clock: fixedClock,
+          timeZone: TimeZone.Utc,
+          idGenerator: () => `tx-${nextId++}`,
+          onTrace: (event) => traces.push(event.transactionId),
+        },
+      }),
+    ]);
 
     try {
       const provided = injector.get(EavEngineService);
@@ -673,17 +665,14 @@ describe('EavEngineService', () => {
       injector.destroy();
     }
 
-    const defaultOptionsInjector = createEnvironmentInjector(
-      [
-        ...provideEavEngine(),
-        provideEavEngineOptions({
-          defaultPrecision: PrecisionMode.Decimal,
-          clock: fixedClock,
-          timeZone: TimeZone.Utc,
-        }),
-      ],
-      null as never,
-    );
+    const defaultOptionsInjector = createTestInjector([
+      ...provideEavEngine(),
+      provideEavEngineOptions({
+        defaultPrecision: PrecisionMode.Decimal,
+        clock: fixedClock,
+        timeZone: TimeZone.Utc,
+      }),
+    ]);
 
     try {
       const provided = defaultOptionsInjector.get(EavEngineService);

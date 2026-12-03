@@ -265,7 +265,10 @@ export class Parser {
     }
 
     if (Object.hasOwn(this.keywordLiterals, name)) {
-      return { type: AstNodeType.Literal, value: this.keywordLiterals[name]! };
+      const literalValue = this.keywordLiterals[name];
+      if (literalValue !== undefined) {
+        return { type: AstNodeType.Literal, value: literalValue };
+      }
     }
 
     return { type: AstNodeType.Identifier, name };
@@ -421,6 +424,25 @@ export class Parser {
         this.position++;
       } else {
         break;
+      }
+    }
+
+    const expChar = this.peek();
+    if (expChar === 'e' || expChar === 'E') {
+      this.position++;
+      const signChar = this.peek();
+      if (signChar === '+' || signChar === '-') {
+        this.position++;
+      }
+      const expDigitsStart = this.position;
+      while (this.position < this.input.length && this.isDigit(this.peek())) {
+        this.position++;
+      }
+      if (this.position === expDigitsStart) {
+        this.error('Invalid number literal exponent');
+      }
+      if (this.peek() === '.') {
+        this.error('Unexpected "." in number literal exponent');
       }
     }
 

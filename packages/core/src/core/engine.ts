@@ -13,6 +13,7 @@ import {
 import { InMemoryBlackboard } from './blackboard';
 import {
   CollectionRowRegistry,
+  collectCollectionRowPaths,
   collectCollectionWildcardKeys,
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
@@ -68,7 +69,7 @@ import {
   cloneValueNode,
   createReadOnlyBlackboardView,
   resolveDependencyInSchema,
-  validatePatchMetadataCommand,
+  validateCommand,
   validateSchemaDefinition,
 } from './schema-validator';
 import { buildFieldExplanation } from './state-io';
@@ -137,6 +138,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private readonly rowRegistry = new CollectionRowRegistry();
   private readonly frameManager = new TransactionFrameManager();
   private emitting = false;
+  private schemaRevision = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
   private queuedDispatchCount = 0;
@@ -259,6 +261,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
     validateSchemaDefinition(schema, this.parser, resolveDependencyInSchema);
     this.schema = cloneSchema(schema);
+    this.schemaRevision += 1;
 
     for (const [path, field] of Object.entries(this.schema)) {
       this.compileField(path, field);
@@ -343,6 +346,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   execute(commands: ActionCommand[]): ChangeSet {
     this.assertNotEmitting('execute');
     this.assertCompiled();
+    if (!Array.isArray(commands)) {
+      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+    }
     return this.runTransaction(() => {
       for (const command of commands) {
         this.applyWithDerivations(command);
@@ -353,6 +359,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   preview(commands: ActionCommand[]): ChangeSet {
     this.assertNotEmitting('preview');
     this.assertCompiled();
+    if (!Array.isArray(commands)) {
+      throw new EavProtocolError(ErrorCode.InvalidCommand, 'Commands must be an array');
+    }
     if (this.transactionCoordinator.isActive()) {
       throw new EavProtocolError(
         ErrorCode.TransactionAlreadyActive,
@@ -513,10 +522,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         op.prevMaxIndex,
         op.prevRowKeySeq,
       );
+      if (op.addedPaths.length > 0) {
+        this.schemaRevision += 1;
+      }
       return;
     }
 
     // op.kind === 'remove'
+    // Pass 1 restores schema entries and static dependency edges before Pass 2 rewires dynamic
+    // wildcard edges so parent-row dependents ordered after nested children subscribe cleanly.
     for (const entry of op.removedEntries) {
       this.schema[entry.path] = cloneField(entry.field);
       if (entry.compiled) {
@@ -527,14 +541,19 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         }
         this.visibilityStore.updateIndexes(entry.path, cloned);
       }
-      const wildcardPath = entry.path.replace(/\[\d+\]/g, '[*]');
-      this.dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
       this.registerWildcardConcretePath(entry.path);
       for (const observer of Array.from(this.lifecycleObservers)) {
         observer.onFieldCompiled?.(entry.path, entry.field);
       }
     }
+    for (const entry of op.removedEntries) {
+      const wildcardPath = entry.path.replace(/\[\d+\]/g, '[*]');
+      this.dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
+    }
 
+    if (op.removedEntries.length > 0) {
+      this.schemaRevision += 1;
+    }
     this.rowRegistry.undoRemoveRow(
       op.collectionPath,
       op.concreteIndex,
@@ -640,6 +659,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.decimalEvaluator = null;
     this.compiled = false;
     this.schema = {};
+    this.schemaRevision += 1;
     this.schemaVersion = undefined;
     this.clearState();
   }
@@ -681,7 +701,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
   }
 
-  private compileField(path: string, field: EavField, initializeValue: boolean = true): void {
+  private compileField(
+    path: string,
+    field: EavField,
+    initializeValue: boolean = true,
+    initialValueOverride?: EngineValue,
+  ): void {
     const compiled: CompiledField = {
       path,
       field,
@@ -735,8 +760,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.visibilityStore.updateIndexes(path, compiled);
     this.registerWildcardConcretePath(path);
 
-    if (initializeValue && field.value !== undefined) {
-      const node: ValueNode = { kind: 'value', value: cloneValue(field.value) };
+    const initialValue = initialValueOverride !== undefined ? initialValueOverride : field.value;
+    if (initializeValue && initialValue !== undefined) {
+      const node: ValueNode = { kind: 'value', value: cloneValue(initialValue) };
       if (this.transactionCoordinator.isActive()) {
         this.stagePendingValue(path, node);
         this.transactionCoordinator.stageNode(path, node);
@@ -835,8 +861,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.ensureStructuralBackup();
       this.markAffectedVisibility(command.path);
       const existingField = this.schema[command.path] || {};
-      const newField: EavField = { ...existingField, ...command.payload };
+      const newField: EavField = { ...existingField };
+      for (const [key, entry] of Object.entries(command.payload)) {
+        if (entry === undefined) {
+          delete (newField as Record<string, unknown>)[key];
+        } else {
+          (newField as Record<string, unknown>)[key] = entry;
+        }
+      }
       this.schema[command.path] = newField;
+      this.schemaRevision += 1;
       this.recompileField(command.path, newField);
 
       const cycles = this.dependencyGraph.detectCycles();
@@ -847,7 +881,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         );
       }
 
-      if (command.payload.value !== undefined) {
+      if (command.payload.value !== undefined && newField.rule === undefined) {
         this.stagePendingValue(command.path, {
           kind: 'value',
           value: cloneValue(command.payload.value),
@@ -1168,6 +1202,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private restoreStateBackup(backup: EngineStateBackup): void {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
     this.schema = restored.schema;
+    this.schemaRevision += 1;
     this.compiledFields = restored.compiledFields;
     this.dependencyGraph = restored.dependencyGraph;
     this.wildcardConcretePaths = restored.wildcardConcretePaths;
@@ -1197,14 +1232,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   private assertValidCommand(command: ActionCommand): void {
-    if (command.type !== CommandType.PatchMetadata) return;
-    const validationError = validatePatchMetadataCommand(command, this.parser);
-    if (validationError) {
-      throw new EavProtocolError(
-        validationError.code,
-        `Invalid PATCH_METADATA: ${validationError.message}`,
-      );
-    }
+    validateCommand(command, this.schema, this.parser);
   }
 
   private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver = (compiled) => {
@@ -1330,7 +1358,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.dependencyGraph,
       this.blackboard,
       this.transactionCoordinator,
-      (p, f) => this.compileField(p, f),
+      (p, f, initialOverride) => this.compileField(p, f, true, initialOverride),
       (p) => this.recomputeField(p),
       nextIndex,
       true,
@@ -1355,25 +1383,27 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       }
     }
     this.visibilityStore.clearTxCache();
+    if (result.paths.length > 0) {
+      this.schemaRevision += 1;
+    }
     return result.paths;
   }
 
   private handleRemoveItem(command: RemoveItemCommand): string[] {
     const collectionField = this.schema[command.path];
-    const itemSchema = collectionField?.collection?.itemSchema;
+    const rowPaths = collectionField?.collection?.itemSchema
+      ? collectCollectionRowPaths(this.schema, command.path, command.index, this.rowRegistry)
+      : [];
     const removedEntries: RemovedFieldSnapshot[] = [];
-    if (itemSchema) {
-      for (const fieldName of Object.keys(itemSchema)) {
-        const itemPath = `${command.path}[${command.index}].${fieldName}`;
-        const existingField = this.schema[itemPath];
-        if (!existingField) continue;
-        const existingCompiled = this.compiledFields.get(itemPath);
-        removedEntries.push({
-          path: itemPath,
-          field: cloneField(existingField),
-          compiled: existingCompiled ? cloneCompiledField(existingCompiled) : undefined,
-        });
-      }
+    for (const itemPath of rowPaths) {
+      const existingField = this.schema[itemPath];
+      if (!existingField) continue;
+      const existingCompiled = this.compiledFields.get(itemPath);
+      removedEntries.push({
+        path: itemPath,
+        field: cloneField(existingField),
+        compiled: existingCompiled ? cloneCompiledField(existingCompiled) : undefined,
+      });
     }
 
     const removedRowKey = this.rowRegistry.getRowKey(command.path, command.index);
@@ -1388,6 +1418,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.blackboard,
       this.transactionCoordinator,
       true,
+      rowPaths,
     );
     if (removedPaths.length === 0 && removedRowKey === undefined) return removedPaths;
     for (const path of removedPaths) {
@@ -1417,6 +1448,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       removedNestedRows,
     });
     this.visibilityStore.clearTxCache();
+    if (removedPaths.length > 0) {
+      this.schemaRevision += 1;
+    }
     return removedPaths;
   }
 
@@ -1426,13 +1460,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
     this.emitting = true;
     try {
-      const hasChanges =
-        Object.keys(changeSet.changes).length > 0 ||
-        changeSet.deletedPaths.length > 0 ||
-        Object.keys(changeSet.errors).length > 0 ||
-        Object.keys(changeSet.visibilityChanges).length > 0;
       for (const plugin of Array.from(this.plugins)) {
-        if (!plugin.afterTransaction || !hasChanges || !this.readonlyView) continue;
+        if (!plugin.afterTransaction || !this.readonlyView) continue;
         const queueLenBefore = this.queuedCommands.length;
         const countBefore = this.queuedDispatchCount;
         try {
@@ -1551,6 +1580,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   getSchema(): EavSchema {
     return cloneSchema(this.schema);
+  }
+
+  /** Monotonically increasing counter bumped whenever compiled schema entries change. */
+  getSchemaRevision(): number {
+    return this.schemaRevision;
   }
 
   getSchemaVersion(): string | undefined {

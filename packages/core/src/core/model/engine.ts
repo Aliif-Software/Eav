@@ -45,6 +45,7 @@ export interface IEavEngine {
   getCollectionRowKey(collectionPath: string, index: number): string | undefined;
   resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string;
   explain(path: string): FieldExplanation;
+  exportCollectionRows?(): Record<string, readonly CollectionRowEntry[]>;
   exportState(): ExportedEngineState;
   importState(state: ExportedEngineState): ChangeSet;
 }

@@ -166,19 +166,26 @@ export class Evaluator implements IEvaluator {
     }
 
     if (valueNode.kind === 'error') {
-      return {
-        ok: false,
-        error: {
-          ...valueNode.error,
-          dependencyPath: valueNode.error.path ?? node.name,
-          ...(valueNode.error.dependencyChain !== undefined
-            ? { dependencyChain: [...valueNode.error.dependencyChain] }
-            : {}),
-        },
-      };
+      return this.propagateNodeError(valueNode, node.name);
     }
 
     return { ok: true, value: valueNode.value };
+  }
+
+  private propagateNodeError(
+    valueNode: Extract<ValueNode, { kind: 'error' }>,
+    fallbackPath: string,
+  ): EvalResult<EngineValue> {
+    return {
+      ok: false,
+      error: {
+        ...valueNode.error,
+        dependencyPath: valueNode.error.path ?? fallbackPath,
+        ...(valueNode.error.dependencyChain !== undefined
+          ? { dependencyChain: [...valueNode.error.dependencyChain] }
+          : {}),
+      },
+    };
   }
 
   private evaluateUnaryExpression(
@@ -435,16 +442,7 @@ export class Evaluator implements IEvaluator {
         };
       }
       if (valueNode.kind === 'error') {
-        return {
-          ok: false,
-          error: {
-            ...valueNode.error,
-            dependencyPath: valueNode.error.path ?? scopedPath,
-            ...(valueNode.error.dependencyChain !== undefined
-              ? { dependencyChain: [...valueNode.error.dependencyChain] }
-              : {}),
-          },
-        };
+        return this.propagateNodeError(valueNode, scopedPath);
       }
       return { ok: true, value: valueNode.value };
     }
@@ -500,11 +498,11 @@ export class Evaluator implements IEvaluator {
 
     const values: EngineValue[] = [];
     for (const [path, valueNode] of Object.entries(context)) {
-      if (regex.test(path)) {
-        if (valueNode.kind === 'value') {
-          values.push(valueNode.value);
-        }
+      if (!regex.test(path)) continue;
+      if (valueNode.kind === 'error') {
+        return this.propagateNodeError(valueNode, path);
       }
+      values.push(valueNode.value);
     }
 
     return { ok: true, value: values };

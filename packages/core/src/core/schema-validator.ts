@@ -1,10 +1,20 @@
-import { ErrorCode, EvalPhase } from '../constants';
+import {
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  EvalPhase,
+  FieldMetadataKey,
+  ResetMode,
+  ResetScope,
+} from '../constants';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
 import { EavProtocolError } from './errors';
 import type {
+  ActionCommand,
   EavField,
   EavSchema,
+  EngineValue,
   EvalError,
   IBlackboard,
   PatchMetadataCommand,
@@ -12,6 +22,18 @@ import type {
 } from './model';
 import { cloneEvalError } from './transaction';
 import type { CompiledField } from './visibility-runtime';
+
+const PARENT_INDEX_BINDING_PATTERN = /^\$parent\d*\.index$/;
+
+/** True when `dep` is a runtime-only scoped binding rather than a schema field path. */
+export function isRuntimeScopedBinding(dep: string): boolean {
+  return (
+    dep === '$index' ||
+    dep === '$item' ||
+    dep.startsWith('$item.') ||
+    PARENT_INDEX_BINDING_PATTERN.test(dep)
+  );
+}
 
 /** Resolve a single raw AST dependency relative to an owning concrete path. */
 export function canonicalizeSingleDependency(
@@ -111,16 +133,217 @@ export function validateSchemaDefinition(
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
       }
+      const indices = [...path.matchAll(/\[(\d+)\]/g)];
+      const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+      const itemPrefix = itemMatch?.[1];
       const deps = extractDependencies(parseResult.node);
       for (const dep of deps) {
-        const normalizedDep = dep.replace(/\[\d+\]/g, '[*]');
-        if (!fieldPaths.has(dep) && !fieldPaths.has(normalizedDep) && !resolveDep(dep, schema)) {
+        if (isRuntimeScopedBinding(dep)) continue;
+        const resolvedDep = canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema);
+        const normalizedDep = resolvedDep.replace(/\[\d+\]/g, '[*]');
+        if (
+          !fieldPaths.has(resolvedDep) &&
+          !fieldPaths.has(normalizedDep) &&
+          !resolveDep(resolvedDep, schema)
+        ) {
           throw new EavProtocolError(
             ErrorCode.CompileUndefinedIdentifier,
             `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,
           );
         }
       }
+    }
+  }
+}
+
+const VALID_COMMAND_TYPES = new Set<string>(Object.values(CommandType));
+const VALID_COMMAND_ORIGINS = new Set<string>(Object.values(CommandOrigin));
+const VALID_RESET_SCOPES = new Set<string>(Object.values(ResetScope));
+const VALID_RESET_MODES = new Set<string>(Object.values(ResetMode));
+const VALID_FIELD_METADATA_KEYS = new Set<string>(Object.values(FieldMetadataKey));
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isValidEngineValue(value: unknown): value is EngineValue {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return true;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      if (!(i in value) || !isValidEngineValue(value[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Validate any runtime command entering EavEngine before staging or recomputation. */
+export function validateCommand(command: unknown, schema: EavSchema, parser: Parser): void {
+  if (!isPlainRecord(command)) {
+    throw new EavProtocolError(ErrorCode.InvalidCommand, 'Command must be a plain object');
+  }
+
+  const commandType = command['type'];
+  if (typeof commandType !== 'string' || !VALID_COMMAND_TYPES.has(commandType)) {
+    throw new EavProtocolError(
+      ErrorCode.InvalidCommand,
+      `Unknown command type: ${String(commandType)}`,
+    );
+  }
+
+  const path = command['path'];
+  if (typeof path !== 'string' || path.trim().length === 0) {
+    throw new EavProtocolError(
+      ErrorCode.InvalidCommand,
+      `Command "${commandType}" requires a non-empty string path`,
+    );
+  }
+
+  const origin = command['origin'];
+  if (origin !== undefined && (typeof origin !== 'string' || !VALID_COMMAND_ORIGINS.has(origin))) {
+    throw new EavProtocolError(
+      ErrorCode.InvalidCommand,
+      `Invalid command origin: ${String(origin)}`,
+    );
+  }
+
+  const typedCommand = command as unknown as ActionCommand;
+  switch (typedCommand.type) {
+    case CommandType.SetValue: {
+      if (!isValidEngineValue(command['payload'])) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Command "${CommandType.SetValue}" at "${path}" requires a finite primitive or array EngineValue payload`,
+        );
+      }
+      const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+      if (field?.rule !== undefined) {
+        throw new EavProtocolError(
+          ErrorCode.ReadOnlyComputedField,
+          `Cannot write directly to computed field "${path}". Update its inputs or use ${CommandType.PatchMetadata}.`,
+        );
+      }
+      return;
+    }
+    case CommandType.Delete: {
+      const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+      if (field?.rule !== undefined) {
+        throw new EavProtocolError(
+          ErrorCode.ReadOnlyComputedField,
+          `Cannot delete computed field "${path}". Update its inputs or use ${CommandType.PatchMetadata}.`,
+        );
+      }
+      return;
+    }
+    case CommandType.Reset: {
+      const payload = command['payload'];
+      let scope: string = ResetScope.Path;
+      if (payload !== undefined) {
+        if (!isPlainRecord(payload)) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Command "${CommandType.Reset}" payload must be a plain object`,
+          );
+        }
+        const rawScope = payload['scope'];
+        if (
+          rawScope !== undefined &&
+          (typeof rawScope !== 'string' || !VALID_RESET_SCOPES.has(rawScope))
+        ) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Invalid ${CommandType.Reset} scope: ${String(rawScope)}`,
+          );
+        }
+        if (typeof rawScope === 'string') {
+          scope = rawScope;
+        }
+        const mode = payload['mode'];
+        if (mode !== undefined && (typeof mode !== 'string' || !VALID_RESET_MODES.has(mode))) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Invalid ${CommandType.Reset} mode: ${String(mode)}`,
+          );
+        }
+      }
+      if (scope === ResetScope.Path) {
+        const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+        if (field?.rule !== undefined) {
+          throw new EavProtocolError(
+            ErrorCode.ReadOnlyComputedField,
+            `Cannot reset computed field "${path}" directly. Reset its inputs or use ${CommandType.PatchMetadata}.`,
+          );
+        }
+      }
+      return;
+    }
+    case CommandType.PatchMetadata: {
+      const payload = command['payload'];
+      if (!isPlainRecord(payload)) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Command "${CommandType.PatchMetadata}" requires an object payload`,
+        );
+      }
+      for (const key of Object.keys(payload)) {
+        if (!VALID_FIELD_METADATA_KEYS.has(key)) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Command "${CommandType.PatchMetadata}" received unknown metadata key "${key}"`,
+          );
+        }
+      }
+      if (payload['value'] !== undefined && !isValidEngineValue(payload['value'])) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Command "${CommandType.PatchMetadata}" at "${path}" requires a finite primitive or array EngineValue`,
+        );
+      }
+      const validationError = validatePatchMetadataCommand(typedCommand, parser);
+      if (validationError) {
+        throw new EavProtocolError(
+          validationError.code,
+          `Invalid ${CommandType.PatchMetadata}: ${validationError.message}`,
+        );
+      }
+      return;
+    }
+    case CommandType.AppendItem: {
+      const payload = command['payload'];
+      if (payload !== undefined) {
+        if (!isPlainRecord(payload)) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Command "${CommandType.AppendItem}" payload must be a plain object`,
+          );
+        }
+        for (const [key, entry] of Object.entries(payload)) {
+          if (!isValidEngineValue(entry)) {
+            throw new EavProtocolError(
+              ErrorCode.InvalidCommand,
+              `Command "${CommandType.AppendItem}" override "${key}" requires a finite primitive or array EngineValue`,
+            );
+          }
+        }
+      }
+      return;
+    }
+    case CommandType.RemoveItem: {
+      const index = command['index'];
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Command "${CommandType.RemoveItem}" requires a non-negative integer index`,
+        );
+      }
+      return;
     }
   }
 }

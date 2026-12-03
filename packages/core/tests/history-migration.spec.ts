@@ -4,6 +4,7 @@ import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../s
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
+import { HiddenValueBehavior } from '../src/core/model';
 import { existingCollectionIndices } from '../src/core/state-io';
 
 describe('EngineHistory', () => {
@@ -565,6 +566,83 @@ describe('applyMigrations', () => {
       'groups[0].items[1].total',
     );
     expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 40 });
+
+    h.detach();
+    e.destroy();
+  });
+
+  it('invokes afterTransaction and records EngineHistory checkpoints for value-less collection edits', () => {
+    const e = new EavEngine();
+    const afterTransactionSpy = vi.fn();
+    e.registerPlugin({
+      name: 'row-observer',
+      init: () => {},
+      afterTransaction: afterTransactionSpy,
+      onDestroy: () => {},
+    });
+    e.compile({
+      emptyItems: {
+        collection: {
+          itemSchema: {},
+        },
+      },
+    });
+
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.appendItem('emptyItems');
+    expect(afterTransactionSpy).toHaveBeenCalledTimes(1);
+    expect(e.getCollectionRows('emptyItems')).toHaveLength(1);
+    expect(h.depth()).toEqual({ undo: 1, redo: 0 });
+
+    e.removeItem('emptyItems', 0);
+    expect(afterTransactionSpy).toHaveBeenCalledTimes(2);
+    expect(e.getCollectionRows('emptyItems')).toEqual([]);
+    expect(h.depth()).toEqual({ undo: 2, redo: 0 });
+
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('emptyItems')).toHaveLength(1);
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('emptyItems')).toEqual([]);
+
+    h.detach();
+    e.destroy();
+  });
+
+  it('notifies afterTransaction without recording duplicate EngineHistory checkpoints on metadata-only visibility flips', () => {
+    const e = new EavEngine();
+    const afterTransactionSpy = vi.fn();
+    e.registerPlugin({
+      name: 'vis-observer',
+      init: () => {},
+      afterTransaction: afterTransactionSpy,
+      onDestroy: () => {},
+    });
+    e.compile({
+      note: {
+        value: 'kept',
+        visibility: { rule: 'true', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+
+    const h = new EngineHistory(e);
+    h.attach();
+    const exportStateSpy = vi.spyOn(e, 'exportState');
+
+    const cs = e.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'note',
+      payload: {
+        visibility: { rule: 'false', onHide: HiddenValueBehavior.Preserve },
+      },
+      origin: CommandOrigin.User,
+    });
+    expect(cs.visibilityChanges).toEqual({ note: false });
+    expect(afterTransactionSpy).toHaveBeenCalledTimes(1);
+    expect(exportStateSpy).not.toHaveBeenCalled();
+    expect(h.canUndo()).toBe(false);
+    expect(h.depth()).toEqual({ undo: 0, redo: 0 });
 
     h.detach();
     e.destroy();

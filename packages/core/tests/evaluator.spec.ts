@@ -6,6 +6,7 @@ import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
 import { Evaluator } from '../src/parser/evaluator';
 import { Parser } from '../src/parser/parser';
+import { ScaledBigIntDecimalAdapter } from '../src/precision';
 
 describe('Evaluator', () => {
   let registry: FunctionRegistry;
@@ -947,6 +948,26 @@ describe('Evaluator', () => {
         expect(result.ok).toBe(false);
         if (!result.ok) {
           expect(result.error.code).toBe(ErrorCode.EvalTypeMismatch);
+        }
+      }
+    });
+
+    it('evaluates scientific notation literals in IEEE-754 and ScaledBigIntDecimalAdapter modes', () => {
+      const decimalEvaluator = new Evaluator(registry, new ScaledBigIntDecimalAdapter());
+
+      for (const [expr, expected] of [
+        ['1e6 + 2.5e+4', 1_025_000],
+        ['1E-3 * 2', 0.002],
+        ['2.5e+4 / 1e2', 250],
+      ] as const) {
+        const parsed = parser.parse(expr);
+        expect(parsed.ok).toBe(true);
+        if (parsed.ok) {
+          expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value: expected });
+          expect(decimalEvaluator.evaluate(parsed.node, {})).toEqual({
+            ok: true,
+            value: expected,
+          });
         }
       }
     });

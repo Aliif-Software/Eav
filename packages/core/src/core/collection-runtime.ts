@@ -6,6 +6,7 @@ import type {
   CollectionRowEntry,
   EavField,
   EavSchema,
+  EngineValue,
   IBlackboard,
   RemoveItemCommand,
 } from './model';
@@ -120,7 +121,7 @@ export function executeAppendCollectionItem(
   dependencyGraph: DependencyGraph,
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
-  compileField: (path: string, field: EavField) => void,
+  compileField: (path: string, field: EavField, initialValueOverride?: EngineValue) => void,
   recomputeField: (path: string) => void,
   explicitIndex?: number,
   useIncrementalWildcards: boolean = false,
@@ -141,18 +142,17 @@ export function executeAppendCollectionItem(
   const newFields: Array<{ path: string; field: EavField }> = [];
   for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
     const itemPath = `${command.path}[${nextIndex}].${fieldName}`;
-    const newValue = overrides[fieldName] !== undefined ? overrides[fieldName] : fieldDef.value;
+    // Keep field.value as the schema default so Reset and importState() do not treat creation overrides as schema defaults.
     const newField: EavField = { ...fieldDef };
-    if (newValue !== undefined) {
-      newField.value = newValue;
-    }
 
     schema[itemPath] = newField;
     newFields.push({ path: itemPath, field: newField });
   }
 
   for (const { path, field } of newFields) {
-    compileField(path, field);
+    const fieldName = path.slice(`${command.path}[${nextIndex}].`.length);
+    const initialOverride = Object.hasOwn(overrides, fieldName) ? overrides[fieldName] : undefined;
+    compileField(path, field, initialOverride);
   }
 
   const newPaths = newFields.map((entry) => entry.path);
@@ -185,8 +185,56 @@ export function executeAppendCollectionItem(
 }
 
 /**
- * Remove all fields for a collection item index from schema, graph, and stage deletions. Returns
- * removed field paths (empty array when nothing existed at that index).
+ * Collect all materialized schema paths belonging to a concrete collection row, including nested
+ * descendants. Flat collections run in O(|itemSchema|); nested collections use `rowRegistry` when
+ * available to walk only descendants of that row instead of scanning the full schema.
+ */
+export function collectCollectionRowPaths(
+  schema: Readonly<EavSchema>,
+  collectionPath: string,
+  index: number,
+  rowRegistry?: CollectionRowRegistry,
+): string[] {
+  const itemSchema = schema[collectionPath]?.collection?.itemSchema;
+  if (!itemSchema) return [];
+
+  const paths: string[] = [];
+  const nestedCollections: string[] = [];
+  for (const [fieldName, fieldDef] of Object.entries(itemSchema)) {
+    const itemPath = `${collectionPath}[${index}].${fieldName}`;
+    if (!(itemPath in schema)) continue;
+    paths.push(itemPath);
+    if (fieldDef.collection?.itemSchema) {
+      nestedCollections.push(itemPath);
+    }
+  }
+
+  if (nestedCollections.length === 0) {
+    return paths;
+  }
+
+  if (rowRegistry) {
+    for (const nestedPath of nestedCollections) {
+      for (const row of rowRegistry.getRows(nestedPath)) {
+        paths.push(...collectCollectionRowPaths(schema, nestedPath, row.index, rowRegistry));
+      }
+    }
+    return paths;
+  }
+
+  const rowPrefix = `${collectionPath}[${index}].`;
+  const directSet = new Set(paths);
+  for (const path of Object.keys(schema)) {
+    if (path.startsWith(rowPrefix) && !directSet.has(path)) {
+      paths.push(path);
+    }
+  }
+  return paths;
+}
+
+/**
+ * Remove all fields for a collection item index (including materialized nested descendants) from
+ * schema, graph, and stage deletions. Returns removed field paths.
  */
 export function executeRemoveCollectionItem(
   command: RemoveItemCommand,
@@ -196,6 +244,7 @@ export function executeRemoveCollectionItem(
   blackboard: IBlackboard,
   transactionCoordinator: TransactionCoordinator,
   useIncrementalWildcards: boolean = false,
+  preCollectedPaths?: readonly string[],
 ): string[] {
   const collectionField = schema[command.path];
   if (!collectionField?.collection?.itemSchema) {
@@ -205,12 +254,11 @@ export function executeRemoveCollectionItem(
     );
   }
 
-  const index = command.index;
-  const itemSchema = collectionField.collection.itemSchema;
+  const targetPaths =
+    preCollectedPaths ?? collectCollectionRowPaths(schema, command.path, command.index);
   const removedPaths: string[] = [];
 
-  for (const fieldName of Object.keys(itemSchema)) {
-    const itemPath = `${command.path}[${index}].${fieldName}`;
+  for (const itemPath of targetPaths) {
     if (!(itemPath in schema)) continue;
     removedPaths.push(itemPath);
     dependencyGraph.unregister(itemPath);
@@ -452,6 +500,12 @@ export class CollectionRowRegistry {
   ): void {
     this.cache.clear();
     if (!rows) {
+      for (const collectionPath of Array.from(this.rows.keys())) {
+        if (this.isEmptyItemSchemaCollection(schema, collectionPath)) {
+          this.rows.delete(collectionPath);
+          this.maxIndex.delete(collectionPath);
+        }
+      }
       this.reconcileAll(schema);
       return;
     }
@@ -460,7 +514,11 @@ export class CollectionRowRegistry {
     this.maxIndex.clear();
     let maxSeq = 0;
     for (const [collectionPath, entries] of Object.entries(rows)) {
-      const validIndices = new Set(listCollectionIndices(schema, collectionPath));
+      const validIndices = this.isEmptyItemSchemaCollection(schema, collectionPath)
+        ? new Set(
+            entries.filter((e) => Number.isInteger(e.index) && e.index >= 0).map((e) => e.index),
+          )
+        : new Set(listCollectionIndices(schema, collectionPath));
       const rowMap = new Map<string, number>();
       const seenIndices = new Set<number>();
       for (const entry of entries) {
@@ -558,8 +616,15 @@ export class CollectionRowRegistry {
     return roots;
   }
 
+  private isEmptyItemSchemaCollection(schema: EavSchema, collectionPath: string): boolean {
+    const itemSchema = schema[collectionPath]?.collection?.itemSchema;
+    return itemSchema !== undefined && Object.keys(itemSchema).length === 0;
+  }
+
   private reconcileCollection(schema: EavSchema, collectionPath: string): void {
-    const indices = listCollectionIndices(schema, collectionPath);
+    const indices = this.isEmptyItemSchemaCollection(schema, collectionPath)
+      ? Array.from(new Set(this.rows.get(collectionPath)?.values() ?? [])).sort((a, b) => a - b)
+      : listCollectionIndices(schema, collectionPath);
     const indexSet = new Set(indices);
     const existing = this.rows.get(collectionPath) ?? new Map<string, number>();
     const next = new Map<string, number>();

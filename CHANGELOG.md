@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `EavEngine.getSchemaRevision()` and `IEavEngine.exportCollectionRows()` in `@aliifsoftware/eav-core`, plus `EavEngineService.getCachedSchema()` in `@aliifsoftware/eav-angular`.
+- Scientific notation number literal support (`1e6`, `1E-3`, `2.5e+4`) in `Parser.parseNumberLiteral()` with explicit rejection of malformed exponents (`1e`, `1e+`, `1e2.5`).
+- Shared `isRuntimeScopedBinding()` check across `validateSchemaDefinition()` and `lintSchema()` so runtime-only bindings (`$index`, `$item`, `$item.*`, `$parent*.index`) and pre-materialized collection item formulas compile cleanly while unknown `$`-prefixed identifiers and missing `$parent.*` fields are rejected at both compile and lint time.
+
+### Changed
+
+- **BREAKING:** Removed dead `PrecisionMode.Scientific` and `PrecisionEvaluator` from `@aliifsoftware/eav-core`; `PrecisionMode` now consists of `PrecisionMode.Standard` and `PrecisionMode.Decimal`.
+- `evaluateWildcardPath()` now propagates the first errored item node (`EvalError` with `dependencyPath` and `dependencyChain`), matching direct identifier lookups rather than silently dropping errored rows from wildcard aggregates.
+- Removed the duplicate `hasChanges` check inside `EavEngine.emit()` so `runTransaction()` is the single source of truth for `plugin.afterTransaction` (including value-less `collectionRowsChanged` edits).
+- `EavFormService` and `EavFormValidation` in `@aliifsoftware/eav-angular` now reuse `EavEngineService.getCachedSchema()` instead of cloning the full schema on keystrokes and field lookups, and invoke `validateFieldValue()` at most once per field across all expression/custom rules.
+- Removed remaining non-null assertions across `state-io.ts`, `parser.ts`, `precision-policy.ts`, `eav-field.component.ts`, and `eav-node.component.ts`, and replaced raw precision string literals with `PrecisionMode`.
+
+### Fixed
+
+- Recursive nested-collection row removal (`collectCollectionRowPaths()` + two-pass `RemoveItem` rollback) now removes and restores materialized descendant fields and nested row keys while preserving `O(|itemSchema|)` performance for flat collections and dynamic wildcard edges for parent-row dependents.
+- `EngineHistory` now compares `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty, capturing value-less collection edits without recording duplicate snapshots on metadata-only visibility flips, and `CollectionRowRegistry` preserves/clears empty-`itemSchema` rows across `importState()` and `undo()`.
+- `importEngineState()` now prunes excess collections first and resets or deletes non-rule surviving collection row fields absent from `state.values`, while `executeAppendCollectionItem()` preserves schema defaults separately from append overrides.
+- Documented `useEavEngine()` subscription cleanup via `useSyncExternalStore` and `WeakMap` storage in `@aliifsoftware/eav-react` (free of `useEffect` disposal so `<StrictMode>` and React 19 `<Activity mode="hidden">` stay safe; callers with `AsyncValidationService` or external-resource plugins dispose them in their own lifecycle hook).
+
+## [0.1.0-rc.3] - 2026-12-03
+
 ### Upgrading from `0.1.0-rc.2`
 
 Validation now uses composition instead of subclassing `EavEngine`:
@@ -16,11 +39,14 @@ Validation now uses composition instead of subclassing `EavEngine`:
 - Pass `validation` to `new AsyncValidationService(validation, opts)`.
 - In `@aliifsoftware/eav-angular`, `EavEngineService.getEngine()` now returns `EavEngine | null`, and `EavEngineService.getValidation()` returns `EavValidation | null`.
 - In `@aliifsoftware/eav-react`, `useEavEngine()` and `EavEngineContext` now expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Call `api.validation.getValidationSummary()` instead of `api.engine.getValidationSummary()`.
+- Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field now throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update its inputs or use `PATCH_METADATA` to change or clear the rule.
+- Unknown or malformed runtime commands now throw `EavProtocolError` with `ErrorCode.InvalidCommand` instead of being ignored or throwing untyped errors.
 
 ### Added
 
 - Composed `EavValidation(engine)` runtime replacing `EavEngineWithValidation`, backed by an internal lifecycle and read-only query seam (`ENGINE_INTERNAL_HOST`) with zero `protected` members on `EavEngine`.
 - Opt-in `EngineOptions.defaultPrecision?: PrecisionMode` so financial and currency engines can default every field to `PrecisionMode.Decimal` while allowing per-field overrides.
+- Runtime command validation (`ErrorCode.InvalidCommand`) and read-only computed-field write protection (`ErrorCode.ReadOnlyComputedField`) across `dispatch()`, `execute()`, `batch()`, `preview()`, plugin `deriveCommands`, and `TransactionCoordinator.applyCommand()`.
 - `EngineOptions` forwarding in both UI adapters: `EAV_ENGINE_OPTIONS`, `provideEavEngineOptions()`, and `EavCompileOptions.engineOptions` in `@aliifsoftware/eav-angular`, plus `UseEavEngineOptions.engineOptions` in `@aliifsoftware/eav-react`.
 - `SchemaLintCode.NonDecimalRound` (`NON_DECIMAL_ROUND`) lint warning in `lintSchema(schema, { defaultPrecision })` when `ROUND(...)` is called on a non-decimal rule.
 - Randomized `fast-check` property invariants for `exportState()` / `importState()` round-trip idempotence and `preview()` zero-mutation equivalence.
@@ -35,6 +61,7 @@ Validation now uses composition instead of subclassing `EavEngine`:
 
 ### Fixed
 
+- `EavValidation` now clones array values before passing them to custom validators and keeps `getFieldSlice()` references stable across `preview()` rollbacks of `PatchMetadata`.
 - Fixed lazy `decimalEvaluator` initialization so `PrecisionMode.Decimal` fields declared only inside collection `itemSchema` definitions or added via `AppendItem` / `PatchMetadata` always use `ScaledBigIntDecimalAdapter`.
 
 ## [0.1.0-rc.2] - 2026-12-03
