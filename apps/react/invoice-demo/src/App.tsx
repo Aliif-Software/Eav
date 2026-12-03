@@ -1,3 +1,4 @@
+import { version as coreVersion } from '@aliifsoftware/eav-core/package.json';
 import { EavForm } from '@aliifsoftware/eav-react';
 import { useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router-dom';
@@ -129,7 +130,7 @@ export function App() {
           <span className="text-xs text-muted">
             Built with EAV React &middot; {new Date().getFullYear()} &middot; MIT License
           </span>
-          <span className="text-xs font-mono text-muted">v0.1.0-rc.3</span>
+          <span className="text-xs font-mono text-muted">v{coreVersion}</span>
         </div>
       </footer>
     </div>

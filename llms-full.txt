@@ -149,7 +149,7 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.3` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.4` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 
@@ -1216,7 +1216,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.3` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.4` packages.
 
 ## Expression Language
 
@@ -1276,12 +1276,12 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.3`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.3`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
+Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.4`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.4`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
 
 ```bash
 # Set the same prerelease version and publishConfig.tag in all three package.json files, then:
-git tag v0.1.0-rc.3
-git push origin v0.1.0-rc.3
+git tag v0.1.0-rc.4
+git push origin v0.1.0-rc.4
 ```
 
 Consumers install the preview with:
@@ -1382,6 +1382,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.0-rc.4] - 2026-12-03
 
 ### Added
 
@@ -1715,7 +1717,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.3` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0-rc.4` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas

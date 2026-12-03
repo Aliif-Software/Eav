@@ -143,7 +143,7 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.3` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.4` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 

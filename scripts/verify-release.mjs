@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Version-agnostic release hygiene gate for @aliifsoftware/eav-{core,angular,react}.
- * Usage: node scripts/verify-release.mjs
+ * Version-agnostic release hygiene gate for @aliifsoftware/eav-{core,angular,react}. Usage: node
+ * scripts/verify-release.mjs
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,10 +33,24 @@ const VERSIONED_DOC_FILES = [
   { relPath: 'CITATION.cff', label: 'CITATION.cff' },
   { relPath: 'docs/LIMITATIONS.md', label: 'docs/LIMITATIONS.md' },
 ];
+const DEMO_VERSION_SOURCES = [
+  {
+    relPath: 'apps/angular/invoice-demo/src/app/app.component.ts',
+    label: 'apps/angular/invoice-demo/src/app/app.component.ts',
+  },
+  {
+    relPath: 'apps/react/invoice-demo/src/App.tsx',
+    label: 'apps/react/invoice-demo/src/App.tsx',
+  },
+];
+const STALE_PRERELEASE_PATTERN = /\b\d+\.\d+\.\d+-(?:beta|rc)\.\d+\b/g;
 const BUNDLE_SIZE_TARGETS = [
   { label: '@aliifsoftware/eav-core (ESM)', relPath: 'packages/core/dist/index.mjs' },
   { label: '@aliifsoftware/eav-core (CJS)', relPath: 'packages/core/dist/index.js' },
-  { label: '@aliifsoftware/eav-angular/runtime (ESM)', relPath: 'packages/angular/dist/runtime.mjs' },
+  {
+    label: '@aliifsoftware/eav-angular/runtime (ESM)',
+    relPath: 'packages/angular/dist/runtime.mjs',
+  },
   { label: '@aliifsoftware/eav-react (ESM)', relPath: 'packages/react/dist/index.mjs' },
 ];
 
@@ -55,8 +69,23 @@ function verifyDocumentVersions(targetVersion) {
     if (!content.includes(targetVersion)) {
       errors.push(`${label}: expected version "${targetVersion}" to match package.json`);
     }
-    if (!targetVersion.includes('-beta.') && content.includes('0.1.0-beta.')) {
-      errors.push(`${label}: contains stale "0.1.0-beta.*" version reference`);
+    for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
+      if (match[0] !== targetVersion) {
+        errors.push(`${label}: contains stale "${match[0]}" version reference`);
+      }
+    }
+  }
+  for (const { relPath, label } of DEMO_VERSION_SOURCES) {
+    const fullPath = path.join(root, relPath);
+    if (!fs.existsSync(fullPath)) {
+      errors.push(`Missing demo source file: ${label}`);
+      continue;
+    }
+    const content = fs.readFileSync(fullPath, 'utf8');
+    for (const match of content.matchAll(STALE_PRERELEASE_PATTERN)) {
+      errors.push(
+        `${label}: contains hardcoded "${match[0]}" version reference; read from @aliifsoftware/eav-core/package.json instead`,
+      );
     }
   }
 }
@@ -174,9 +203,7 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
         encoding: 'utf8',
       });
       if (!packedChangelog.includes(targetVersion)) {
-        errors.push(
-          `${pkgName}: packed CHANGELOG.md does not mention version "${targetVersion}"`,
-        );
+        errors.push(`${pkgName}: packed CHANGELOG.md does not mention version "${targetVersion}"`);
       }
     }
 

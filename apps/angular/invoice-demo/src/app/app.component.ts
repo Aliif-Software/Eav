@@ -1,3 +1,4 @@
+import { version as coreVersion } from '@aliifsoftware/eav-core/package.json';
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 
@@ -103,13 +104,14 @@ import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
           <span class="text-xs text-muted"
             >Built with EAV Angular &middot; {{ currentYear }} &middot; MIT License</span
           >
-          <span class="text-xs font-mono text-muted">v0.1.0-rc.3</span>
+          <span class="text-xs font-mono text-muted">v{{ coreVersion }}</span>
         </div>
       </footer>
     </div>
   `,
 })
 export class AppComponent {
+  readonly coreVersion = coreVersion;
   readonly currentYear = new Date().getFullYear();
   readonly isDark = signal(
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark'),
