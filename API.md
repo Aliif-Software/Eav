@@ -49,6 +49,7 @@ interface EngineOptions {
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
+  readonly defaultPrecision?: PrecisionMode;
   readonly clock?: () => number;
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
@@ -62,17 +63,20 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`.
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
 - `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
 
-### `EavEngineWithValidation`
+### `EavValidation`
 
-Extends `EavEngine` with synchronous field validation, pluggable named validators, and the `value` expression alias.
+Composed validation runtime that attaches to any `EavEngine` (`new EavValidation(engine)`), providing synchronous field validation, pluggable named validators, the `value` expression alias, async validation merging, and cached per-field slices without subclassing `EavEngine`.
 
 ```typescript
-class EavEngineWithValidation extends EavEngine {
+class EavValidation {
+  readonly engine: EavEngine;
+  constructor(engine: EavEngine);
   registerValidator(name: string, validate: CustomValidatorFn): void
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
@@ -88,6 +92,7 @@ class EavEngineWithValidation extends EavEngine {
   getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
   notifyValidationListeners(): void
+  destroy(): void
 }
 ```
 
@@ -98,7 +103,7 @@ Validation rule forms:
 | `required` | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''` |
 | `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
 | `email` | Built-in validator checking email format when non-empty |
-| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` |
+| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 `validateField()` and `validateAll()` skip hidden paths. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
@@ -119,17 +124,20 @@ Nested object fields inside a collection item schema are flattened into dotted p
 
 ### `AsyncValidationService`
 
-Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
+Constructed with `new AsyncValidationService(validation, options?)`, managing debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits, hidden transitions, compile, and destroy. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
 ### `lintSchema(schema, options?)`
 
 ```typescript
 interface SchemaLintOptions {
   readonly registry?: IFunctionRegistryView;
+  readonly defaultPrecision?: PrecisionMode;
 }
 
 function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult;
 ```
+
+Emits `SchemaLintCode.ImpureFunctionCall` warnings for calls to `TODAY()` or custom `pure: false` functions, and `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` is called on rules whose effective precision (`field.precision ?? options?.defaultPrecision`) is not `PrecisionMode.Decimal`.
 
 Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 
@@ -346,7 +354,7 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree
 ### Entrypoints
 
 - `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_ENGINE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavEngineOptions()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -375,6 +383,8 @@ class EavEngineService {
   selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
   getValidationResults(): ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
+  getEngine(): EavEngine | null;
+  getValidation(): EavValidation | null;
   collectionIndices(collectionPath: string): number[];
   collectionRowKeys(collectionPath: string): Signal<readonly string[]>;
   rowKeyAt(collectionPath: string, index: number): string | undefined;
@@ -421,12 +431,15 @@ class EavFormService {
 
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
-Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
+Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideEavEngineOptions(engineOptions)` or `options.engineOptions` on `provideEavEngine()` / `EavEngineService.compile()`. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
 
 ```typescript
 @Component({
   providers: [
-    ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    ...provideEavEngine(domainSchema, {
+      schemaVersion: '1.2.0',
+      engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+    }),
     provideEavHistory(),
     provideEavFunctions(domainFunctions),
     provideEavValidators(domainValidators),
@@ -474,7 +487,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction and splits stable `EavEngineContext` (`useEavEngineContext()`), `EavTextResolverContext` (`useEavTextResolver()`), and `EavFormSubmitContext` from volatile `EavFormContext` (`useEavFormContext()`). Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `registerFunction()`. `useEavField(engineOrApi, path)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 

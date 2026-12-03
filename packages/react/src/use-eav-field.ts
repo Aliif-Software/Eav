@@ -1,19 +1,33 @@
 import {
   CommandOrigin,
   CommandType,
-  type EavEngineWithValidation,
+  type EavEngine,
+  type EavValidation,
   type EngineValue,
   type FieldSlice,
 } from '@aliifsoftware/eav-core';
 import { useCallback, useSyncExternalStore } from 'react';
 
-import { publishIfUnpublishedChange, subscribeEngineField } from './engine-version';
+import {
+  getEngineFieldSlice,
+  publishIfUnpublishedChange,
+  subscribeEngineField,
+} from './engine-version';
 import type { UseEavEngineResult } from './use-eav-engine';
 
-export type EavEngineSource = UseEavEngineResult | EavEngineWithValidation;
+export type EavEngineSource = UseEavEngineResult | EavValidation | EavEngine;
 
-function unwrapEngine(source: EavEngineSource): EavEngineWithValidation {
-  return 'engine' in source ? source.engine : source;
+function resolveEngineAndValidation(
+  source: EavEngineSource,
+  explicitValidation?: EavValidation,
+): { readonly engine: EavEngine; readonly validation: EavValidation | undefined } {
+  if ('engine' in source) {
+    if ('validation' in source) {
+      return { engine: source.engine, validation: explicitValidation ?? source.validation };
+    }
+    return { engine: source.engine, validation: explicitValidation ?? source };
+  }
+  return { engine: source, validation: explicitValidation };
 }
 
 export interface UseEavFieldResult {
@@ -27,17 +41,24 @@ export interface UseEavFieldResult {
 }
 
 /**
- * Field-level hook bound to a useEavEngine() result or raw EavEngineWithValidation instance. The
- * external-store snapshot is cached per field (value + visibility + validation), so unrelated field
- * edits produce zero extra renders in memoized consumers.
+ * Field-level hook bound to a useEavEngine() result, an EavValidation instance, or a raw EavEngine.
+ * The external-store snapshot is cached per field (value + visibility + validation), so unrelated
+ * field edits produce zero extra renders in memoized consumers.
  */
-export function useEavField(engineSource: EavEngineSource, path: string): UseEavFieldResult {
-  const engine = unwrapEngine(engineSource);
+export function useEavField(
+  engineSource: EavEngineSource,
+  path: string,
+  explicitValidation?: EavValidation,
+): UseEavFieldResult {
+  const { engine, validation } = resolveEngineAndValidation(engineSource, explicitValidation);
   const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeEngineField(engine, onStoreChange),
-    [engine],
+    (onStoreChange: () => void) => subscribeEngineField(engine, onStoreChange, validation),
+    [engine, validation],
   );
-  const getSnapshot = useCallback((): FieldSlice => engine.getFieldSlice(path), [engine, path]);
+  const getSnapshot = useCallback(
+    (): FieldSlice => getEngineFieldSlice(engine, path, validation),
+    [engine, path, validation],
+  );
   const slice = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const setValue = useCallback(
@@ -48,9 +69,9 @@ export function useEavField(engineSource: EavEngineSource, path: string): UseEav
         payload: value,
         origin: CommandOrigin.User,
       });
-      publishIfUnpublishedChange(engine, changeSet);
+      publishIfUnpublishedChange(engine, changeSet, validation);
     },
-    [engine, path],
+    [engine, path, validation],
   );
   const getExplanation = useCallback(
     () => (engine.isCompiled() ? engine.explain(path) : null),

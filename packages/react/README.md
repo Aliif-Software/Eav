@@ -2,7 +2,7 @@
 
 React hooks, form context, pluggable field renderer registry, and headless collection primitives for `@aliifsoftware/eav-core`.
 
-[API Reference](https://github.com/Aliif-Software/Eav/blob/main/API.md) · [Known Limitations](https://github.com/Aliif-Software/Eav/blob/main/docs/LIMITATIONS.md) · [Invoice Demo](https://github.com/Aliif-Software/Eav/tree/main/apps/react/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/Eav/blob/main/API.md) | [Known Limitations](https://github.com/Aliif-Software/Eav/blob/main/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/Eav/tree/main/apps/react/invoice-demo)
 
 ## Installation
 
@@ -45,11 +45,11 @@ export function PriceCalculator() {
 }
 ```
 
-- `useEavEngine(initialSchema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`functions`, `validators`, `plugins` alongside compile and transform options) registered before `compile()` freezes the function registry. Imperative `eav.registerFunction()` is also available before `compile()`.
-- `useEavField(engineOrApi, path)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `eav.engine` instance.
+- `useEavEngine(initialSchema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and transform options) so `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry, and expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Imperative `eav.registerFunction()` is also available before `compile()`.
+- `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `eav.engine` or `eav.validation` instance.
 - `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.
 - `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore` with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`, with automatic subscription cleanup under React `<StrictMode>`.
-- `useEngineVersion(engine)` tracks committed state versions directly from any `EavEngineWithValidation` instance, with or without `useEavEngine()`.
+- `useEngineVersion(engine)` tracks committed state versions directly from any `EavEngine` instance, with or without `useEavEngine()`.
 
 ## Components & Pluggable Renderers
 

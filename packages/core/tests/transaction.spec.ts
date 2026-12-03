@@ -15,7 +15,7 @@ import {
 } from '../src/core/model';
 import { TransactionCoordinator } from '../src/core/transaction';
 import { AsyncValidationService } from '../src/validation/async-validation';
-import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
+import { EavValidation } from '../src/validation/eav-validation';
 
 describe('TransactionCoordinator', () => {
   let blackboard: InMemoryBlackboard;
@@ -285,7 +285,7 @@ describe('EavEngine.preview()', () => {
   it('reports changes, errors, deletedPaths, visibilityChanges, derived commands, and Reset cascades without mutating state', () => {
     let txnSeq = 0;
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngineWithValidation(undefined, undefined, {
+    const engine = new EavEngine(undefined, undefined, {
       clock: () => 1_700_000_000_000,
       idGenerator: () => `txn-${++txnSeq}`,
       onTrace: (event) => traces.push(event),
@@ -398,7 +398,8 @@ describe('EavEngine.preview()', () => {
   });
 
   it('rolls back AppendItem, RemoveItem, rowKeySeq, PatchMetadata, and validationRules cleanly after preview', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({
       total: { rule: 'SUM(items[*].amount)' },
       hasItems: {
@@ -452,7 +453,7 @@ describe('EavEngine.preview()', () => {
     expect(engine.getCollectionRows('items')).toEqual([{ key: 'items#1', index: 0 }]);
     expect(engine.getBlackboard().get('items[0].amount')).toEqual({ kind: 'value', value: 25 });
     expect(engine.isFieldVisible('hasItems')).toBe(true);
-    expect(engine.validateField('items[0].amount').valid).toBe(true);
+    expect(validation.validateField('items[0].amount').valid).toBe(true);
 
     // PatchMetadata preview also rolls back validation rules and visibility
     const patchPreview = engine.preview([
@@ -466,7 +467,7 @@ describe('EavEngine.preview()', () => {
       },
     ]);
     expect(patchPreview.changes).toEqual({});
-    expect(engine.validateField('items[0].amount').valid).toBe(true);
+    expect(validation.validateField('items[0].amount').valid).toBe(true);
 
     // Next real append receives items#2 (rowKeySeq was not leaked by preview)
     engine.appendItem('items', { amount: 50 });
@@ -479,9 +480,10 @@ describe('EavEngine.preview()', () => {
   });
 
   it('does not cancel in-flight async validations during preview()', async () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({ email: { value: 'a@b.com' } });
-    const asyncService = new AsyncValidationService(engine, { debounceMs: 5 });
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 5 });
 
     let aborted = false;
     asyncService.registerAsyncValidator('email', async ({ signal }) => {
@@ -508,6 +510,7 @@ describe('EavEngine.preview()', () => {
     expect(result.valid).toBe(true);
 
     asyncService.destroy();
+    validation.destroy();
     engine.destroy();
   });
 
@@ -569,6 +572,49 @@ describe('EavEngine.preview()', () => {
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 2 });
     expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 3 });
 
+    engine.destroy();
+  });
+
+  it('preserves EavValidation fieldSliceCache referential identity across preview([PatchMetadata])', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    engine.compile({
+      a: { value: 10 },
+      b: { rule: 'a * 2' },
+    });
+
+    const sliceABefore = validation.getFieldSlice('a');
+    const sliceBBefore = validation.getFieldSlice('b');
+
+    const preview = engine.preview([
+      {
+        type: CommandType.PatchMetadata,
+        path: 'b',
+        payload: { rule: 'a * 3' },
+        origin: CommandOrigin.System,
+      },
+    ]);
+
+    expect(preview.changes['b']).toBe(30);
+    expect(engine.getBlackboard().get('b')).toEqual({ kind: 'value', value: 20 });
+    expect(Object.is(validation.getFieldSlice('a'), sliceABefore)).toBe(true);
+    expect(Object.is(validation.getFieldSlice('b'), sliceBBefore)).toBe(true);
+
+    // Committing a real PatchMetadata that changes validation still produces a fresh slice
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'a',
+      payload: {
+        validations: [{ rule: 'value > 100', message: 'Must exceed 100' }],
+      },
+      origin: CommandOrigin.System,
+    });
+    const sliceAAfterPatch = validation.getFieldSlice('a');
+    expect(Object.is(sliceAAfterPatch, sliceABefore)).toBe(false);
+    expect(sliceAAfterPatch.isValid).toBe(false);
+    expect(sliceAAfterPatch.error).toBe('Must exceed 100');
+
+    validation.destroy();
     engine.destroy();
   });
 });

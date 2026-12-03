@@ -250,6 +250,10 @@ export class Parser {
       return this.parseParenthesizedExpression();
     }
 
+    if (this.position >= this.input.length) {
+      this.error('Unexpected end of expression');
+    }
+
     this.error(`Unexpected character: ${this.peek()}`);
   }
 

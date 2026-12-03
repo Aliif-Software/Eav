@@ -1,6 +1,6 @@
 import {
   EngineHistory,
-  type EavEngineWithValidation,
+  type EavEngine,
   type HistorySnapshot,
   type MigrationPolicy,
 } from '@aliifsoftware/eav-core';
@@ -26,7 +26,7 @@ const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = {
 };
 
 /** React wrapper around EngineHistory with no render-time ref writes. */
-export function useEavHistory(engine?: EavEngineWithValidation): UseEavHistoryResult {
+export function useEavHistory(engine?: EavEngine): UseEavHistoryResult {
   const engineContext = useEavEngineContext();
   const target = engine ?? engineContext?.engine;
   if (!target) {

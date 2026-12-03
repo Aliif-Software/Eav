@@ -1,7 +1,7 @@
 import {
   CommandOrigin,
   CommandType,
-  EavEngineWithValidation,
+  EavEngine,
   EavProtocolError,
   SchemaTransform,
   TimeZone,
@@ -240,7 +240,7 @@ function executeInvoiceRules(
       : {}),
   };
 
-  const engine = new EavEngineWithValidation(undefined, undefined, options);
+  const engine = new EavEngine(undefined, undefined, options);
   try {
     const transformed = new SchemaTransform().transform(createInvoiceSchema(payload.invoiceDate));
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });

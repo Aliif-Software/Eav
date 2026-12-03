@@ -1,16 +1,22 @@
 export {
   EAV_COMPILE_OPTIONS,
+  EAV_ENGINE_OPTIONS,
   EAV_FUNCTIONS,
   EAV_PLUGINS,
   EAV_SCHEMA,
   EAV_VALIDATORS,
   EavEngineService,
   provideEavEngine,
+  provideEavEngineOptions,
   provideEavFunctions,
   provideEavPlugins,
   provideEavValidators,
 } from './eav-engine.service';
-export type { EavFunctionRegistration, EavPathSource } from './eav-engine.service';
+export type {
+  EavCompileOptions,
+  EavFunctionRegistration,
+  EavPathSource,
+} from './eav-engine.service';
 export { EavHistoryService, provideEavHistory } from './eav-history.service';
 export { EavFormService, provideEavForm } from './eav-form.service';
 export {

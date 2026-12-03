@@ -78,7 +78,7 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
   }, [eav.batch, eav.engine]);
 
   const finalize = async () => {
-    const validationSummary = await eav.engine.getValidationSummary();
+    const validationSummary = await eav.validation.getValidationSummary();
     if (!validationSummary.valid) {
       const firstError = Object.values(validationSummary.errorsByPath)[0]?.[0];
       setValidationError(firstError ?? 'Please fix the highlighted errors before finalizing.');

@@ -1,28 +1,15 @@
-import { CommandType, ErrorCode, ValidationRuleName } from '../constants';
-import { EavEngine, type EngineOptions, type EngineStateBackup } from '../core/engine';
+import { ErrorCode, ValidationRuleName } from '../constants';
+import type { EavEngine } from '../core/engine';
+import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
 import { EavProtocolError } from '../core/errors';
-import {
-  EavSchema,
-  EavField,
-  ActionCommand,
-  ChangeSet,
-  CompileOptions,
-  EngineValue,
-  ExportedEngineState,
-  IBlackboard,
-  PrecisionMode,
-  RemoveItemCommand,
-  ValueNode,
-} from '../core/model';
-import type { IFunctionRegistry } from '../core/registry';
+import type { ChangeSet, EavField, EavSchema, EngineValue } from '../core/model';
 import { cloneValue, valuesEqual } from '../core/transaction';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
-import type { AuthoringSchema, SchemaTransformOptions } from '../schema';
 
 export type CustomValidatorFn = (
   value: EngineValue | undefined,
-  context: { path: string; engine: EavEngineWithValidation },
+  context: { path: string; engine: EavEngine },
 ) => boolean;
 
 interface ValidationRule {
@@ -63,10 +50,6 @@ export interface AsyncValidationSource {
   invalidateForChangeSet?(changeSet: ChangeSet): void;
 }
 
-interface ValidationStateBackup extends EngineStateBackup {
-  validationRules: Map<string, ValidationRule[]>;
-}
-
 function validationMessagesEqual(
   left: ReadonlyArray<{ message: string; rule: string }>,
   right: ReadonlyArray<{ message: string; rule: string }>,
@@ -94,15 +77,25 @@ function validationResultEqual(
   );
 }
 
-export class EavEngineWithValidation extends EavEngine {
-  private validationRules: Map<string, ValidationRule[]> = new Map();
-  private validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
-  private customValidators: Map<string, CustomValidatorFn> = new Map();
-  private asyncValidationSource: AsyncValidationSource | null = null;
+/**
+ * Composed validation runtime that attaches to any `EavEngine` via its internal lifecycle seam.
+ * Evaluates synchronous validation rules, merges async validation results, and exposes cached
+ * per-field slices without subclassing `EavEngine`.
+ */
+export class EavValidation {
+  readonly engine: EavEngine;
+  private readonly host: EngineInternalHost;
+  private readonly validationRules: Map<string, ValidationRule[]> = new Map();
+  private readonly validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
+  private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
+  private asyncValidationSource: AsyncValidationSource | null = null;
+  private detachObserver: (() => void) | null = null;
 
-  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry, options?: EngineOptions) {
-    super(blackboard, registry, options);
+  constructor(engine: EavEngine) {
+    this.engine = engine;
+    this.host = getEngineInternalHost(engine);
+
     this.registerValidator(
       ValidationRuleName.Required,
       (value) => value !== undefined && value !== null && value !== '',
@@ -113,6 +106,42 @@ export class EavEngineWithValidation extends EavEngine {
       if (typeof value !== 'string') return false;
       return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
     });
+
+    this.detachObserver = this.host.attachLifecycleObserver({
+      onCompile: (schema) => {
+        this.fieldSliceCache.clear();
+        this.initializeValidationRules(schema);
+      },
+      onFieldCompiled: (path, field) => {
+        this.updateValidationRulesForPath(path, field);
+      },
+      onFieldRemoved: (path) => {
+        this.validationRules.delete(path);
+        this.fieldSliceCache.delete(path);
+      },
+      onSchemaRestored: (schema) => {
+        this.initializeValidationRules(schema);
+        for (const cachedPath of this.fieldSliceCache.keys()) {
+          if (!(cachedPath in schema)) {
+            this.fieldSliceCache.delete(cachedPath);
+          }
+        }
+      },
+      onBeforeImportState: () => {
+        this.asyncValidationSource?.cancelAllPending?.();
+      },
+      onBeforeEmit: (changeSet) => {
+        this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
+        this.runValidations();
+      },
+      onDestroy: () => {
+        this.disposeInternal();
+      },
+    });
+
+    if (engine.isCompiled()) {
+      this.initializeValidationRules(engine.getSchema());
+    }
   }
 
   /** Register a named pluggable validator (e.g. 'phone', 'iban', 'uuid'). */
@@ -128,37 +157,8 @@ export class EavEngineWithValidation extends EavEngine {
     return this.customValidators.has(name.trim());
   }
 
-  compile(
-    schema: EavSchema | AuthoringSchema,
-    options?: CompileOptions & SchemaTransformOptions,
-  ): void {
-    this.fieldSliceCache.clear();
-    super.compile(schema, options);
-    this.initializeValidationRules();
-  }
-
-  override importState(state: ExportedEngineState): ChangeSet {
-    this.asyncValidationSource?.cancelAllPending?.();
-    return super.importState(state);
-  }
-
-  override destroy(): void {
-    this.asyncValidationSource?.cancelAllPending?.();
-    this.asyncValidationSource = null;
-    this.validationRules.clear();
-    this.validationListeners.clear();
-    this.fieldSliceCache.clear();
-    super.destroy();
-  }
-
-  protected override emit(changeSet: ChangeSet): void {
-    this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
-    this.runValidations();
-    super.emit(changeSet);
-  }
-
   validateField(path: string): ValidationResult {
-    if (this.isCompiled() && !this.isFieldVisible(path)) {
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
       return { path, valid: true, errors: [], warnings: [] };
     }
     const rules = this.validationRules.get(path);
@@ -166,7 +166,7 @@ export class EavEngineWithValidation extends EavEngine {
       return { path, valid: true, errors: [], warnings: [] };
     }
 
-    const node = this.getBlackboard().get(path);
+    const node = this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
 
     return this.evaluateRules(path, value, rules);
@@ -222,28 +222,12 @@ export class EavEngineWithValidation extends EavEngine {
     }
   }
 
-  private getMergedFieldValidation(path: string): ValidationResult {
-    const syncResult = this.validateField(path);
-    if (this.isCompiled() && !this.isFieldVisible(path)) {
-      return syncResult;
-    }
-    const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
-    const asyncForPath = asyncResults.find((result) => result.path === path);
-    if (!asyncForPath) return syncResult;
-    return {
-      path,
-      valid: syncResult.valid && asyncForPath.valid,
-      errors: [...syncResult.errors, ...asyncForPath.errors],
-      warnings: [...syncResult.warnings, ...asyncForPath.warnings],
-    };
-  }
-
   getValidationResults(): ValidationResult[] {
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const byPath = new Map<string, ValidationResult>();
     for (const result of this.validateAll()) byPath.set(result.path, result);
     for (const result of asyncResults) {
-      if (this.isCompiled() && !this.isFieldVisible(result.path)) continue;
+      if (this.engine.isCompiled() && !this.engine.isFieldVisible(result.path)) continue;
       const existing = byPath.get(result.path);
       if (!existing) {
         byPath.set(result.path, result);
@@ -285,14 +269,14 @@ export class EavEngineWithValidation extends EavEngine {
   }
 
   /**
-   * Field-scoped, referentially stable slice for fine-grained React subscriptions. Compares only
-   * this field's value, visibility, and merged sync+async validation state.
+   * Field-scoped, referentially stable slice for fine-grained UI subscriptions. Compares only this
+   * field's value, visibility, and merged sync+async validation state.
    */
   getFieldSlice(path: string): FieldSlice {
-    const compiled = this.isCompiled();
-    const node = this.blackboard.get(path);
+    const compiled = this.engine.isCompiled();
+    const node = this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
-    const visible = compiled ? this.isFieldVisible(path) : true;
+    const visible = compiled ? this.engine.isFieldVisible(path) : true;
     const validation = compiled ? this.getMergedFieldValidation(path) : undefined;
     const error = validation?.errors[0]?.message;
     const isValid = validation ? validation.valid : true;
@@ -333,75 +317,39 @@ export class EavEngineWithValidation extends EavEngine {
     }
   }
 
-  protected compileField(path: string, field: EavField, initializeValue: boolean = true): void {
-    super.compileField(path, field, initializeValue);
-    this.updateValidationRulesForPath(path, field);
+  destroy(): void {
+    this.disposeInternal();
   }
 
-  protected recompileField(path: string, field: EavField): void {
-    super.recompileField(path, field);
-    this.updateValidationRulesForPath(path, field);
+  private disposeInternal(): void {
+    this.detachObserver?.();
+    this.detachObserver = null;
+    this.asyncValidationSource?.cancelAllPending?.();
+    this.asyncValidationSource = null;
+    this.validationRules.clear();
+    this.validationListeners.clear();
+    this.fieldSliceCache.clear();
   }
 
-  protected override handleRemoveItem(command: RemoveItemCommand): string[] {
-    const removed = super.handleRemoveItem(command);
-    for (const path of removed) {
-      this.validationRules.delete(path);
+  private getMergedFieldValidation(path: string): ValidationResult {
+    const syncResult = this.validateField(path);
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
+      return syncResult;
     }
-    return removed;
-  }
-
-  protected override onUndoRemoveField(path: string): void {
-    this.validationRules.delete(path);
-  }
-
-  protected override onUndoRestoreField(path: string, field: EavField): void {
-    this.updateValidationRulesForPath(path, field);
-  }
-
-  protected applyCommandWithRecomputation(command: ActionCommand): void {
-    super.applyCommandWithRecomputation(command);
-
-    if (command.type === CommandType.PatchMetadata && command.payload.validations !== undefined) {
-      const existing = this.schema[command.path] || {};
-      this.updateValidationRulesForPath(command.path, {
-        ...existing,
-        validations: command.payload.validations,
-      });
-    }
-  }
-
-  protected createStateBackup(): ValidationStateBackup {
-    const base = super.createStateBackup();
+    const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
+    const asyncForPath = asyncResults.find((result) => result.path === path);
+    if (!asyncForPath) return syncResult;
     return {
-      ...base,
-      validationRules: this.cloneValidationRules(this.validationRules),
+      path,
+      valid: syncResult.valid && asyncForPath.valid,
+      errors: [...syncResult.errors, ...asyncForPath.errors],
+      warnings: [...syncResult.warnings, ...asyncForPath.warnings],
     };
   }
 
-  protected restoreStateBackup(backup: EngineStateBackup | ValidationStateBackup): void {
-    super.restoreStateBackup(backup);
-    if ('validationRules' in backup && backup.validationRules) {
-      this.validationRules = this.cloneValidationRules(backup.validationRules);
-    }
-  }
-
-  private cloneValidationRules(
-    source: Map<string, ValidationRule[]>,
-  ): Map<string, ValidationRule[]> {
-    const copy = new Map<string, ValidationRule[]>();
-    for (const [path, rules] of source.entries()) {
-      copy.set(
-        path,
-        rules.map((rule) => ({ ...rule })),
-      );
-    }
-    return copy;
-  }
-
-  private initializeValidationRules(): void {
+  private initializeValidationRules(schema: Readonly<EavSchema>): void {
     this.validationRules.clear();
-    for (const [path, field] of Object.entries(this.schema)) {
+    for (const [path, field] of Object.entries(schema)) {
       this.updateValidationRulesForPath(path, field);
     }
   }
@@ -422,7 +370,7 @@ export class EavEngineWithValidation extends EavEngine {
           severity: v.severity ?? 'error',
         };
       }
-      const ast = this.parser.parse(v.rule);
+      const ast = this.host.parseExpression(v.rule);
       return {
         path,
         rule: v.rule,
@@ -466,55 +414,22 @@ export class EavEngineWithValidation extends EavEngine {
   private evaluateValidationRule(rule: ValidationRule, value: EngineValue | undefined): boolean {
     const customValidator = this.customValidators.get(rule.rule.trim());
     if (customValidator) {
-      return customValidator(value, { path: rule.path, engine: this });
+      const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
+      return customValidator(validatorValue, { path: rule.path, engine: this.engine });
     }
 
-    const parseResult = rule.ast ?? this.parser.parse(rule.rule);
+    const parseResult = rule.ast ?? this.host.parseExpression(rule.rule);
     if (!parseResult.ok) {
       return false;
     }
 
     const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
-    const context: Record<string, ValueNode> = this.buildScopedEvaluationContext(
-      rule.path,
-      rawDeps.includes(rule.path) ? rawDeps : [...rawDeps, rule.path],
-      true,
-    );
-
-    if (value !== undefined) {
-      const valueNode: ValueNode = { kind: 'value', value };
-      context[rule.path] = valueNode;
-      context['value'] = valueNode;
-      const itemMatch = rule.path.match(/^(.*\[\d+\])\.(.+)$/);
-      if (itemMatch?.[2] && !(itemMatch[2] in this.schema)) {
-        context[itemMatch[2]] = valueNode;
-      }
-    } else {
-      const existing = context[rule.path];
-      if (existing?.kind === 'value') {
-        context['value'] = existing;
-      }
-    }
-
-    const selectedEvaluator = this.resolveValidationEvaluator(rule.path, rawDeps);
-    const result = selectedEvaluator.evaluate(parseResult.node, context);
+    const result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
     if (!result.ok) {
       return false;
     }
 
     return Boolean(result.value);
-  }
-
-  private resolveValidationEvaluator(path: string, rawDeps: readonly string[]) {
-    if (!this.decimalEvaluator) return this.evaluator;
-    if (this.compiledFields.get(path)?.field.precision === PrecisionMode.Decimal) {
-      return this.decimalEvaluator;
-    }
-    const deps = this.canonicalizeDependencies(path, [...rawDeps]);
-    const usesDecimal = deps.some(
-      (dep) => this.compiledFields.get(dep)?.field.precision === PrecisionMode.Decimal,
-    );
-    return usesDecimal ? this.decimalEvaluator : this.evaluator;
   }
 
   private runValidations(): void {

@@ -1,7 +1,10 @@
 import type {
   ChangeSet,
   CollectionRowEntry,
-  EavEngineWithValidation,
+  EavEngine,
+  EavValidation,
+  EngineValue,
+  FieldSlice,
   ValidationResult,
 } from '@aliifsoftware/eav-core';
 
@@ -23,17 +26,73 @@ const EMPTY_STORE_SNAPSHOT: EngineStoreSnapshot = Object.freeze({
   validations: Object.freeze([]),
 });
 
-const engineVersions = new WeakMap<EavEngineWithValidation, number>();
-const lastEngineChangeSets = new WeakMap<EavEngineWithValidation, ChangeSet>();
-const engineStoreSnapshots = new WeakMap<EavEngineWithValidation, EngineStoreSnapshot>();
-const engineNotifiers = new WeakMap<EavEngineWithValidation, Set<() => void>>();
+const engineVersions = new WeakMap<EavEngine, number>();
+const lastEngineChangeSets = new WeakMap<EavEngine, ChangeSet>();
+const engineStoreSnapshots = new WeakMap<EavEngine, EngineStoreSnapshot>();
+const engineNotifiers = new WeakMap<EavEngine, Set<() => void>>();
+const engineValidations = new WeakMap<EavEngine, EavValidation>();
+const bareFieldSlices = new WeakMap<EavEngine, Map<string, FieldSlice>>();
 const collectionRowSnapshots = new WeakMap<
-  EavEngineWithValidation,
+  EavEngine,
   Map<
     string,
     { readonly source: readonly CollectionRowEntry[]; readonly rows: readonly EavCollectionRow[] }
   >
 >();
+
+export function registerEngineValidation(engine: EavEngine, validation: EavValidation): void {
+  engineValidations.set(engine, validation);
+}
+
+export function getRegisteredValidation(engine: EavEngine): EavValidation | undefined {
+  return engineValidations.get(engine);
+}
+
+function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | undefined): boolean {
+  if (Object.is(left, right)) return true;
+  if (!Array.isArray(left) || !Array.isArray(right)) return false;
+  if (left.length !== right.length) return false;
+  return left.every((item, idx) => bareValuesEqual(item, right[idx]));
+}
+
+function cloneBareValue(value: EngineValue): EngineValue {
+  if (!Array.isArray(value)) return value;
+  return value.map((item) => cloneBareValue(item));
+}
+
+export function getEngineFieldSlice(
+  engine: EavEngine,
+  path: string,
+  validation?: EavValidation,
+): FieldSlice {
+  const activeValidation = validation ?? engineValidations.get(engine);
+  if (activeValidation) {
+    return activeValidation.getFieldSlice(path);
+  }
+  const compiled = engine.isCompiled();
+  const node = engine.getBlackboard().get(path);
+  const value = node?.kind === 'value' ? node.value : undefined;
+  const visible = compiled ? engine.isFieldVisible(path) : true;
+  let byPath = bareFieldSlices.get(engine);
+  if (!byPath) {
+    byPath = new Map();
+    bareFieldSlices.set(engine, byPath);
+  }
+  const cached = byPath.get(path);
+  if (cached && cached.visible === visible && bareValuesEqual(cached.value, value)) {
+    return cached;
+  }
+  const slice: FieldSlice = Object.freeze({
+    path,
+    value: value !== undefined ? cloneBareValue(value) : undefined,
+    visible,
+    validation: undefined,
+    isValid: true,
+    error: undefined,
+  });
+  byPath.set(path, slice);
+  return slice;
+}
 
 export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
   if (!changeSet) return false;
@@ -46,7 +105,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
 }
 
 /** Bump an engine's version, ignoring duplicate emissions of the same ChangeSet. */
-export function bumpEngineVersion(engine: EavEngineWithValidation, changeSet?: ChangeSet): void {
+export function bumpEngineVersion(engine: EavEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
     if (lastEngineChangeSets.get(engine) === changeSet) return;
     lastEngineChangeSets.set(engine, changeSet);
@@ -55,10 +114,7 @@ export function bumpEngineVersion(engine: EavEngineWithValidation, changeSet?: C
   engineVersions.set(engine, previous + 1);
 }
 
-export function registerEngineNotifier(
-  engine: EavEngineWithValidation,
-  listener: () => void,
-): () => void {
+export function registerEngineNotifier(engine: EavEngine, listener: () => void): () => void {
   let listeners = engineNotifiers.get(engine);
   if (!listeners) {
     listeners = new Set();
@@ -70,17 +126,14 @@ export function registerEngineNotifier(
   };
 }
 
-export function notifyEngineListeners(engine: EavEngineWithValidation): void {
+export function notifyEngineListeners(engine: EavEngine): void {
   const listeners = engineNotifiers.get(engine);
   if (!listeners) return;
   for (const listener of Array.from(listeners)) listener();
 }
 
 /** Optional external-store helper for state ChangeSet subscriptions. */
-export function subscribeEngine(
-  engine: EavEngineWithValidation,
-  onStoreChange: () => void,
-): () => void {
+export function subscribeEngine(engine: EavEngine, onStoreChange: () => void): () => void {
   return engine.subscribe((changeSet) => {
     bumpEngineVersion(engine, changeSet);
     onStoreChange();
@@ -89,11 +142,13 @@ export function subscribeEngine(
 
 /** Subscribes to state changes, validation updates (including async), and schema compiles. */
 export function subscribeEngineField(
-  engine: EavEngineWithValidation,
+  engine: EavEngine,
   onStoreChange: () => void,
+  validation?: EavValidation,
 ): () => void {
   const unsubState = subscribeEngine(engine, onStoreChange);
-  const unsubValidation = engine.subscribeToValidations(() => {
+  const activeValidation = validation ?? engineValidations.get(engine);
+  const unsubValidation = activeValidation?.subscribeToValidations(() => {
     onStoreChange();
   });
   const unsubCompile = engine.subscribeToCompiles(() => {
@@ -101,16 +156,13 @@ export function subscribeEngineField(
   });
   return () => {
     unsubState();
-    unsubValidation();
+    unsubValidation?.();
     unsubCompile();
   };
 }
 
 /** Subscribes to state changes and schema compiles for collection structure consumers. */
-export function subscribeEngineStructure(
-  engine: EavEngineWithValidation,
-  onStoreChange: () => void,
-): () => void {
+export function subscribeEngineStructure(engine: EavEngine, onStoreChange: () => void): () => void {
   const unsubState = subscribeEngine(engine, onStoreChange);
   const unsubCompile = engine.subscribeToCompiles(() => {
     onStoreChange();
@@ -121,27 +173,29 @@ export function subscribeEngineStructure(
   };
 }
 
-export function getEngineSnapshot(engine: EavEngineWithValidation): number {
+export function getEngineSnapshot(engine: EavEngine): number {
   return engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
 }
 
-export function getEngineStoreSnapshot(engine: EavEngineWithValidation): EngineStoreSnapshot {
+export function getEngineStoreSnapshot(engine: EavEngine): EngineStoreSnapshot {
   return engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
 }
 
 export function publishEngineStoreSnapshot(
-  engine: EavEngineWithValidation,
+  engine: EavEngine,
   changeSet: ChangeSet | null,
+  validation?: EavValidation,
 ): EngineStoreSnapshot {
   if (changeSet && lastEngineChangeSets.get(engine) === changeSet) {
     const existing = engineStoreSnapshots.get(engine);
     if (existing) return existing;
   }
   bumpEngineVersion(engine, changeSet ?? undefined);
+  const activeValidation = validation ?? engineValidations.get(engine);
   const snapshot: EngineStoreSnapshot = Object.freeze({
     version: getEngineSnapshot(engine),
     changeSet,
-    validations: Object.freeze(engine.getValidationResults()),
+    validations: Object.freeze(activeValidation?.getValidationResults() ?? []),
   });
   engineStoreSnapshots.set(engine, snapshot);
   return snapshot;
@@ -149,25 +203,28 @@ export function publishEngineStoreSnapshot(
 
 /** Updates validations in the store snapshot without bumping state version or changing ChangeSet. */
 export function publishValidationStoreSnapshot(
-  engine: EavEngineWithValidation,
+  engine: EavEngine,
+  validation?: EavValidation,
 ): EngineStoreSnapshot {
   const previous = engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
+  const activeValidation = validation ?? engineValidations.get(engine);
   const snapshot: EngineStoreSnapshot = Object.freeze({
     version: previous.version,
     changeSet: previous.changeSet,
-    validations: Object.freeze(engine.getValidationResults()),
+    validations: Object.freeze(activeValidation?.getValidationResults() ?? []),
   });
   engineStoreSnapshots.set(engine, snapshot);
   return snapshot;
 }
 
 export function publishIfUnpublishedChange(
-  engine: EavEngineWithValidation,
+  engine: EavEngine,
   changeSet: ChangeSet,
+  validation?: EavValidation,
 ): void {
   if (!hasChangeSetEntries(changeSet)) return;
   if (lastEngineChangeSets.get(engine) === changeSet) return;
-  publishEngineStoreSnapshot(engine, changeSet);
+  publishEngineStoreSnapshot(engine, changeSet, validation);
   notifyEngineListeners(engine);
 }
 
@@ -177,7 +234,7 @@ export function publishIfUnpublishedChange(
  * renders.
  */
 export function getCachedCollectionRows(
-  engine: EavEngineWithValidation,
+  engine: EavEngine,
   collectionPath: string,
 ): readonly EavCollectionRow[] {
   const coreRows = engine.getCollectionRows(collectionPath);

@@ -1,6 +1,7 @@
 import { EngineLimit, ValidationRuleName } from '../constants';
+import type { EavEngine } from '../core/engine';
 import { ChangeSet, EngineValue } from '../core/model';
-import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
+import type { EavValidation, ValidationResult } from './eav-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -31,7 +32,8 @@ interface ValidationRunOutcome {
 }
 
 export class AsyncValidationService {
-  private engine: EavEngineWithValidation;
+  private validation: EavValidation;
+  private engine: EavEngine;
   private asyncValidators: Map<string, AsyncValidator[]> = new Map();
   private pendingValidations: Map<string, PendingValidation> = new Map();
   private resolvedResults: Map<string, ValidationResult> = new Map();
@@ -42,14 +44,15 @@ export class AsyncValidationService {
   private debounceMs: number;
   private destroyed = false;
 
-  constructor(engine: EavEngineWithValidation, options: { debounceMs?: number } = {}) {
-    this.engine = engine;
+  constructor(validation: EavValidation, options: { debounceMs?: number } = {}) {
+    this.validation = validation;
+    this.engine = validation.engine;
     this.debounceMs = options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs;
-    this.engine.setAsyncValidationSource(this);
-    this.unsubEngine = engine.subscribe((changeSet) => {
+    this.validation.setAsyncValidationSource(this);
+    this.unsubEngine = this.engine.subscribe((changeSet) => {
       this.invalidateForChangeSet(changeSet);
     });
-    this.unsubCompile = engine.subscribeToCompiles(() => this.cancelAllPending());
+    this.unsubCompile = this.engine.subscribeToCompiles(() => this.cancelAllPending());
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
@@ -111,7 +114,7 @@ export class AsyncValidationService {
             }
             this.resolvedResults.set(path, outcome.asyncOnly);
             // I5: notify validation consumers only; never emit a state ChangeSet or touch history.
-            this.engine.notifyValidationListeners();
+            this.validation.notifyValidationListeners();
             resolve(outcome.combined);
           })
           .catch((error) => {
@@ -130,7 +133,7 @@ export class AsyncValidationService {
             };
             if (this.isCurrentEpoch(path, epoch)) {
               this.resolvedResults.set(path, result);
-              this.engine.notifyValidationListeners();
+              this.validation.notifyValidationListeners();
             }
             resolve(result);
           });
@@ -219,7 +222,7 @@ export class AsyncValidationService {
         return null;
       }
 
-      const syncResult = this.engine.validateFieldValue(path, value);
+      const syncResult = this.validation.validateFieldValue(path, value);
       const asyncOnly: ValidationResult = {
         path,
         valid: errors.length === 0,
@@ -318,7 +321,7 @@ export class AsyncValidationService {
     this.unsubEngine = null;
     this.unsubCompile?.();
     this.unsubCompile = null;
-    this.engine.clearAsyncValidationSource(this);
+    this.validation.clearAsyncValidationSource(this);
   }
 }
 

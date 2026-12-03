@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from `0.1.0-rc.2`
+
+Validation now uses composition instead of subclassing `EavEngine`:
+
+- Replace `const engine = new EavEngineWithValidation(bb, reg, opts)` with `const engine = new EavEngine(bb, reg, opts); const validation = new EavValidation(engine);`.
+- Call validation methods (`registerValidator`, `validateField`, `validateAll`, `validatePaths`, `validateSubtree`, `getValidationResults`, `getValidationSummary`, `getFieldSlice`, `subscribeToValidations`) on `validation` instead of `engine`.
+- Pass `validation` to `new AsyncValidationService(validation, opts)`.
+- In `@aliifsoftware/eav-angular`, `EavEngineService.getEngine()` now returns `EavEngine | null`, and `EavEngineService.getValidation()` returns `EavValidation | null`.
+- In `@aliifsoftware/eav-react`, `useEavEngine()` and `EavEngineContext` now expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Call `api.validation.getValidationSummary()` instead of `api.engine.getValidationSummary()`.
+
+### Added
+
+- Composed `EavValidation(engine)` runtime replacing `EavEngineWithValidation`, backed by an internal lifecycle and read-only query seam (`ENGINE_INTERNAL_HOST`) with zero `protected` members on `EavEngine`.
+- Opt-in `EngineOptions.defaultPrecision?: PrecisionMode` so financial and currency engines can default every field to `PrecisionMode.Decimal` while allowing per-field overrides.
+- `EngineOptions` forwarding in both UI adapters: `EAV_ENGINE_OPTIONS`, `provideEavEngineOptions()`, and `EavCompileOptions.engineOptions` in `@aliifsoftware/eav-angular`, plus `UseEavEngineOptions.engineOptions` in `@aliifsoftware/eav-react`.
+- `SchemaLintCode.NonDecimalRound` (`NON_DECIMAL_ROUND`) lint warning in `lintSchema(schema, { defaultPrecision })` when `ROUND(...)` is called on a non-decimal rule.
+- Randomized `fast-check` property invariants for `exportState()` / `importState()` round-trip idempotence and `preview()` zero-mutation equivalence.
+- Public comparison guide (`docs/COMPARISON.md`), `ROADMAP.md`, Linux CI benchmark workflow (`.github/workflows/benchmarks.yml`), automated doc-version sync checks, and minified/gzipped bundle-size reporting in `scripts/verify-release.mjs`.
+
+### Changed
+
+- **BREAKING:** Removed `EavEngineWithValidation` in favor of composing `new EavValidation(engine)`. Updated `AsyncValidationService`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`, reference apps, and documentation.
+- Modularized `packages/core/src/core/engine.ts` by extracting `TransactionFrameManager` (`transaction.ts`), `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore` (`visibility-runtime.ts`), scoped context helpers, and state backup helpers (`engine-state-io.ts`).
+- Parser EOF errors (such as `a +`) now report `Unexpected end of expression` instead of `Unexpected character: \u0000`.
+- Updated `README.md` (fixed version line, added "What this is not", Money and Decimal Precision, Stability Tiers, and dual CJS/ESM packaging notes), `SECURITY.md` (parser depth and untrusted-schema limits), and npm discoverability keywords across all packages.
+
+### Fixed
+
+- Fixed lazy `decimalEvaluator` initialization so `PrecisionMode.Decimal` fields declared only inside collection `itemSchema` definitions or added via `AppendItem` / `PatchMetadata` always use `ScaledBigIntDecimalAdapter`.
+
 ## [0.1.0-rc.2] - 2026-12-03
 
 ### Added

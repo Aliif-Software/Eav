@@ -14,11 +14,13 @@ const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
 const consumerTempPrefix = 'eav-consumer-';
 const consumerSmokeOk = 'PASS';
 const consumerSmokeScript = [
-  "const { EavEngineWithValidation } = require('@aliifsoftware/eav-core');",
-  'const engine = new EavEngineWithValidation();',
-  "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "const { EavEngine, EavValidation } = require('@aliifsoftware/eav-core');",
+  'const engine = new EavEngine();',
+  'const validation = new EavValidation(engine);',
+  "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3', validations: [{ rule: 'value > 0', message: 'positive' }] } });",
   "const node = engine.getBlackboard().get('sum');",
-  "console.log(node?.value === 5 ? 'PASS' : 'FAIL');",
+  "const valid = validation.validateField('sum').valid;",
+  "console.log(node?.value === 5 && valid ? 'PASS' : 'FAIL');",
 ].join(' ');
 
 function assertFileExists(pkgName, label, relPath, pkgDir) {
@@ -130,16 +132,18 @@ async function main() {
     ['CJS', coreCjs],
     ['ESM', coreEsm],
   ]) {
-    const engine = new mod.EavEngineWithValidation();
+    const engine = new mod.EavEngine();
+    const validation = new mod.EavValidation(engine);
     engine.compile({
       a: { value: 2 },
       b: { value: 3 },
-      sum: { rule: 'a + b' },
+      sum: { rule: 'a + b', validations: [{ rule: 'value > 0', message: 'positive' }] },
     });
     const node = engine.getBlackboard().get('sum');
-    if (!node || node.kind !== 'value' || node.value !== 5) {
+    if (!node || node.kind !== 'value' || node.value !== 5 || !validation.validateField('sum').valid) {
       throw new Error(`[verify-pack] @aliifsoftware/eav-core ${format} smoke evaluation failed`);
     }
+    validation.destroy();
     engine.destroy();
   }
 

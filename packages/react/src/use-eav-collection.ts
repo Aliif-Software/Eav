@@ -1,4 +1,4 @@
-import type { EavEngineWithValidation, EngineValue } from '@aliifsoftware/eav-core';
+import type { EavEngine, EngineValue } from '@aliifsoftware/eav-core';
 import { useCallback, useSyncExternalStore } from 'react';
 
 import {
@@ -11,7 +11,7 @@ import type { EavEngineSource } from './use-eav-field';
 
 export type { EavCollectionRow };
 
-function unwrapEngine(source: EavEngineSource): EavEngineWithValidation {
+function unwrapEngine(source: EavEngineSource): EavEngine {
   return 'engine' in source ? source.engine : source;
 }
 

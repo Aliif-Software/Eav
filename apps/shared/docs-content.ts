@@ -208,9 +208,10 @@ yarn add @aliifsoftware/eav-core@rc`,
         paragraphs: [
           'compile() resolves dependencies and evaluates the initial state. Use dispatch() for one change or batch() to group several changes into one ChangeSet.',
         ],
-        code: `import { CommandOrigin, CommandType, EavEngineWithValidation } from '@aliifsoftware/eav-core';
+        code: `import { CommandOrigin, CommandType, EavEngine, EavValidation } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngineWithValidation();
+const engine = new EavEngine();
+const validation = new EavValidation(engine);
 engine.compile(schema);
 
 engine.batch((dispatch) => {
@@ -219,7 +220,7 @@ engine.batch((dispatch) => {
 });
 
 engine.getBlackboard().get('total'); // { kind: 'value', value: 480 }
-engine.validateAll(); // one result per validation rule`,
+validation.validateAll(); // one result per validation rule`,
       },
       {
         title: 'Run the demos',
@@ -378,8 +379,8 @@ roundSignificant(1234.56, 3); // '1230'`,
       {
         title: 'Validation',
         paragraphs: [
-          'EavEngineWithValidation evaluates synchronous validation rules and merges them with resolved async validation results. Built-in rules cover required, requiredTrue, and email; any other expression can reference value to validate the field itself, and custom named validators are registered before compilation.',
-          'AsyncValidationService auto-registers with EavEngineWithValidation when constructed. It cancels stale in-flight checks automatically using a monotonic per-path epoch on commit, undo, redo, compile, or destroy, and notifies validation listeners directly without emitting state ChangeSets or mutating history.',
+          'EavValidation composes around any EavEngine to evaluate synchronous validation rules and merge resolved async validation results. Built-in rules cover required, requiredTrue, and email; any other expression can reference value to validate the field itself, and custom named validators are registered before compilation.',
+          'AsyncValidationService auto-registers with EavValidation when constructed. It cancels stale in-flight checks automatically using a monotonic per-path epoch on commit, undo, redo, compile, or destroy, and notifies validation listeners directly without emitting state ChangeSets or mutating history.',
         ],
         bullets: [
           'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
@@ -388,10 +389,11 @@ roundSignificant(1234.56, 3); // '1230'`,
           'subscribeToValidations(listener): react to sync and async validation changes.',
           'AsyncValidationService: debounced async validators with AbortController cancellation and automatic epoch invalidation.',
         ],
-        code: `import { AsyncValidationService, EavEngineWithValidation } from '@aliifsoftware/eav-core';
+        code: `import { AsyncValidationService, EavEngine, EavValidation } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngineWithValidation();
-engine.registerValidator('iban', (value) => /^[A-Z]{2}\\d{2}/.test(String(value)));
+const engine = new EavEngine();
+const validation = new EavValidation(engine);
+validation.registerValidator('iban', (value) => /^[A-Z]{2}\\d{2}/.test(String(value)));
 engine.compile({
   iban: {
     value: '',
@@ -403,9 +405,9 @@ engine.compile({
   },
 });
 
-// Auto-registers with engine and invalidates stale async results by epoch
-const asyncValidation = new AsyncValidationService(engine);
-const summary = await engine.getValidationSummary();`,
+// Auto-registers with validation and invalidates stale async results by epoch
+const asyncValidation = new AsyncValidationService(validation);
+const summary = await validation.getValidationSummary();`,
       },
       {
         title: 'Collections',
@@ -541,7 +543,7 @@ yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc`,
       {
         title: 'Provide the form',
         paragraphs: [
-          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, and EavHistoryService. Put it in the providers of the component that declares <eav-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideEavEngine(schema, options) binds EAV_SCHEMA (accepting either EavSchema or AuthoringSchema) and EAV_COMPILE_OPTIONS so EavEngineService compiles automatically on construction, and provideEavHistory() adds form-scoped undo and redo.',
+          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, and EavHistoryService. Put it in the providers of the component that declares <eav-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideEavEngine(schema, options) binds EAV_SCHEMA (accepting either EavSchema or AuthoringSchema) and EAV_COMPILE_OPTIONS so EavEngineService compiles automatically on construction, and provideEavHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace) through provideEavEngineOptions() or options.engineOptions.',
           'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideEavFunctions, provideEavValidators, provideEavPlugins). EavEngineService applies them before compile() freezes the function registry. Add provideEavTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
@@ -669,7 +671,7 @@ export class OrderFormComponent {}`,
         title: 'Entry points',
         bullets: [
           '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports (zero @angular/* runtime imports).',
-          '@aliifsoftware/eav-angular/runtime: partial Ivy AOT compiled EavEngineService, EavFormService, EavHistoryService, EavFieldRegistryService, EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavEngine(), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), provideEavForm(), provideEavFieldRenderers(), components, and directives.',
+          '@aliifsoftware/eav-angular/runtime: partial Ivy AOT compiled EavEngineService, EavFormService, EavHistoryService, EavFieldRegistryService, EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_ENGINE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavEngine(), provideEavEngineOptions(), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), provideEavForm(), provideEavFieldRenderers(), components, and directives.',
           '@aliifsoftware/eav-angular/schema-transform: the transform entry point on its own.',
         ],
       },
@@ -749,7 +751,7 @@ yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc`,
       {
         title: 'Hooks',
         paragraphs: [
-          'useEavEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, and registerFunction(). Pass functions, validators, and plugins via UseEavEngineOptions (or <EavForm options={...}>) so custom extensions register before compile() freezes the function registry. Pass the raw engine (eav.engine) to useEavField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useEavCollection for stable row-key collection rendering and useEavHistory for StrictMode-safe undo and redo.',
+          'useEavEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, and registerFunction(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins via UseEavEngineOptions (or <EavForm options={...}>) so options and custom extensions apply before compile() freezes the function registry. Pass the raw engine (eav.engine) to useEavField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useEavCollection for stable row-key collection rendering and useEavHistory for StrictMode-safe undo and redo.',
         ],
         code: `import {
   useEavCollection,
@@ -775,7 +777,7 @@ const history = useEavHistory(eav.engine);
       {
         title: 'Validation',
         paragraphs: [
-          'eav.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators, await eav.engine.getValidationSummary() to inspect { valid, results, errorsByPath }.',
+          'eav.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators, await eav.validation.getValidationSummary() to inspect { valid, results, errorsByPath }.',
         ],
         bullets: [
           'visibility is a map of path to boolean from eav.visibility.',
@@ -809,8 +811,8 @@ const history = useEavHistory(eav.engine);
               'Compile schemas, run transactional dispatch/batch/execute/preview with nested savepoints and incremental visibilityChanges, manage row-keyed collections, and inspect state',
             ],
             [
-              'EavEngineWithValidation',
-              'Engine plus sync/async validation merging, getFieldSlice(), getValidationResults(), and getValidationSummary()',
+              'EavValidation',
+              'Composed validation runtime for any EavEngine with sync/async merging, validatePaths(), validateSubtree(), getFieldSlice(), getValidationResults(), and getValidationSummary()',
             ],
             ['EavProtocolError', 'Typed protocol error thrown with a documented ErrorCode'],
             [
@@ -848,7 +850,7 @@ const history = useEavHistory(eav.engine);
           'Services: EavEngineService, EavFormService, EavHistoryService (supports headless new EavHistoryService(engineService)), EavFieldRegistryService.',
           'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), getValidationResults(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
           'Components and directives: EavFormComponent, EavNodeComponent, EavFieldComponent, EavFieldShellComponent, EavCollectionComponent, EavVisibilityDirective.',
-          'Providers and tokens: provideEavForm(), provideEavEngine(schema, options), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavFieldRenderers().',
+          'Providers and tokens: provideEavForm(), provideEavEngine(schema, options), provideEavEngineOptions(engineOptions), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_ENGINE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavFieldRenderers().',
         ],
       },
       {

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { SchemaLintCode } from '../src/constants';
-import { ArityKind, FunctionName, HiddenValueBehavior } from '../src/core/model';
+import { ArityKind, FunctionName, HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { lintSchema } from '../src/validation/schema-linter';
 
@@ -242,6 +242,49 @@ describe('lintSchema', () => {
       expect(warnings[1]?.message).toBe(
         `Validation rule #2 at "effectiveDate" calls impure function "${FunctionName.Today}"`,
       );
+    });
+  });
+
+  describe('precision safeguards', () => {
+    it('warns when ROUND is used on non-decimal rules and suppresses warning when decimal precision is configured', () => {
+      const schema = {
+        amount: { value: 1.005 },
+        rounded: { rule: 'ROUND(amount, 2)' },
+        items: {
+          collection: {
+            itemSchema: {
+              price: { value: 1.005 },
+              roundedLine: { rule: 'ROUND(price, 2)' },
+            },
+          },
+        },
+      };
+
+      const defaultResult = lintSchema(schema);
+      expect(defaultResult.ok).toBe(true);
+      const roundWarnings = defaultResult.issues.filter(
+        (i) => i.code === SchemaLintCode.NonDecimalRound,
+      );
+      expect(roundWarnings.map((w) => w.path).sort()).toEqual(['items[*].roundedLine', 'rounded']);
+
+      const engineDefaultDecimal = lintSchema(schema, { defaultPrecision: PrecisionMode.Decimal });
+      expect(
+        engineDefaultDecimal.issues.filter((i) => i.code === SchemaLintCode.NonDecimalRound),
+      ).toEqual([]);
+
+      const explicitOverride = lintSchema(
+        {
+          amount: { value: 1.005 },
+          decimalRounded: { rule: 'ROUND(amount, 2)', precision: PrecisionMode.Decimal },
+          explicitStandard: { rule: 'ROUND(amount, 2)', precision: PrecisionMode.Standard },
+        },
+        { defaultPrecision: PrecisionMode.Decimal },
+      );
+      const overrideWarnings = explicitOverride.issues.filter(
+        (i) => i.code === SchemaLintCode.NonDecimalRound,
+      );
+      expect(overrideWarnings).toHaveLength(1);
+      expect(overrideWarnings[0]?.path).toBe('explicitStandard');
     });
   });
 });

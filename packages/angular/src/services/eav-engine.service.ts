@@ -7,11 +7,13 @@ import {
   CommandType,
   CompileOptions,
   CustomValidatorFn,
-  EavEngineWithValidation,
+  EavEngine,
   EavFunctionRegistration,
   EavPlugin,
   EavProtocolError,
   EavSchema,
+  EavValidation,
+  EngineOptions,
   EngineValue,
   ErrorCode,
   ExportedEngineState,
@@ -46,10 +48,19 @@ export type { EavFunctionRegistration } from '@aliifsoftware/eav-core';
 /** Typed provider for the optional initial schema (flat `EavSchema` or versioned `AuthoringSchema`). */
 export const EAV_SCHEMA = new InjectionToken<EavSchema | AuthoringSchema | null>('EAV_SCHEMA');
 
+/** Compile, schema-transform, and engine construction options for `EavEngineService`. */
+export type EavCompileOptions = CompileOptions &
+  SchemaTransformOptions & {
+    readonly engineOptions?: EngineOptions;
+  };
+
+/** Typed provider for optional `EngineOptions` forwarded to `new EavEngine(...)`. */
+export const EAV_ENGINE_OPTIONS = new InjectionToken<EngineOptions | null>('EAV_ENGINE_OPTIONS');
+
 /** Typed provider for optional compile and schema-transform options used with `EAV_SCHEMA`. */
-export const EAV_COMPILE_OPTIONS = new InjectionToken<
-  (CompileOptions & SchemaTransformOptions) | null
->('EAV_COMPILE_OPTIONS');
+export const EAV_COMPILE_OPTIONS = new InjectionToken<EavCompileOptions | null>(
+  'EAV_COMPILE_OPTIONS',
+);
 
 /**
  * Multi-provider token for custom domain functions registered before `compile()` freezes the
@@ -93,7 +104,8 @@ function lookupUiField(
  */
 @Injectable()
 export class EavEngineService implements OnDestroy {
-  private engine: EavEngineWithValidation | null = null;
+  private engine: EavEngine | null = null;
+  private validation: EavValidation | null = null;
   private uiSchema: AuthoringSchema | undefined;
   private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
   private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
@@ -125,6 +137,7 @@ export class EavEngineService implements OnDestroy {
   private readonly pendingPlugins: EavPlugin[] = [];
   private readonly rowKeySignals = new Map<string, Signal<readonly string[]>>();
   private readonly emptyFieldSlices = new Map<string, FieldSlice>();
+  private readonly defaultEngineOptions = tryInjectOptional(EAV_ENGINE_OPTIONS) ?? undefined;
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private destroyed = false;
 
@@ -190,7 +203,7 @@ export class EavEngineService implements OnDestroy {
   /** Register a named custom validator (can be called before or after compile). */
   public registerValidator(name: string, validate: CustomValidatorFn): void {
     this.pendingValidators.set(name, validate);
-    this.engine?.registerValidator(name, validate);
+    this.validation?.registerValidator(name, validate);
   }
 
   /** Register an engine plugin (can be called before or after compile). */
@@ -200,14 +213,17 @@ export class EavEngineService implements OnDestroy {
   }
 
   /** Initialize the engine with a flat EavSchema or versioned AuthoringSchema */
-  public compile(
-    schema: EavSchema | AuthoringSchema,
-    options?: CompileOptions & SchemaTransformOptions,
-  ): void {
+  public compile(schema: EavSchema | AuthoringSchema, options?: EavCompileOptions): void {
     this.disposeCurrentEngine();
     this.rowKeySignals.clear();
 
-    const engine = new EavEngineWithValidation();
+    const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
+    const engineOptions: EngineOptions | undefined =
+      this.defaultEngineOptions || callEngineOptions
+        ? { ...this.defaultEngineOptions, ...callEngineOptions }
+        : undefined;
+    const engine = new EavEngine(undefined, undefined, engineOptions);
+    const validation = new EavValidation(engine);
     for (const fn of this.pendingFunctions.values()) {
       engine.registerFunction(
         fn.name,
@@ -217,22 +233,22 @@ export class EavEngineService implements OnDestroy {
       );
     }
     for (const [name, fn] of this.pendingValidators) {
-      engine.registerValidator(name, fn);
+      validation.registerValidator(name, fn);
     }
     for (const plugin of this.pendingPlugins) {
       engine.registerPlugin(plugin);
     }
 
     if (isAuthoringSchema(schema)) {
-      const result = new SchemaTransform(options).transform(schema);
+      const result = new SchemaTransform(compileOptions).transform(schema);
       this.uiSchema = result.uiSchema;
       engine.compile(result.coreSchema, {
-        ...options,
-        schemaVersion: options?.schemaVersion ?? result.schemaVersion,
+        ...compileOptions,
+        schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
       });
     } else {
       this.uiSchema = undefined;
-      engine.compile(schema, options);
+      engine.compile(schema, options ? compileOptions : undefined);
     }
 
     engine.subscribe((changeSet: ChangeSet) => {
@@ -240,14 +256,15 @@ export class EavEngineService implements OnDestroy {
       this.updateState();
     });
 
-    this.unsubValidation = engine.subscribeToValidations((results) => {
+    this.unsubValidation = validation.subscribeToValidations((results) => {
       this.validations.set(results);
       this.validationSubject.next(results);
     });
 
     this.engine = engine;
+    this.validation = validation;
 
-    const initialValidations = engine.getValidationResults();
+    const initialValidations = validation.getValidationResults();
     this.validations.set(initialValidations);
     this.validationSubject.next(initialValidations);
     this.updateState();
@@ -325,7 +342,9 @@ export class EavEngineService implements OnDestroy {
         this.version();
         this.validations();
         const resolvedPath = this.readPath(path);
-        return this.engine?.getFieldSlice(resolvedPath) ?? this.getEmptyFieldSlice(resolvedPath);
+        return (
+          this.validation?.getFieldSlice(resolvedPath) ?? this.getEmptyFieldSlice(resolvedPath)
+        );
       },
       { equal: Object.is },
     );
@@ -435,38 +454,32 @@ export class EavEngineService implements OnDestroy {
   }
 
   public isFieldVisible(path: string): boolean {
-    const engine = this.requireEngine() as EavEngineWithValidation & {
-      isFieldVisible?: (fieldPath: string) => boolean;
-    };
-    if (typeof engine.isFieldVisible === 'function') {
-      return engine.isFieldVisible(path);
-    }
-    return engine.evaluateVisibility()[path] !== false;
+    return this.requireEngine().isFieldVisible(path);
   }
 
   public validateAll(): ValidationResult[] {
-    return this.engine?.validateAll() ?? [];
+    return this.validation?.validateAll() ?? [];
   }
 
   public validateField(path: string): ValidationResult | undefined {
-    return this.engine?.validateField(path);
+    return this.validation?.validateField(path);
   }
 
   public validateFieldValue(path: string, value: EngineValue): ValidationResult {
-    if (!this.engine) {
+    if (!this.validation) {
       return { path, valid: true, errors: [], warnings: [] };
     }
-    return this.engine.validateFieldValue(path, value);
+    return this.validation.validateFieldValue(path, value);
   }
 
   /** Merged synchronous and resolved asynchronous validation results. */
   public getValidationResults(): ValidationResult[] {
-    return this.engine?.getValidationResults() ?? [];
+    return this.validation?.getValidationResults() ?? [];
   }
 
   /** Await pending async validations and return the complete submit summary. */
   public getValidationSummary(): Promise<ValidationSummary> | null {
-    return this.engine?.getValidationSummary() ?? null;
+    return this.validation?.getValidationSummary() ?? null;
   }
 
   public explain(path: string): FieldExplanation | null {
@@ -482,8 +495,13 @@ export class EavEngineService implements OnDestroy {
   }
 
   /** Underlying engine for advanced integrations (read-only access preferred). */
-  public getEngine(): EavEngineWithValidation | null {
+  public getEngine(): EavEngine | null {
     return this.engine;
+  }
+
+  /** Composed validation runtime attached to the active engine. */
+  public getValidation(): EavValidation | null {
+    return this.validation;
   }
 
   private readPath(path: EavPathSource): string {
@@ -506,7 +524,7 @@ export class EavEngineService implements OnDestroy {
     return slice;
   }
 
-  private requireEngine(): EavEngineWithValidation {
+  private requireEngine(): EavEngine {
     if (!this.engine) {
       throw new EavProtocolError(
         ErrorCode.EngineNotCompiled,
@@ -520,6 +538,8 @@ export class EavEngineService implements OnDestroy {
     if (!this.engine) return;
     this.unsubValidation?.();
     this.unsubValidation = null;
+    this.validation?.destroy();
+    this.validation = null;
     this.engine.destroy();
     this.engine = null;
   }
@@ -549,7 +569,7 @@ export class EavEngineService implements OnDestroy {
 /** Providers for a form-scoped engine (+ optional initial schema and compile options). */
 export function provideEavEngine(
   schema?: EavSchema | AuthoringSchema,
-  options?: CompileOptions & SchemaTransformOptions,
+  options?: EavCompileOptions,
 ): Provider[] {
   const providers: Provider[] = [
     {
@@ -568,6 +588,14 @@ export function provideEavEngine(
     });
   }
   return providers;
+}
+
+/** Provider for default `EngineOptions` forwarded to `new EavEngine(...)`. */
+export function provideEavEngineOptions(options: EngineOptions): Provider {
+  return {
+    provide: EAV_ENGINE_OPTIONS,
+    useValue: options,
+  };
 }
 
 /** Composable multi-provider for registering custom domain functions before `compile()`. */

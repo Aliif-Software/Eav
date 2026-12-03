@@ -1,8 +1,4 @@
-import {
-  EngineHistory,
-  type EavEngineWithValidation,
-  type MigrationPolicy,
-} from '@aliifsoftware/eav-core';
+import { EngineHistory, type EavEngine, type MigrationPolicy } from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
   Injectable,
@@ -21,7 +17,7 @@ export class EavHistoryService implements OnDestroy {
   private readonly destroyRef = tryInjectOptional(DestroyRef);
   private readonly engineService: EavEngineService;
   private history: EngineHistory | null = null;
-  private engine: EavEngineWithValidation | null = null;
+  private engine: EavEngine | null = null;
   private unsub: (() => void) | null = null;
   private unsubCompile: (() => void) | null = null;
   private unsubState: (() => void) | null = null;

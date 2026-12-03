@@ -607,4 +607,15 @@ describe('Parser', () => {
       expect(result.error.code).toBe(ErrorCode.ParseMaxDepthExceeded);
     }
   });
+
+  it('reports unexpected end of expression instead of null character at EOF', () => {
+    for (const input of ['a +', 'a *', '(', 'a &&']) {
+      const result = parser.parse(input);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.message).toBe('Unexpected end of expression');
+        expect(result.error.message).not.toContain('\u0000');
+      }
+    }
+  });
 });

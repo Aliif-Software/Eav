@@ -67,6 +67,7 @@ export function EavField({
   const submitted = useEavFormSubmitted();
   const textResolver = textResolverProp ?? contextTextResolver;
   const rawEngine = engineProp ? engineProp.engine : engineCtx?.engine;
+  const validation = engineProp ? engineProp.validation : engineCtx?.validation;
   const resolveUiField = engineProp ? engineProp.resolveUiField : engineCtx?.resolveUiField;
   if (!rawEngine || !resolveUiField) {
     throw new Error(
@@ -99,7 +100,7 @@ export function EavField({
         v.rule.trim() === ValidationRuleName.RequiredTrue,
     ) ?? false;
 
-  const field = useEavField(rawEngine, path);
+  const field = useEavField(rawEngine, path, validation);
   const [interacted, setInteracted] = useState(false);
   const [rawDraft, setRawDraft] = useState<string | null>(null);
 

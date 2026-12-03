@@ -219,6 +219,14 @@ interface FieldVisibilityRule {
 
 ### 4.6 Validation and submit
 
+- Validation is implemented by composition via `EavValidation(engine)` rather than subclassing
+  `EavEngine`. `EavEngine` exposes zero `protected` members and provides a narrow internal
+  symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
+  observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
+  `EavValidation` instance (`new AsyncValidationService(validation)`).
+- Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
+  `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
+  (`visibility-runtime.ts`), and `engine-state-io.ts` so `EavEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -227,7 +235,8 @@ interface FieldVisibilityRule {
 - `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
-  when the field or its dependencies use `PrecisionMode.Decimal`.
+  when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
+  `field.precision` or `EngineOptions.defaultPrecision`).
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
@@ -274,6 +283,11 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
+- `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
+  for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
+  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
+  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)` emits
+  `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.

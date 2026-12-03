@@ -988,67 +988,77 @@ describe('EavEngine', () => {
   });
 
   it('does not leak precision across unrelated fields', () => {
-    class PrecisionProbe extends EavEngine {
-      precisionFor(path: string, owner: string) {
-        const previous = this.precisionContext.ownerPath;
-        this.precisionContext.ownerPath = owner;
-        try {
-          return this.precisionContext.getPrecision(path);
-        } finally {
-          this.precisionContext.ownerPath = previous;
-        }
-      }
-    }
-
-    const probe = new PrecisionProbe();
-    probe.compile({
-      amount: { value: 1 },
+    const engine = new EavEngine();
+    engine.compile({
+      amount: { value: 0.1 },
+      rootVisible: {
+        value: 'root',
+        visibility: { rule: 'amount + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+      },
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 1, precision: PrecisionMode.Decimal },
+            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            itemVisible: {
+              value: 'item',
+              visibility: { rule: 'amount + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+            },
           },
         },
       },
       taxes: {
         collection: {
           itemSchema: {
-            rate: { value: 0 },
+            rate: { value: 0.1 },
+            taxVisible: {
+              value: 'tax',
+              visibility: { rule: 'rate + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+            },
           },
         },
       },
     });
-    probe.appendItem('items', { amount: 1 });
-    probe.appendItem('taxes', { rate: 1 });
+    engine.appendItem('items', { amount: 0.1 });
+    engine.appendItem('taxes', { rate: 0.1 });
 
-    expect(probe.precisionFor('amount', 'rootRule')).toBeUndefined();
-    expect(probe.precisionFor('amount', 'items[0].total')).toBe(PrecisionMode.Decimal);
-    expect(probe.precisionFor('rate', 'taxes[0].total')).toBeUndefined();
-    probe.destroy();
+    // Root `amount` stays IEEE-754 (0.1 + 0.2 !== 0.3), while `items[0].amount` is Decimal (0.1 + 0.2 === 0.3)
+    expect(engine.isFieldVisible('rootVisible')).toBe(false);
+    expect(engine.isFieldVisible('items[0].itemVisible')).toBe(true);
+    expect(engine.isFieldVisible('taxes[0].taxVisible')).toBe(false);
+    engine.destroy();
   });
 
   it('restores the precision owner after recomputation', () => {
-    class OwnerProbe extends EavEngine {
-      get ownerPath() {
-        return this.precisionContext.ownerPath;
-      }
-    }
-
-    const probe = new OwnerProbe();
-    probe.compile({
+    const engine = new EavEngine();
+    engine.compile({
+      amount: { value: 0.1 },
+      rootSum: { rule: 'amount + 0.2' },
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 1, precision: PrecisionMode.Decimal },
-            total: { rule: 'amount * 2' },
+            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            total: { rule: 'amount + 0.2', precision: PrecisionMode.Decimal },
           },
         },
       },
     });
-    probe.appendItem('items', { amount: 2 });
+    engine.appendItem('items', { amount: 0.1 });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'amount',
+      payload: 0.2,
+      origin: CommandOrigin.User,
+    });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'amount',
+      payload: 0.1,
+      origin: CommandOrigin.User,
+    });
 
-    expect(probe.ownerPath).toBeUndefined();
-    probe.destroy();
+    expect(engine.getBlackboard().get('items[0].total')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('rootSum')).toEqual({ kind: 'value', value: 0.1 + 0.2 });
+    engine.destroy();
   });
 
   it('clears compile listeners on destroy', () => {

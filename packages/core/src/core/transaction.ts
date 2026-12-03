@@ -6,16 +6,267 @@ import {
   TransactionConstant,
   type ResetMode as ResetModeType,
 } from '../constants';
+import type { NestedCollectionRowBackup } from './collection-runtime';
+import type { EngineStateBackup } from './engine-state-io';
 import { EavProtocolError } from './errors';
 import {
   IBlackboard,
   ValueNode,
   ActionCommand,
   ChangeSet,
+  EavField,
   EvalError,
   EngineValue,
   EavSchema,
 } from './model';
+import type { CompiledField } from './visibility-runtime';
+
+export interface RemovedFieldSnapshot {
+  readonly path: string;
+  readonly field: EavField;
+  readonly compiled: CompiledField | undefined;
+}
+
+export type StructuralUndoOp =
+  | {
+      readonly kind: 'fullBackup';
+      readonly backup: EngineStateBackup;
+    }
+  | {
+      readonly kind: 'append';
+      readonly collectionPath: string;
+      readonly concreteIndex: number;
+      readonly addedPaths: string[];
+      readonly prevMaxIndex: number | undefined;
+      readonly prevRowKeySeq: number;
+    }
+  | {
+      readonly kind: 'remove';
+      readonly collectionPath: string;
+      readonly concreteIndex: number;
+      readonly removedEntries: RemovedFieldSnapshot[];
+      readonly removedRowKey: string | undefined;
+      readonly prevMaxIndex: number | undefined;
+      readonly removedNestedRows: NestedCollectionRowBackup[];
+    };
+
+export interface TransactionFrameSavepoint {
+  pendingContextUndo: Map<string, ValueNode | undefined>;
+  pendingDeletedUndo: Map<string, boolean>;
+  structuralUndoOps: StructuralUndoOp[];
+  collectionRowBaseline: Map<string, Map<string, number | undefined>>;
+  initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
+  affectedVisibilityPaths: Set<string>;
+}
+
+export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
+  return {
+    pendingContextUndo: new Map(),
+    pendingDeletedUndo: new Map(),
+    structuralUndoOps: [],
+    collectionRowBaseline: new Map(),
+    initialCollectionRowsBackup: null,
+    affectedVisibilityPaths: new Set(),
+  };
+}
+
+export function mergeChildFrameSavepoint(
+  parent: TransactionFrameSavepoint,
+  child: TransactionFrameSavepoint,
+): void {
+  for (const [key, prev] of child.pendingContextUndo) {
+    if (!parent.pendingContextUndo.has(key)) {
+      parent.pendingContextUndo.set(key, prev);
+    }
+  }
+  for (const [key, wasDeleted] of child.pendingDeletedUndo) {
+    if (!parent.pendingDeletedUndo.has(key)) {
+      parent.pendingDeletedUndo.set(key, wasDeleted);
+    }
+  }
+  for (const op of child.structuralUndoOps) {
+    parent.structuralUndoOps.push(op);
+  }
+  for (const [collectionPath, keys] of child.collectionRowBaseline) {
+    let parentCol = parent.collectionRowBaseline.get(collectionPath);
+    if (!parentCol) {
+      parentCol = new Map<string, number | undefined>();
+      parent.collectionRowBaseline.set(collectionPath, parentCol);
+    }
+    for (const [rowKey, prevIndex] of keys) {
+      if (!parentCol.has(rowKey)) {
+        parentCol.set(rowKey, prevIndex);
+      }
+    }
+  }
+  if (parent.initialCollectionRowsBackup === null && child.initialCollectionRowsBackup !== null) {
+    parent.initialCollectionRowsBackup = child.initialCollectionRowsBackup;
+  }
+  for (const path of child.affectedVisibilityPaths) {
+    parent.affectedVisibilityPaths.add(path);
+  }
+}
+
+export function recordFrameRowBaseline(
+  frame: TransactionFrameSavepoint | undefined,
+  collectionPath: string,
+  rowKey: string,
+  previousIndex: number | undefined,
+): void {
+  if (!frame) return;
+  let baseline = frame.collectionRowBaseline.get(collectionPath);
+  if (!baseline) {
+    baseline = new Map<string, number | undefined>();
+    frame.collectionRowBaseline.set(collectionPath, baseline);
+  }
+  if (!baseline.has(rowKey)) {
+    baseline.set(rowKey, previousIndex);
+  }
+}
+
+/**
+ * Owns per-transaction pending value/deletion overlays and the two-tier savepoint stack for nested
+ * `batch()` and `preview()` frames.
+ */
+export class TransactionFrameManager {
+  private pendingContext: Record<string, ValueNode> = {};
+  private readonly pendingDeletedPaths = new Set<string>();
+  private readonly frames: TransactionFrameSavepoint[] = [];
+
+  clearAll(): void {
+    this.pendingContext = {};
+    this.pendingDeletedPaths.clear();
+    this.frames.length = 0;
+  }
+
+  clearPending(): void {
+    this.pendingContext = {};
+    this.pendingDeletedPaths.clear();
+  }
+
+  pushFrame(): TransactionFrameSavepoint {
+    const frame = createTransactionFrameSavepoint();
+    this.frames.push(frame);
+    return frame;
+  }
+
+  popFrame(): TransactionFrameSavepoint | undefined {
+    return this.frames.pop();
+  }
+
+  currentFrame(): TransactionFrameSavepoint | undefined {
+    return this.frames[this.frames.length - 1];
+  }
+
+  mergeIntoCurrentParent(child: TransactionFrameSavepoint): void {
+    const parent = this.currentFrame();
+    if (parent) {
+      mergeChildFrameSavepoint(parent, child);
+    }
+  }
+
+  readPendingNode(path: string): ValueNode | undefined {
+    return this.pendingContext[path];
+  }
+
+  hasPendingValue(path: string): boolean {
+    return path in this.pendingContext;
+  }
+
+  isPendingDeleted(path: string): boolean {
+    return this.pendingDeletedPaths.has(path);
+  }
+
+  pendingValuePaths(): string[] {
+    return Object.keys(this.pendingContext);
+  }
+
+  stageValue(path: string, node: ValueNode): void {
+    const frame = this.currentFrame();
+    if (frame) {
+      if (!frame.pendingContextUndo.has(path)) {
+        const prev = this.pendingContext[path];
+        frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
+      }
+      if (!frame.pendingDeletedUndo.has(path)) {
+        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
+      }
+    }
+    this.pendingContext[path] = node;
+    this.pendingDeletedPaths.delete(path);
+  }
+
+  stageDeletion(path: string): void {
+    const frame = this.currentFrame();
+    if (frame) {
+      if (!frame.pendingContextUndo.has(path)) {
+        const prev = this.pendingContext[path];
+        frame.pendingContextUndo.set(path, prev ? cloneNode(prev) : undefined);
+      }
+      if (!frame.pendingDeletedUndo.has(path)) {
+        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
+      }
+    }
+    delete this.pendingContext[path];
+    this.pendingDeletedPaths.add(path);
+  }
+
+  markAffectedVisibility(path: string): void {
+    this.currentFrame()?.affectedVisibilityPaths.add(path);
+  }
+
+  pushStructuralUndoOp(op: StructuralUndoOp): void {
+    this.currentFrame()?.structuralUndoOps.push(op);
+  }
+
+  ensureFullBackup(createBackup: () => EngineStateBackup): void {
+    const top = this.currentFrame();
+    if (!top) return;
+    if (top.structuralUndoOps.some((op) => op.kind === 'fullBackup')) return;
+    const snapshot = createBackup();
+    top.structuralUndoOps.push({ kind: 'fullBackup', backup: snapshot });
+    if (top.initialCollectionRowsBackup === null) {
+      top.initialCollectionRowsBackup = snapshot.collectionRows;
+    }
+  }
+
+  recordRowBaseline(
+    collectionPath: string,
+    rowKey: string,
+    previousIndex: number | undefined,
+  ): void {
+    recordFrameRowBaseline(this.currentFrame(), collectionPath, rowKey, previousIndex);
+  }
+
+  rollbackFrame(
+    frame: TransactionFrameSavepoint,
+    isOutermost: boolean,
+    applyStructuralUndoOp: (op: StructuralUndoOp) => void,
+  ): void {
+    for (const [key, prev] of frame.pendingContextUndo) {
+      if (prev === undefined) {
+        delete this.pendingContext[key];
+      } else {
+        this.pendingContext[key] = prev;
+      }
+    }
+    for (const [key, wasDeleted] of frame.pendingDeletedUndo) {
+      if (wasDeleted) {
+        this.pendingDeletedPaths.add(key);
+      } else {
+        this.pendingDeletedPaths.delete(key);
+      }
+    }
+    for (let i = frame.structuralUndoOps.length - 1; i >= 0; i--) {
+      const op = frame.structuralUndoOps[i];
+      if (!op) continue;
+      applyStructuralUndoOp(op);
+    }
+    if (isOutermost) {
+      this.clearPending();
+    }
+  }
+}
 
 export interface ITransactionCoordinator {
   begin(): void;

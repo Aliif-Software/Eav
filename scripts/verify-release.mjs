@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 
 const EXPECTED_ANGULAR_NODE_ENGINE = '>=22.22.3';
 const PACKAGES = ['core', 'angular', 'react'];
@@ -26,6 +27,50 @@ const ANGULAR_LIGHT_ENTRYPOINTS = [
   'dist/schema-transform.mjs',
   'dist/schema-transform.js',
 ];
+const VERSIONED_DOC_FILES = [
+  { relPath: 'README.md', label: 'README.md' },
+  { relPath: 'SECURITY.md', label: 'SECURITY.md' },
+  { relPath: 'CITATION.cff', label: 'CITATION.cff' },
+  { relPath: 'docs/LIMITATIONS.md', label: 'docs/LIMITATIONS.md' },
+];
+const BUNDLE_SIZE_TARGETS = [
+  { label: '@aliifsoftware/eav-core (ESM)', relPath: 'packages/core/dist/index.mjs' },
+  { label: '@aliifsoftware/eav-core (CJS)', relPath: 'packages/core/dist/index.js' },
+  { label: '@aliifsoftware/eav-angular/runtime (ESM)', relPath: 'packages/angular/dist/runtime.mjs' },
+  { label: '@aliifsoftware/eav-react (ESM)', relPath: 'packages/react/dist/index.mjs' },
+];
+
+function formatBytesKb(bytes) {
+  return `${(bytes / 1024).toFixed(2)} kB`;
+}
+
+function verifyDocumentVersions(targetVersion) {
+  for (const { relPath, label } of VERSIONED_DOC_FILES) {
+    const fullPath = path.join(root, relPath);
+    if (!fs.existsSync(fullPath)) {
+      errors.push(`Missing versioned document: ${label}`);
+      continue;
+    }
+    const content = fs.readFileSync(fullPath, 'utf8');
+    if (!content.includes(targetVersion)) {
+      errors.push(`${label}: expected version "${targetVersion}" to match package.json`);
+    }
+    if (!targetVersion.includes('-beta.') && content.includes('0.1.0-beta.')) {
+      errors.push(`${label}: contains stale "0.1.0-beta.*" version reference`);
+    }
+  }
+}
+
+function reportBundleSizes() {
+  console.log('\nPublished bundle sizes:');
+  for (const { label, relPath } of BUNDLE_SIZE_TARGETS) {
+    const fullPath = path.join(root, relPath);
+    if (!fs.existsSync(fullPath)) continue;
+    const raw = fs.readFileSync(fullPath);
+    const gz = zlib.gzipSync(raw, { level: 9 });
+    console.log(`  - ${label}: ${formatBytesKb(raw.length)} (${formatBytesKb(gz.length)} gzipped)`);
+  }
+}
 
 const root = process.cwd();
 const errors = [];
@@ -331,6 +376,7 @@ for (const pkg of PACKAGES) {
 }
 
 await verifyAngularPartialIvyArtifacts(path.join(root, 'packages', 'angular'));
+verifyDocumentVersions(TARGET_VERSION);
 
 // Strict zero-framework boundary check in packages/core/src
 const coreSrcDir = path.join(root, 'packages', 'core', 'src');
@@ -350,5 +396,6 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `All ${PACKAGES.length} packages passed ${TARGET_VERSION} (tag: ${EXPECTED_PUBLISH_TAG}) release hygiene and Angular partial Ivy checks.`,
+  `All ${PACKAGES.length} packages passed ${TARGET_VERSION} (tag: ${EXPECTED_PUBLISH_TAG}) release hygiene, doc version sync, and Angular partial Ivy checks.`,
 );
+reportBundleSizes();

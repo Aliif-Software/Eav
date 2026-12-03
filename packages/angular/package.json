@@ -45,6 +45,8 @@
 		"signals",
 		"signal-forms",
 		"forms",
+		"form-logic",
+		"calculation-engine",
 		"schema-transform",
 		"adapter"
 	],

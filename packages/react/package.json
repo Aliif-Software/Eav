@@ -37,6 +37,8 @@
 		"react",
 		"hooks",
 		"forms",
+		"form-logic",
+		"calculation-engine",
 		"rules-engine"
 	],
 	"author": "Aliif Software (Waanfeetan LLC)",

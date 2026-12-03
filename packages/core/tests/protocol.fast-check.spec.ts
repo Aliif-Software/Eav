@@ -3,13 +3,15 @@ import { describe, expect, it } from 'vitest';
 
 import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
 import { listCollectionIndices } from '../src/core/collection-runtime';
+import { EavEngine } from '../src/core/engine';
 import { EavProtocolError } from '../src/core/errors';
 import { EngineHistory } from '../src/core/history';
+import { type ActionCommand, HiddenValueBehavior } from '../src/core/model';
 import {
   AsyncValidationService,
   type AsyncValidationResponse,
 } from '../src/validation/async-validation';
-import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
+import { EavValidation } from '../src/validation/eav-validation';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -43,7 +45,8 @@ const BASE_SCHEMA = {
 };
 
 function createHarness() {
-  const engine = new EavEngineWithValidation();
+  const engine = new EavEngine();
+  const validation = new EavValidation(engine);
   let forceDerivationCycle = false;
   engine.registerPlugin({
     name: 'protocol-cycle',
@@ -55,7 +58,7 @@ function createHarness() {
   engine.compile(BASE_SCHEMA);
   const history = new EngineHistory(engine);
   history.attach();
-  const asyncService = new AsyncValidationService(engine, { debounceMs: 0 });
+  const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
   const pending: PendingAsyncCheck[] = [];
   let checkSeq = 0;
 
@@ -72,12 +75,13 @@ function createHarness() {
   engine.subscribe(() => {
     emissions += 1;
   });
-  engine.subscribeToValidations(() => {
+  validation.subscribeToValidations(() => {
     validationNotifications += 1;
   });
 
   return {
     engine,
+    validation,
     history,
     asyncService,
     pending,
@@ -92,6 +96,7 @@ function createHarness() {
     },
     destroy() {
       asyncService.destroy();
+      validation.destroy();
       history.detach();
       engine.destroy();
     },
@@ -261,7 +266,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
                 expect(h.validationNotifications).toBeGreaterThan(beforeValidationCount);
               } else {
                 // I4: stale async completion must never taint validation results
-                const allMessages = h.engine
+                const allMessages = h.validation
                   .getValidationResults()
                   .flatMap((r) => r.errors.map((e) => e.message));
                 expect(allMessages).not.toContain(task.tag);
@@ -291,7 +296,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
           }
 
           // I6: getValidationSummary() awaits pending checks and never deadlocks
-          const summaryPromise = h.engine.getValidationSummary();
+          const summaryPromise = h.validation.getValidationSummary();
           while (h.pending.length > 0) {
             const task = h.pending.shift();
             if (!task) break;
@@ -525,7 +530,7 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
       await flushTimersAndMicrotasks();
       expect(h.pending).toHaveLength(1);
 
-      const summaryPromise = h.engine.getValidationSummary();
+      const summaryPromise = h.validation.getValidationSummary();
       if (action === 'undo') h.history.undo();
       else if (action === 'compile') h.engine.compile(BASE_SCHEMA);
       else h.engine.destroy();
@@ -537,14 +542,15 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
   });
 
   it('does not duplicate sync errors when both sync and async rules fail on the same field', async () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({
       name: {
         value: '',
         validations: [{ rule: ValidationRuleName.Required, message: 'Name is required' }],
       },
     });
-    const asyncService = new AsyncValidationService(engine, { debounceMs: 0 });
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
     asyncService.registerAsyncValidator('name', async () => ({
       path: 'name',
       valid: false,
@@ -552,14 +558,220 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
     }));
 
     await asyncService.validateAsync('name', '');
-    const summary = await engine.getValidationSummary();
+    const summary = await validation.getValidationSummary();
     expect(summary.errorsByPath['name']).toEqual(['Name is required', 'Remote rejected']);
-    expect(engine.getFieldSlice('name').validation?.errors.map((e) => e.message)).toEqual([
+    expect(validation.getFieldSlice('name').validation?.errors.map((e) => e.message)).toEqual([
       'Name is required',
       'Remote rejected',
     ]);
 
     asyncService.destroy();
+    validation.destroy();
     engine.destroy();
+  });
+
+  it('maintains exportState -> importState round-trip idempotence across random command sequences', () => {
+    const schema = {
+      a: { value: 0 },
+      b: { value: 0 },
+      flag: { value: true },
+      sum: { rule: 'a + b + SUM(items[*].qty)' },
+      guarded: {
+        value: 10,
+        visibility: { rule: 'flag', onHide: HiddenValueBehavior.Reset },
+      },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+            doubled: { rule: 'qty * 2' },
+          },
+        },
+      },
+    };
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.oneof(
+            fc.record({
+              kind: fc.constant('setNum' as const),
+              field: fc.constantFrom('a', 'b', 'guarded'),
+              value: fc.integer({ min: -10, max: 10 }),
+            }),
+            fc.record({ kind: fc.constant('setFlag' as const), value: fc.boolean() }),
+            fc.record({
+              kind: fc.constant('append' as const),
+              qty: fc.integer({ min: 0, max: 10 }),
+            }),
+            fc.record({
+              kind: fc.constant('remove' as const),
+              idx: fc.integer({ min: 0, max: 5 }),
+            }),
+          ),
+          { minLength: 3, maxLength: 20 },
+        ),
+        (ops) => {
+          const source = new EavEngine();
+          source.compile(schema, { schemaVersion: '1.0.0' });
+          for (const op of ops) {
+            if (op.kind === 'setNum') {
+              source.dispatch({
+                type: CommandType.SetValue,
+                path: op.field,
+                payload: op.value,
+                origin: CommandOrigin.User,
+              });
+            } else if (op.kind === 'setFlag') {
+              source.dispatch({
+                type: CommandType.SetValue,
+                path: 'flag',
+                payload: op.value,
+                origin: CommandOrigin.User,
+              });
+            } else if (op.kind === 'append') {
+              source.appendItem('items', { qty: op.qty });
+            } else {
+              const rows = source.getCollectionRows('items');
+              const row = rows[op.idx % Math.max(1, rows.length)];
+              if (row) source.removeItemByKey('items', row.key);
+            }
+          }
+
+          const exported1 = source.exportState();
+          const replay = new EavEngine();
+          replay.compile(schema, { schemaVersion: '1.0.0' });
+          replay.importState(exported1);
+          const exported2 = replay.exportState();
+
+          expect(exported2).toEqual(exported1);
+          expect(replay.getBlackboard().snapshot()).toEqual(source.getBlackboard().snapshot());
+          expect(replay.getCollectionRows('items')).toEqual(source.getCollectionRows('items'));
+          expect(replay.evaluateVisibility()).toEqual(source.evaluateVisibility());
+
+          source.destroy();
+          replay.destroy();
+        },
+      ),
+      { numRuns: 40 },
+    );
+  });
+
+  it('guarantees preview() never mutates live state and matches subsequent execute() diffs', () => {
+    const schema = {
+      a: { value: 1 },
+      b: { value: 2 },
+      flag: { value: true },
+      sum: { rule: 'a + b + SUM(items[*].qty)' },
+      note: {
+        value: 'hi',
+        visibility: { rule: 'flag', onHide: HiddenValueBehavior.Preserve },
+      },
+      resetField: {
+        value: 5,
+        visibility: { rule: 'flag', onHide: HiddenValueBehavior.Reset },
+      },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+          },
+        },
+      },
+    };
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.oneof(
+            fc.record({
+              kind: fc.constant('setNum' as const),
+              field: fc.constantFrom('a', 'b', 'resetField'),
+              value: fc.integer({ min: -5, max: 5 }),
+            }),
+            fc.record({ kind: fc.constant('setFlag' as const), value: fc.boolean() }),
+            fc.record({
+              kind: fc.constant('append' as const),
+              qty: fc.integer({ min: 1, max: 5 }),
+            }),
+            fc.record({
+              kind: fc.constant('remove' as const),
+              idx: fc.integer({ min: 0, max: 3 }),
+            }),
+          ),
+          { minLength: 1, maxLength: 6 },
+        ),
+        (candidateOps) => {
+          const engine = new EavEngine();
+          engine.compile(schema);
+          engine.appendItem('items', { qty: 3 });
+
+          const history = new EngineHistory(engine);
+          history.attach();
+          let emissions = 0;
+          engine.subscribe(() => {
+            emissions += 1;
+          });
+
+          const beforeSnapshot = engine.getBlackboard().snapshot();
+          const beforeExport = engine.exportState();
+          const beforeVisibility = engine.evaluateVisibility();
+          const beforeRows = engine.getCollectionRows('items');
+          const beforeHistory = history.getSnapshot();
+
+          const commands: ActionCommand[] = [];
+          for (const op of candidateOps) {
+            if (op.kind === 'setNum') {
+              commands.push({
+                type: CommandType.SetValue,
+                path: op.field,
+                payload: op.value,
+                origin: CommandOrigin.User,
+              });
+            } else if (op.kind === 'setFlag') {
+              commands.push({
+                type: CommandType.SetValue,
+                path: 'flag',
+                payload: op.value,
+                origin: CommandOrigin.User,
+              });
+            } else if (op.kind === 'append') {
+              commands.push({
+                type: CommandType.AppendItem,
+                path: 'items',
+                payload: { qty: op.qty },
+                origin: CommandOrigin.User,
+              });
+            } else {
+              commands.push({
+                type: CommandType.RemoveItem,
+                path: 'items',
+                index: op.idx,
+                origin: CommandOrigin.User,
+              });
+            }
+          }
+
+          const previewCs = engine.preview(commands);
+
+          expect(emissions).toBe(0);
+          expect(engine.getBlackboard().snapshot()).toEqual(beforeSnapshot);
+          expect(engine.exportState()).toEqual(beforeExport);
+          expect(engine.evaluateVisibility()).toEqual(beforeVisibility);
+          expect(engine.getCollectionRows('items')).toEqual(beforeRows);
+          expect(history.getSnapshot()).toEqual(beforeHistory);
+
+          const actualCs = engine.execute(commands);
+          expect(actualCs.changes).toEqual(previewCs.changes);
+          expect(actualCs.errors).toEqual(previewCs.errors);
+          expect(actualCs.deletedPaths).toEqual(previewCs.deletedPaths);
+          expect(actualCs.visibilityChanges).toEqual(previewCs.visibilityChanges);
+
+          history.detach();
+          engine.destroy();
+        },
+      ),
+      { numRuns: 40 },
+    );
   });
 });

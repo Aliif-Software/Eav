@@ -1,9 +1,6 @@
 import { CommandType, EngineLimit, ErrorCode, EvalPhase, TimeZone } from '../constants';
-import {
-  DependencyGraph,
-  extractDependencies,
-  wildcardPatternToRegex,
-} from '../graph/dependency-graph';
+import { DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import type { ASTNode } from '../parser/ast';
 import { Evaluator } from '../parser/evaluator';
 import { Parser } from '../parser/parser';
 import { PrecisionPolicy, ScaledBigIntDecimalAdapter } from '../precision';
@@ -15,11 +12,24 @@ import {
 } from '../schema';
 import { InMemoryBlackboard } from './blackboard';
 import {
+  CollectionRowRegistry,
+  collectCollectionWildcardKeys,
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
-  listCollectionIndices,
 } from './collection-runtime';
-import { exportEngineState, importEngineState } from './engine-state-io';
+import {
+  ENGINE_INTERNAL_HOST,
+  type EngineInternalHost,
+  type EngineLifecycleObserver,
+  type EngineWithInternalHost,
+} from './engine-internal';
+import {
+  type EngineStateBackup,
+  createEngineStateBackup,
+  exportEngineState,
+  importEngineState,
+  restoreEngineStateBackup,
+} from './engine-state-io';
 import { EavProtocolError } from './errors';
 import {
   IEavEngine,
@@ -37,7 +47,6 @@ import {
   EvalRuntimeContext,
   EvalError,
   EvaluationTraceEvent,
-  PatchMetadataCommand,
   EngineValue,
   AppendItemCommand,
   RemoveItemCommand,
@@ -46,7 +55,6 @@ import {
   FunctionRegistrationOptions,
   FieldExplanation,
   ExportedEngineState,
-  HiddenValueBehavior,
   IBlackboard,
   PrecisionMode,
 } from './model';
@@ -54,32 +62,41 @@ import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
 import {
   canonicalizeItemDependencies,
-  canonicalizeSingleDependency,
-  cloneCompiledField as cloneCompiledFieldHelper,
-  cloneField as cloneFieldHelper,
-  cloneSchema as cloneSchemaHelper,
-  cloneValueNode as cloneValueNodeHelper,
+  cloneCompiledField,
+  cloneField,
+  cloneSchema,
+  cloneValueNode,
   createReadOnlyBlackboardView,
-  resolveDependencyInSchema as resolveDependencyHelper,
+  resolveDependencyInSchema,
   validatePatchMetadataCommand,
   validateSchemaDefinition,
 } from './schema-validator';
 import { buildFieldExplanation } from './state-io';
-import { TransactionCoordinator, cloneValue, nodeEquals, valuesEqual } from './transaction';
+import {
+  type RemovedFieldSnapshot,
+  type StructuralUndoOp,
+  TransactionCoordinator,
+  TransactionFrameManager,
+  type TransactionFrameSavepoint,
+  cloneValue,
+  nodeEquals,
+  valuesEqual,
+} from './transaction';
 import {
   type CompiledField,
-  bindRowIndexAliases,
-  buildEvaluationContextForPath,
+  VisibilityStateStore,
+  buildScopedEvaluationContextForPath,
   evaluateFieldVisibility,
   type VisibilityEvaluatorResolver,
 } from './visibility-runtime';
 
-export type { CompiledField };
+export type { CompiledField, EngineStateBackup };
 
 export interface EngineOptions {
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
+  readonly defaultPrecision?: PrecisionMode;
   readonly clock?: () => number;
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
@@ -95,103 +112,44 @@ interface ActiveTransactionTrace {
   readonly visibilityErrors: EvalError[];
 }
 
-export interface EngineStateBackup {
-  schema: EavSchema;
-  compiledFields: Map<string, CompiledField>;
-  dependencyGraph: DependencyGraph;
-  collectionRows: Map<string, Map<string, number>>;
-  collectionMaxIndex: Map<string, number>;
-  rowKeySeq: number;
-  omitVisibilityPaths: Set<string>;
-  resetVisibilityPaths: Set<string>;
-  wildcardConcretePaths: Map<string, Set<string>>;
-}
-
-interface RemovedFieldSnapshot {
-  readonly path: string;
-  readonly field: EavField;
-  readonly compiled: CompiledField | undefined;
-}
-
-type StructuralUndoOp =
-  | {
-      readonly kind: 'append';
-      readonly collectionPath: string;
-      readonly concreteIndex: number;
-      readonly addedPaths: readonly string[];
-      readonly prevRowKeySeq: number;
-      readonly prevMaxIndex: number | undefined;
-    }
-  | {
-      readonly kind: 'remove';
-      readonly collectionPath: string;
-      readonly concreteIndex: number;
-      readonly removedEntries: readonly RemovedFieldSnapshot[];
-      readonly removedRowKey: string | undefined;
-      readonly prevMaxIndex: number | undefined;
-      readonly removedNestedRows: ReadonlyArray<{
-        readonly path: string;
-        readonly rows: Map<string, number>;
-        readonly maxIndex: number | undefined;
-      }>;
-    }
-  | {
-      readonly kind: 'fullBackup';
-      readonly backup: EngineStateBackup;
-    };
-
-interface TransactionFrameSavepoint {
-  pendingContextUndo: Map<string, ValueNode | undefined>;
-  pendingDeletedUndo: Map<string, boolean>;
-  structuralUndoOps: StructuralUndoOp[];
-  collectionRowBaseline: Map<string, Map<string, number | undefined>>;
-  initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
-  affectedVisibilityPaths: Set<string>;
-}
-
-export class EavEngine implements IEavEngine, IExecutionEngine {
-  protected blackboard: IBlackboard;
-  protected transactionCoordinator: TransactionCoordinator;
-  protected functionRegistry: IFunctionRegistry;
-  protected schema: EavSchema = {};
-  protected schemaVersion: string | undefined = undefined;
-  protected compiled = false;
-  protected listeners: Set<(cs: ChangeSet) => void> = new Set();
+export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithInternalHost {
+  private blackboard: IBlackboard;
+  private transactionCoordinator: TransactionCoordinator;
+  private functionRegistry: IFunctionRegistry;
+  private schema: EavSchema = {};
+  private schemaVersion: string | undefined = undefined;
+  private compiled = false;
+  private listeners: Set<(cs: ChangeSet) => void> = new Set();
   private compileListeners: Set<() => void> = new Set();
-  protected plugins: EavPlugin[] = [];
+  private readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
+  readonly [ENGINE_INTERNAL_HOST]: EngineInternalHost;
+  private plugins: EavPlugin[] = [];
   private readonlyView: ReadonlyEngineView | null = null;
 
-  protected parser: Parser;
-  protected evaluator: Evaluator;
-  protected dependencyGraph: DependencyGraph;
-  protected compiledFields: Map<string, CompiledField> = new Map();
-  protected decimalEvaluator: Evaluator | null = null;
+  private parser: Parser;
+  private evaluator: Evaluator;
+  private dependencyGraph: DependencyGraph;
+  private compiledFields: Map<string, CompiledField> = new Map();
+  private decimalEvaluator: Evaluator | null = null;
 
-  protected pendingContext: Record<string, ValueNode> = {};
-  protected pendingDeletedPaths = new Set<string>();
-  protected omitVisibilityPaths = new Set<string>();
-  protected resetVisibilityPaths = new Set<string>();
-  protected wildcardConcretePaths = new Map<string, Set<string>>();
-  private visibilityCache = new Map<string, boolean>();
-  private txVisibilityCache: Map<string, boolean> | null = null;
-  private readonly frameSavepoints: TransactionFrameSavepoint[] = [];
+  private wildcardConcretePaths = new Map<string, Set<string>>();
+  private readonly visibilityStore = new VisibilityStateStore();
+  private readonly rowRegistry = new CollectionRowRegistry();
+  private readonly frameManager = new TransactionFrameManager();
   private emitting = false;
-  private collectionRows = new Map<string, Map<string, number>>();
-  private collectionMaxIndex = new Map<string, number>();
-  private readonly collectionRowsCache = new Map<string, readonly CollectionRowEntry[]>();
-  private rowKeySeq = 0;
   private readonly queuedCommands: ActionCommand[] = [];
   private drainingQueue = false;
   private queuedDispatchCount = 0;
   private readonly maxQueuedDispatchDepth: number;
   private readonly maxDerivationPasses: number;
   private readonly maxHiddenResetPasses: number;
+  private readonly defaultPrecision: PrecisionMode | undefined;
   private readonly clockFn: () => number;
   private readonly idGeneratorFn: (() => string) | undefined;
   private readonly onTraceFn: ((event: EvaluationTraceEvent) => void) | undefined;
   private activeTrace: ActiveTransactionTrace | null = null;
-  protected readonly evalRuntime: EvalRuntimeContext;
-  protected readonly precisionContext = {
+  private readonly evalRuntime: EvalRuntimeContext;
+  private readonly precisionContext = {
     policy: new PrecisionPolicy(true),
     ownerPath: undefined as string | undefined,
     getPrecision: (path: string) => {
@@ -199,10 +157,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       const itemMatch = owner?.match(/^(.*\[\d+\])\./);
       if (itemMatch) {
         const local = this.compiledFields.get(`${itemMatch[1]}.${path}`);
-        if (local) return local.field.precision;
+        if (local) return this.resolveFieldPrecision(local.field);
       }
       const direct = this.compiledFields.get(path);
-      if (direct) return direct.field.precision;
+      if (direct) return this.resolveFieldPrecision(direct.field);
       return undefined;
     },
   };
@@ -225,6 +183,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     this.maxDerivationPasses = derivationPasses;
     this.maxHiddenResetPasses = hiddenResetPasses;
+    this.defaultPrecision = options.defaultPrecision;
     this.clockFn = options.clock ?? (() => Date.now());
     this.idGeneratorFn = options.idGenerator;
     this.onTraceFn = options.onTrace;
@@ -248,6 +207,18 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     );
     this.dependencyGraph = new DependencyGraph();
     this.transactionCoordinator.setSchemaProvider(() => this.schema);
+    this[ENGINE_INTERNAL_HOST] = {
+      attachLifecycleObserver: (observer) => {
+        this.lifecycleObservers.add(observer);
+        return () => {
+          this.lifecycleObservers.delete(observer);
+        };
+      },
+      parseExpression: (expression) => this.parser.parse(expression),
+      evaluateFieldExpression: (path, ast, rawDependencies, valueOverride) =>
+        this.evaluateFieldExpression(path, ast, rawDependencies, valueOverride),
+      getRawBlackboardNode: (path) => this.blackboard.get(path),
+    };
   }
 
   registerFunction(
@@ -286,8 +257,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.schemaVersion = options?.schemaVersion;
     }
 
-    this.validateSchema(schema);
-    this.schema = this.cloneSchema(schema);
+    validateSchemaDefinition(schema, this.parser, resolveDependencyInSchema);
+    this.schema = cloneSchema(schema);
 
     for (const [path, field] of Object.entries(this.schema)) {
       this.compileField(path, field);
@@ -308,9 +279,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.initializePrecision();
     this.initializeComputedValues();
     this.compiled = true;
-    this.reconcileAllCollectionRowKeys();
+    this.rowRegistry.reconcileAll(this.schema);
     this.applyCompileHiddenResets();
-    this.initializeVisibilityCache();
+    this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
+      this.evaluateFieldVisibilityLive(path),
+    );
+
+    for (const observer of Array.from(this.lifecycleObservers)) {
+      observer.onCompile?.(this.schema);
+    }
 
     for (const plugin of this.plugins) {
       if (this.readonlyView && plugin.onCompile) {
@@ -383,20 +360,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       );
     }
 
-    const frame: TransactionFrameSavepoint = {
-      pendingContextUndo: new Map(),
-      pendingDeletedUndo: new Map(),
-      structuralUndoOps: [],
-      collectionRowBaseline: new Map(),
-      initialCollectionRowsBackup: null,
-      affectedVisibilityPaths: new Set(),
-    };
-    const savedRowKeySeq = this.rowKeySeq;
-    this.frameSavepoints.push(frame);
+    const frame = this.frameManager.pushFrame();
+    const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     this.transactionCoordinator.beginPreview();
-    this.pendingContext = {};
-    this.pendingDeletedPaths.clear();
-    this.txVisibilityCache = new Map();
+    this.frameManager.clearPending();
+    this.visibilityStore.beginTransaction();
 
     try {
       for (const command of commands) {
@@ -404,9 +372,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
       this.applyHiddenResets();
       const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
-      changeSet.visibilityChanges = this.computeVisibilityChanges(
+      changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
         frame.affectedVisibilityPaths,
         this.transactionCoordinator.getDeletedPaths(),
+        this.schema,
+        this.compiledFields,
+        (path) => this.evaluateFieldVisibilityLive(path),
         false,
       );
       return changeSet;
@@ -414,29 +385,20 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       if (this.transactionCoordinator.isActive()) {
         this.transactionCoordinator.rollback();
       }
-      this.frameSavepoints.pop();
+      this.frameManager.popFrame();
       this.rollbackFrameSavepoint(frame, true);
-      this.rowKeySeq = savedRowKeySeq;
+      this.rowRegistry.setRowKeySeq(savedRowKeySeq);
     }
   }
 
   private runTransaction(work: () => void): ChangeSet {
     const isOutermost = !this.transactionCoordinator.isActive();
-    const frame: TransactionFrameSavepoint = {
-      pendingContextUndo: new Map(),
-      pendingDeletedUndo: new Map(),
-      structuralUndoOps: [],
-      collectionRowBaseline: new Map(),
-      initialCollectionRowsBackup: null,
-      affectedVisibilityPaths: new Set(),
-    };
-    this.frameSavepoints.push(frame);
+    const frame = this.frameManager.pushFrame();
 
     if (isOutermost) {
       this.transactionCoordinator.begin();
-      this.pendingContext = {};
-      this.pendingDeletedPaths.clear();
-      this.txVisibilityCache = new Map();
+      this.frameManager.clearPending();
+      this.visibilityStore.beginTransaction();
       if (this.onTraceFn !== undefined) {
         this.activeTrace = {
           startMs: performance.now(),
@@ -455,63 +417,29 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       work();
       if (isOutermost) this.applyHiddenResets();
       const changeSet = this.transactionCoordinator.commit();
-      this.frameSavepoints.pop();
+      this.frameManager.popFrame();
 
       if (!isOutermost) {
-        const parent = this.frameSavepoints[this.frameSavepoints.length - 1];
-        if (parent) {
-          for (const [key, prev] of frame.pendingContextUndo) {
-            if (!parent.pendingContextUndo.has(key)) {
-              parent.pendingContextUndo.set(key, prev);
-            }
-          }
-          for (const [key, wasDeleted] of frame.pendingDeletedUndo) {
-            if (!parent.pendingDeletedUndo.has(key)) {
-              parent.pendingDeletedUndo.set(key, wasDeleted);
-            }
-          }
-          for (const op of frame.structuralUndoOps) {
-            parent.structuralUndoOps.push(op);
-          }
-          for (const [collectionPath, keys] of frame.collectionRowBaseline) {
-            let parentCol = parent.collectionRowBaseline.get(collectionPath);
-            if (!parentCol) {
-              parentCol = new Map<string, number | undefined>();
-              parent.collectionRowBaseline.set(collectionPath, parentCol);
-            }
-            for (const [rowKey, prevIndex] of keys) {
-              if (!parentCol.has(rowKey)) {
-                parentCol.set(rowKey, prevIndex);
-              }
-            }
-          }
-          if (
-            parent.initialCollectionRowsBackup === null &&
-            frame.initialCollectionRowsBackup !== null
-          ) {
-            parent.initialCollectionRowsBackup = frame.initialCollectionRowsBackup;
-          }
-          for (const path of frame.affectedVisibilityPaths) {
-            parent.affectedVisibilityPaths.add(path);
-          }
-        }
+        this.frameManager.mergeIntoCurrentParent(frame);
         return changeSet;
       }
 
-      this.pendingContext = {};
-      this.pendingDeletedPaths.clear();
-      changeSet.visibilityChanges = this.computeVisibilityChanges(
+      this.frameManager.clearPending();
+      changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
         frame.affectedVisibilityPaths,
         new Set(changeSet.deletedPaths),
+        this.schema,
+        this.compiledFields,
+        (path) => this.evaluateFieldVisibilityLive(path),
         true,
       );
-      this.txVisibilityCache = null;
+      this.visibilityStore.endTransaction();
       const completedTrace = this.activeTrace;
       this.activeTrace = null;
       const collectionRowsChanged =
-        this.hasCollectionRowDeltasChanged(frame.collectionRowBaseline) ||
+        this.rowRegistry.hasDeltasChanged(frame.collectionRowBaseline) ||
         (frame.initialCollectionRowsBackup !== null &&
-          this.hasCollectionRowsChanged(frame.initialCollectionRowsBackup));
+          this.rowRegistry.hasSnapshotChanged(frame.initialCollectionRowsBackup));
       const hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
@@ -542,7 +470,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       if (this.transactionCoordinator.isActive()) {
         this.transactionCoordinator.rollback();
       }
-      this.frameSavepoints.pop();
+      this.frameManager.popFrame();
       this.rollbackFrameSavepoint(frame, isOutermost);
       if (isOutermost) {
         this.activeTrace = null;
@@ -552,31 +480,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
-    for (const [key, prev] of frame.pendingContextUndo) {
-      if (prev === undefined) {
-        delete this.pendingContext[key];
-      } else {
-        this.pendingContext[key] = prev;
-      }
-    }
-    for (const [key, wasDeleted] of frame.pendingDeletedUndo) {
-      if (wasDeleted) {
-        this.pendingDeletedPaths.add(key);
-      } else {
-        this.pendingDeletedPaths.delete(key);
-      }
-    }
-    for (let i = frame.structuralUndoOps.length - 1; i >= 0; i--) {
-      const op = frame.structuralUndoOps[i];
-      if (!op) continue;
-      this.applyStructuralUndoOp(op);
-    }
+    this.frameManager.rollbackFrame(frame, isOutermost, (op) => this.applyStructuralUndoOp(op));
     if (isOutermost) {
-      this.pendingContext = {};
-      this.pendingDeletedPaths.clear();
-      this.txVisibilityCache = null;
+      this.visibilityStore.endTransaction();
     } else {
-      this.txVisibilityCache?.clear();
+      this.visibilityStore.clearTxCache();
     }
   }
 
@@ -593,158 +501,72 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         this.dependencyGraph.removeWildcardEdge(wildcardPath, path);
         this.compiledFields.delete(path);
         delete this.schema[path];
-        this.omitVisibilityPaths.delete(path);
-        this.resetVisibilityPaths.delete(path);
+        this.visibilityStore.deletePathIndexes(path);
         this.unregisterWildcardConcretePath(path);
-        this.onUndoRemoveField(path);
-      }
-      const rows = this.collectionRows.get(op.collectionPath);
-      if (rows) {
-        for (const [key, existingIndex] of rows.entries()) {
-          if (existingIndex === op.concreteIndex) {
-            rows.delete(key);
-            break;
-          }
-        }
-        if (rows.size === 0) {
-          this.collectionRows.delete(op.collectionPath);
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          observer.onFieldRemoved?.(path);
         }
       }
-      if (op.prevMaxIndex === undefined) {
-        this.collectionMaxIndex.delete(op.collectionPath);
-      } else {
-        this.collectionMaxIndex.set(op.collectionPath, op.prevMaxIndex);
-      }
-      this.collectionRowsCache.delete(op.collectionPath);
-      this.rowKeySeq = op.prevRowKeySeq;
+      this.rowRegistry.undoAppendRow(
+        op.collectionPath,
+        op.concreteIndex,
+        op.prevMaxIndex,
+        op.prevRowKeySeq,
+      );
       return;
     }
 
     // op.kind === 'remove'
     for (const entry of op.removedEntries) {
-      this.schema[entry.path] = this.cloneField(entry.field);
+      this.schema[entry.path] = cloneField(entry.field);
       if (entry.compiled) {
-        const cloned = this.cloneCompiledField(entry.compiled);
+        const cloned = cloneCompiledField(entry.compiled);
         this.compiledFields.set(entry.path, cloned);
         if (cloned.dependencies.length > 0) {
           this.dependencyGraph.register(entry.path, cloned.dependencies);
         }
-        this.updateVisibilityIndexes(entry.path, cloned);
+        this.visibilityStore.updateIndexes(entry.path, cloned);
       }
       const wildcardPath = entry.path.replace(/\[\d+\]/g, '[*]');
       this.dependencyGraph.addWildcardEdge(wildcardPath, entry.path);
       this.registerWildcardConcretePath(entry.path);
-      this.onUndoRestoreField(entry.path, entry.field);
-    }
-
-    if (op.removedRowKey !== undefined) {
-      let rows = this.collectionRows.get(op.collectionPath);
-      if (!rows) {
-        rows = new Map<string, number>();
-        this.collectionRows.set(op.collectionPath, rows);
-      }
-      rows.set(op.removedRowKey, op.concreteIndex);
-    }
-    if (op.prevMaxIndex === undefined) {
-      this.collectionMaxIndex.delete(op.collectionPath);
-    } else {
-      this.collectionMaxIndex.set(op.collectionPath, op.prevMaxIndex);
-    }
-    this.collectionRowsCache.delete(op.collectionPath);
-
-    for (const nested of op.removedNestedRows) {
-      this.collectionRows.set(nested.path, new Map(nested.rows));
-      if (nested.maxIndex !== undefined) {
-        this.collectionMaxIndex.set(nested.path, nested.maxIndex);
-      }
-      this.collectionRowsCache.delete(nested.path);
-    }
-  }
-
-  protected onUndoRemoveField(_path: string): void {}
-
-  protected onUndoRestoreField(_path: string, _field: EavField): void {}
-
-  protected ensureStructuralBackup(): void {
-    const top = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (!top) return;
-    const hasFullBackup = top.structuralUndoOps.some((op) => op.kind === 'fullBackup');
-    if (hasFullBackup) return;
-    const snapshot = this.createStateBackup();
-    top.structuralUndoOps.push({ kind: 'fullBackup', backup: snapshot });
-    if (top.initialCollectionRowsBackup === null) {
-      top.initialCollectionRowsBackup = snapshot.collectionRows;
-    }
-  }
-
-  private pushStructuralUndoOp(op: StructuralUndoOp): void {
-    const top = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (!top) return;
-    top.structuralUndoOps.push(op);
-  }
-
-  private recordCollectionRowBaseline(
-    collectionPath: string,
-    rowKey: string,
-    previousIndex: number | undefined,
-  ): void {
-    const top = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (!top) return;
-    let baseline = top.collectionRowBaseline.get(collectionPath);
-    if (!baseline) {
-      baseline = new Map<string, number | undefined>();
-      top.collectionRowBaseline.set(collectionPath, baseline);
-    }
-    if (!baseline.has(rowKey)) {
-      baseline.set(rowKey, previousIndex);
-    }
-  }
-
-  protected stagePendingValue(path: string, node: ValueNode): void {
-    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (frame) {
-      if (!frame.pendingContextUndo.has(path)) {
-        const prev = this.pendingContext[path];
-        frame.pendingContextUndo.set(path, prev ? this.cloneValueNode(prev) : undefined);
-      }
-      if (!frame.pendingDeletedUndo.has(path)) {
-        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        observer.onFieldCompiled?.(entry.path, entry.field);
       }
     }
-    this.pendingContext[path] = node;
-    this.pendingDeletedPaths.delete(path);
+
+    this.rowRegistry.undoRemoveRow(
+      op.collectionPath,
+      op.concreteIndex,
+      op.removedRowKey,
+      op.prevMaxIndex,
+      op.removedNestedRows,
+    );
+  }
+
+  private ensureStructuralBackup(): void {
+    this.frameManager.ensureFullBackup(() => this.createStateBackup());
+  }
+
+  private stagePendingValue(path: string, node: ValueNode): void {
+    this.frameManager.stageValue(path, node);
     this.invalidateTxVisibilityCacheFor(path);
   }
 
-  protected stagePendingDeletion(path: string): void {
-    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (frame) {
-      if (!frame.pendingContextUndo.has(path)) {
-        const prev = this.pendingContext[path];
-        frame.pendingContextUndo.set(path, prev ? this.cloneValueNode(prev) : undefined);
-      }
-      if (!frame.pendingDeletedUndo.has(path)) {
-        frame.pendingDeletedUndo.set(path, this.pendingDeletedPaths.has(path));
-      }
-    }
-    delete this.pendingContext[path];
-    this.pendingDeletedPaths.add(path);
+  private stagePendingDeletion(path: string): void {
+    this.frameManager.stageDeletion(path);
     this.invalidateTxVisibilityCacheFor(path);
   }
 
   private markAffectedVisibility(path: string): void {
-    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
-    if (frame) {
-      frame.affectedVisibilityPaths.add(path);
-    }
+    this.frameManager.markAffectedVisibility(path);
   }
 
   private invalidateTxVisibilityCacheFor(changedPath: string): void {
-    if (!this.txVisibilityCache || this.txVisibilityCache.size === 0) return;
-    this.txVisibilityCache.delete(changedPath);
-    for (const dependent of this.dependencyGraph.getDependents(changedPath)) {
-      this.txVisibilityCache.delete(dependent);
-    }
+    this.visibilityStore.invalidateTxFor(
+      changedPath,
+      this.dependencyGraph.getDependents(changedPath),
+    );
   }
 
   private applyWithDerivations(command: ActionCommand, depth: number = 0): void {
@@ -789,9 +611,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
           return checkCompiled();
         },
         getValue: (path: string) => {
-          if (this.pendingDeletedPaths.has(path)) return undefined;
-          const node = this.pendingContext[path] ?? this.blackboard.get(path);
-          return node ? this.cloneValueNode(node) : undefined;
+          const node = this.readRawNode(path);
+          return node ? cloneValueNode(node) : undefined;
         },
         isFieldVisible: (path: string) => this.isFieldVisible(path),
         explain: (path: string) => this.explain(path),
@@ -802,6 +623,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   destroy(): void {
+    for (const observer of Array.from(this.lifecycleObservers)) {
+      observer.onDestroy?.();
+    }
+    this.lifecycleObservers.clear();
     for (const plugin of this.plugins) {
       plugin.onDestroy();
     }
@@ -819,24 +644,17 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.clearState();
   }
 
-  protected clearState(): void {
+  private clearState(): void {
     for (const path of Object.keys(this.blackboard.snapshot())) {
       this.blackboard.delete(path);
     }
     this.compiledFields.clear();
+    this.decimalEvaluator = null;
     this.dependencyGraph = new DependencyGraph();
-    this.pendingContext = {};
-    this.pendingDeletedPaths.clear();
-    this.omitVisibilityPaths.clear();
-    this.resetVisibilityPaths.clear();
+    this.frameManager.clearAll();
     this.wildcardConcretePaths.clear();
-    this.visibilityCache.clear();
-    this.txVisibilityCache = null;
-    this.frameSavepoints.length = 0;
-    this.collectionRows.clear();
-    this.collectionMaxIndex.clear();
-    this.collectionRowsCache.clear();
-    this.rowKeySeq = 0;
+    this.visibilityStore.clear();
+    this.rowRegistry.clear();
   }
 
   private registerWildcardConcretePath(path: string): void {
@@ -863,19 +681,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private updateVisibilityIndexes(path: string, compiled: CompiledField | undefined): void {
-    this.omitVisibilityPaths.delete(path);
-    this.resetVisibilityPaths.delete(path);
-    if (!compiled?.visibilityAST?.ok) return;
-    const onHide = compiled.field.visibility?.onHide;
-    if (onHide === HiddenValueBehavior.Omit) {
-      this.omitVisibilityPaths.add(path);
-    } else if (onHide === HiddenValueBehavior.Reset) {
-      this.resetVisibilityPaths.add(path);
-    }
-  }
-
-  protected compileField(path: string, field: EavField, initializeValue: boolean = true): void {
+  private compileField(path: string, field: EavField, initializeValue: boolean = true): void {
     const compiled: CompiledField = {
       path,
       field,
@@ -923,7 +729,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
 
     this.compiledFields.set(path, compiled);
-    this.updateVisibilityIndexes(path, compiled);
+    if (this.resolveFieldPrecision(field) === PrecisionMode.Decimal) {
+      this.ensureDecimalEvaluator();
+    }
+    this.visibilityStore.updateIndexes(path, compiled);
     this.registerWildcardConcretePath(path);
 
     if (initializeValue && field.value !== undefined) {
@@ -935,23 +744,27 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         this.blackboard.set(path, node);
       }
     }
+
+    if (this.compiled) {
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        observer.onFieldCompiled?.(path, field);
+      }
+    }
   }
 
-  protected recompileField(path: string, field: EavField): void {
+  private recompileField(path: string, field: EavField): void {
     this.dependencyGraph.unregister(path);
     this.compiledFields.delete(path);
-    this.updateVisibilityIndexes(path, undefined);
+    this.visibilityStore.updateIndexes(path, undefined);
     this.compileField(path, field, false);
-    this.txVisibilityCache?.clear();
+    this.visibilityStore.clearTxCache();
     if (field.rule && this.compiledFields.get(path)?.ruleAST?.ok) {
       this.recomputeField(path);
     }
   }
 
-  protected initializeComputedValues(): void {
-    const previousCache = this.txVisibilityCache;
-    this.txVisibilityCache = new Map();
-    try {
+  private initializeComputedValues(): void {
+    this.visibilityStore.withTemporaryTxCache(() => {
       const paths = Array.from(this.compiledFields.values())
         .filter((f) => f.ruleAST?.ok)
         .map((f) => f.path);
@@ -960,32 +773,43 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
           this.recomputeField(path);
         }
       }
-    } finally {
-      this.txVisibilityCache = previousCache;
-    }
+    });
   }
 
-  protected canonicalizeDependencies(path: string, dependencies: string[]): string[] {
+  private canonicalizeDependencies(path: string, dependencies: string[]): string[] {
     return canonicalizeItemDependencies(path, dependencies, this.schema);
   }
 
-  protected initializePrecision(): void {
-    const hasDecimal = Array.from(this.compiledFields.values()).some(
-      (f) => f.field.precision === PrecisionMode.Decimal,
-    );
-    if (hasDecimal) {
+  private resolveFieldPrecision(field: EavField | undefined): PrecisionMode | undefined {
+    return field?.precision ?? this.defaultPrecision;
+  }
+
+  private ensureDecimalEvaluator(): Evaluator {
+    if (!this.decimalEvaluator) {
       this.decimalEvaluator = new Evaluator(
         this.functionRegistry,
         new ScaledBigIntDecimalAdapter(),
         this.precisionContext,
         this.evalRuntime,
       );
+    }
+    return this.decimalEvaluator;
+  }
+
+  private initializePrecision(): void {
+    const hasDecimal =
+      this.defaultPrecision === PrecisionMode.Decimal ||
+      Array.from(this.compiledFields.values()).some(
+        (f) => this.resolveFieldPrecision(f.field) === PrecisionMode.Decimal,
+      );
+    if (hasDecimal) {
+      this.ensureDecimalEvaluator();
     } else {
       this.decimalEvaluator = null;
     }
   }
 
-  protected applyCommandWithRecomputation(command: ActionCommand): void {
+  private applyCommandWithRecomputation(command: ActionCommand): void {
     if (command.type === CommandType.SetValue) {
       if (this.isNoOpSetValue(command)) {
         if (this.activeTrace !== null) {
@@ -999,7 +823,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
       this.stagePendingValue(command.path, { kind: 'value', value: cloneValue(command.payload) });
       this.transactionCoordinator.applyCommand(command);
-      if (this.resetVisibilityPaths.has(command.path)) {
+      if (this.visibilityStore.isResetPath(command.path)) {
         this.markAffectedVisibility(command.path);
       }
       this.recomputeDependents(command.path);
@@ -1068,7 +892,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         if (this.activeTrace !== null) {
           this.activeTrace.triggeredPaths.add(path);
         }
-        if (this.resetVisibilityPaths.has(path)) {
+        if (this.visibilityStore.isResetPath(path)) {
           this.markAffectedVisibility(path);
         }
         this.recomputeDependents(path);
@@ -1082,7 +906,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  protected recomputeCollectionDependents(
+  private recomputeCollectionDependents(
     collectionPath: string,
     touchedPaths?: readonly string[],
   ): void {
@@ -1096,7 +920,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
 
     const normalizedRoot = collectionPath.replace(/\[\d+\]/g, '[*]');
-    const wildcardKeys = this.collectCollectionWildcardKeys(collectionPath, normalizedRoot);
+    const wildcardKeys = collectCollectionWildcardKeys(this.schema, collectionPath, normalizedRoot);
     for (const wildcardKey of wildcardKeys) {
       for (const dependent of this.dependencyGraph.getDependents(wildcardKey)) {
         affected.add(dependent);
@@ -1123,40 +947,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  private collectCollectionWildcardKeys(collectionPath: string, normalizedRoot: string): string[] {
-    const keys: string[] = [`${normalizedRoot}[*]`];
-    if (collectionPath !== normalizedRoot) {
-      keys.push(`${collectionPath}[*]`);
-    }
-    const collectionField = this.schema[collectionPath];
-    const itemSchema = collectionField?.collection?.itemSchema;
-    if (!itemSchema) return keys;
-
-    const visit = (prefix: string, fields: Record<string, EavField>): void => {
-      for (const [name, field] of Object.entries(fields)) {
-        const wildcardPath = `${prefix}.${name}`;
-        keys.push(wildcardPath);
-        if (field.collection?.itemSchema) {
-          keys.push(`${wildcardPath}[*]`);
-          visit(`${wildcardPath}[*]`, field.collection.itemSchema);
-        }
-      }
-    };
-
-    visit(`${normalizedRoot}[*]`, itemSchema);
-    if (collectionPath !== normalizedRoot) {
-      visit(`${collectionPath}[*]`, itemSchema);
-    }
-    return keys;
-  }
-
   private readRawNode(path: string): ValueNode | undefined {
-    if (this.pendingDeletedPaths.has(path)) return undefined;
-    return this.pendingContext[path] ?? this.blackboard.get(path);
+    if (this.frameManager.isPendingDeleted(path)) return undefined;
+    return this.frameManager.readPendingNode(path) ?? this.blackboard.get(path);
   }
 
   private evaluateFieldVisibilityLive(path: string): boolean {
-    const cached = this.txVisibilityCache?.get(path);
+    const cached = this.visibilityStore.getTxCached(path);
     if (cached !== undefined) return cached;
 
     const field = this.schema[path];
@@ -1186,223 +983,42 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.resolveVisibilityEvaluator,
       onVisibilityError,
     );
-    this.txVisibilityCache?.set(path, visible);
+    this.visibilityStore.setTxCached(path, visible);
     return visible;
   }
 
   private readNodeForEvaluation(path: string, useEffectiveValues: boolean): ValueNode | undefined {
     const raw = this.readRawNode(path);
     if (raw === undefined) return undefined;
-    if (!useEffectiveValues || !this.omitVisibilityPaths.has(path)) {
+    if (!useEffectiveValues || !this.visibilityStore.isOmitPath(path)) {
       return raw;
     }
     const visible = this.transactionCoordinator.isActive()
       ? this.evaluateFieldVisibilityLive(path)
-      : (this.visibilityCache.get(path) ?? this.evaluateFieldVisibilityLive(path));
+      : (this.visibilityStore.getCommitted(path) ?? this.evaluateFieldVisibilityLive(path));
     return visible ? raw : { kind: 'value', value: null };
   }
 
-  protected buildScopedEvaluationContext(
+  private buildScopedEvaluationContext(
     path: string,
     rawDeps: readonly string[],
     useEffectiveValues: boolean = true,
   ): Record<string, ValueNode> {
-    const context: Record<string, ValueNode> = {};
-    const hasBrackets = path.includes('[');
-    const indices = hasBrackets ? bindRowIndexAliases(path, context) : [];
-    const itemPrefix = hasBrackets ? path.match(/^(.*\[\d+\])\.(.+)$/)?.[1] : undefined;
-
-    for (const rawDep of rawDeps) {
-      if (rawDep === '$index' || rawDep === '$item' || rawDep.startsWith('$item.')) {
-        continue;
-      }
-      if (rawDep.startsWith('$parent') && rawDep.endsWith('.index')) {
-        continue;
-      }
-      if (rawDep.includes('[*]')) {
-        const normalizedWildcard = rawDep.replace(/\[\d+\]/g, '[*]');
-        const concretePaths = this.wildcardConcretePaths.get(normalizedWildcard);
-        if (concretePaths) {
-          const matcher = normalizedWildcard === rawDep ? null : wildcardPatternToRegex(rawDep);
-          for (const concretePath of concretePaths) {
-            if (matcher !== null && !matcher.test(concretePath)) continue;
-            const node = this.readNodeForEvaluation(concretePath, useEffectiveValues);
-            if (node !== undefined) {
-              context[concretePath] = node;
-            }
-          }
-        }
-        continue;
-      }
-
-      const concretePath = hasBrackets
-        ? canonicalizeSingleDependency(path, rawDep, indices, itemPrefix, this.schema)
-        : rawDep;
-      const node = this.readNodeForEvaluation(concretePath, useEffectiveValues);
-      if (node !== undefined) {
-        context[rawDep] = node;
-        if (concretePath !== rawDep) {
-          context[concretePath] = node;
-        }
-        continue;
-      }
-
-      const sepIdx = rawDep.search(/[.[]/);
-      if (sepIdx > 0) {
-        const rootKey = rawDep.slice(0, sepIdx);
-        const resolvedRoot = hasBrackets
-          ? canonicalizeSingleDependency(path, rootKey, indices, itemPrefix, this.schema)
-          : rootKey;
-        const rootNode = this.readNodeForEvaluation(resolvedRoot, useEffectiveValues);
-        if (rootNode !== undefined) {
-          context[rootKey] = rootNode;
-          if (resolvedRoot !== rootKey) {
-            context[resolvedRoot] = rootNode;
-          }
-        }
-      }
-    }
-
-    return context;
-  }
-
-  protected buildEvaluationContext(
-    path: string,
-    useEffectiveValues: boolean = true,
-  ): Record<string, ValueNode> {
-    const rawSnapshot = this.blackboard.snapshot();
-    if (!useEffectiveValues || this.omitVisibilityPaths.size === 0) {
-      return buildEvaluationContextForPath(
-        path,
-        rawSnapshot,
-        this.pendingContext,
-        this.pendingDeletedPaths,
-      );
-    }
-
-    const omitted = new Set<string>();
-    for (const omitPath of this.omitVisibilityPaths) {
-      if (this.readRawNode(omitPath) === undefined) continue;
-      if (!this.evaluateFieldVisibilityLive(omitPath)) {
-        omitted.add(omitPath);
-      }
-    }
-
-    if (omitted.size === 0) {
-      return buildEvaluationContextForPath(
-        path,
-        rawSnapshot,
-        this.pendingContext,
-        this.pendingDeletedPaths,
-      );
-    }
-
-    const snapshot = this.applyOmittedMask(rawSnapshot, omitted);
-    const pending = this.applyOmittedMask(this.pendingContext, omitted);
-    return buildEvaluationContextForPath(path, snapshot, pending, this.pendingDeletedPaths);
-  }
-
-  private applyOmittedMask(
-    source: Readonly<Record<string, ValueNode>>,
-    omitted: ReadonlySet<string>,
-  ): Record<string, ValueNode> {
-    const masked: Record<string, ValueNode> = { ...source };
-    for (const path of omitted) {
-      if (path in masked) masked[path] = { kind: 'value', value: null };
-    }
-    return masked;
-  }
-
-  private initializeVisibilityCache(): void {
-    this.visibilityCache.clear();
-    const previousCache = this.txVisibilityCache;
-    this.txVisibilityCache = new Map();
-    try {
-      for (const [path, compiled] of this.compiledFields.entries()) {
-        if (!compiled.visibilityAST?.ok) continue;
-        this.visibilityCache.set(path, this.evaluateFieldVisibilityLive(path));
-      }
-    } finally {
-      this.txVisibilityCache = previousCache;
-    }
-  }
-
-  private computeVisibilityChanges(
-    affectedPaths: ReadonlySet<string>,
-    deletedPaths: ReadonlySet<string>,
-    commitToCache: boolean,
-  ): Record<string, boolean> {
-    const visibilityChanges: Record<string, boolean> = {};
-
-    if (commitToCache) {
-      for (const path of deletedPaths) {
-        if (!(path in this.schema)) {
-          this.visibilityCache.delete(path);
-        }
-      }
-    }
-
-    for (const path of affectedPaths) {
-      if (!(path in this.schema)) continue;
-      const field = this.schema[path];
-      const compiled = this.compiledFields.get(path);
-      const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
-      const hadCachedEntry = this.visibilityCache.has(path);
-      const prevVisible = hadCachedEntry ? this.visibilityCache.get(path) : true;
-
-      if (!hasVisibilityRule) {
-        if (hadCachedEntry) {
-          if (prevVisible === false) {
-            visibilityChanges[path] = true;
-          }
-          if (commitToCache) {
-            this.visibilityCache.delete(path);
-          }
-        }
-        continue;
-      }
-
-      const nextVisible = this.evaluateFieldVisibilityLive(path);
-      if (prevVisible !== nextVisible) {
-        visibilityChanges[path] = nextVisible;
-      }
-      if (commitToCache) {
-        this.visibilityCache.set(path, nextVisible);
-      }
-    }
-
-    return visibilityChanges;
-  }
-
-  private collectResetVisibilityCandidates(
-    frame: TransactionFrameSavepoint | undefined,
-  ): Set<string> {
-    const candidates = new Set<string>();
-    if (!frame) {
-      for (const path of this.resetVisibilityPaths) candidates.add(path);
-      return candidates;
-    }
-    for (const path of frame.affectedVisibilityPaths) {
-      if (this.resetVisibilityPaths.has(path)) {
-        candidates.add(path);
-      }
-    }
-    for (const path of Object.keys(this.pendingContext)) {
-      if (this.resetVisibilityPaths.has(path)) {
-        candidates.add(path);
-      }
-    }
-    return candidates;
+    return buildScopedEvaluationContextForPath({
+      path,
+      rawDeps,
+      schema: this.schema,
+      wildcardConcretePaths: this.wildcardConcretePaths,
+      readNode: (concretePath) => this.readNodeForEvaluation(concretePath, useEffectiveValues),
+    });
   }
 
   private applyCompileHiddenResets(): void {
-    if (this.resetVisibilityPaths.size === 0) return;
-    const previousCache = this.txVisibilityCache;
-    this.txVisibilityCache = new Map();
-    try {
+    if (!this.visibilityStore.hasResetPaths()) return;
+    this.visibilityStore.withTemporaryTxCache(() => {
       for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
         let changed = false;
-        for (const path of this.resetVisibilityPaths) {
+        for (const path of this.visibilityStore.getResetPaths()) {
           if (this.evaluateFieldVisibilityLive(path)) continue;
           const node = this.blackboard.get(path);
           if (node?.kind === 'value' && node.value !== null) {
@@ -1414,21 +1030,22 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         }
         if (!changed) break;
       }
-    } finally {
-      this.txVisibilityCache = previousCache;
-    }
+    });
   }
 
   private applyHiddenResets(): void {
-    if (this.resetVisibilityPaths.size === 0) return;
-    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
+    if (!this.visibilityStore.hasResetPaths()) return;
+    const frame = this.frameManager.currentFrame();
     for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
       let changed = false;
-      const candidates = this.collectResetVisibilityCandidates(frame);
+      const candidates = this.visibilityStore.collectResetCandidates(
+        frame?.affectedVisibilityPaths,
+        this.frameManager.pendingValuePaths(),
+      );
       for (const path of candidates) {
-        if (this.pendingDeletedPaths.has(path)) continue;
+        if (this.frameManager.isPendingDeleted(path)) continue;
         if (this.evaluateFieldVisibilityLive(path)) continue;
-        const current = this.pendingContext[path] ?? this.blackboard.get(path);
+        const current = this.frameManager.readPendingNode(path) ?? this.blackboard.get(path);
         if (!current || current.kind !== 'value' || current.value === null) continue;
         const nullNode: ValueNode = { kind: 'value', value: null };
         this.stagePendingValue(path, nullNode);
@@ -1440,7 +1057,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  protected recomputeDependents(changedPath: string): void {
+  private recomputeDependents(changedPath: string): void {
     const plan = this.dependencyGraph.getExecutionPlan([changedPath]);
     if (this.activeTrace !== null) {
       for (const path of plan) {
@@ -1490,7 +1107,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     };
   }
 
-  protected recomputeField(path: string): void {
+  private recomputeField(path: string): void {
     const compiled = this.compiledFields.get(path);
     if (!compiled?.ruleAST?.ok) return;
 
@@ -1508,7 +1125,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     let result: EvalResult<EngineValue>;
     try {
       const decimalEvaluator =
-        compiled.field.precision === PrecisionMode.Decimal ? this.decimalEvaluator : null;
+        this.resolveFieldPrecision(compiled.field) === PrecisionMode.Decimal
+          ? this.decimalEvaluator
+          : null;
       result = (decimalEvaluator ?? this.evaluator).evaluate(compiled.ruleAST.node, context);
     } finally {
       this.precisionContext.ownerPath = previousOwner;
@@ -1535,84 +1154,41 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
-  protected createStateBackup(): EngineStateBackup {
-    const compiledFieldsCopy = new Map<string, CompiledField>();
-    for (const [path, compiled] of this.compiledFields.entries()) {
-      compiledFieldsCopy.set(path, this.cloneCompiledField(compiled));
+  private createStateBackup(): EngineStateBackup {
+    return createEngineStateBackup({
+      schema: this.schema,
+      compiledFields: this.compiledFields,
+      dependencyGraph: this.dependencyGraph,
+      rowRegistry: this.rowRegistry,
+      visibilityStore: this.visibilityStore,
+      wildcardConcretePaths: this.wildcardConcretePaths,
+    });
+  }
+
+  private restoreStateBackup(backup: EngineStateBackup): void {
+    const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
+    this.schema = restored.schema;
+    this.compiledFields = restored.compiledFields;
+    this.dependencyGraph = restored.dependencyGraph;
+    this.wildcardConcretePaths = restored.wildcardConcretePaths;
+    for (const observer of Array.from(this.lifecycleObservers)) {
+      observer.onSchemaRestored?.(this.schema);
     }
-    const collectionRowsCopy = new Map<string, Map<string, number>>();
-    for (const [collectionPath, rows] of this.collectionRows.entries()) {
-      collectionRowsCopy.set(collectionPath, new Map(rows));
-    }
-    const wildcardConcreteCopy = new Map<string, Set<string>>();
-    for (const [wildcardPath, concretePaths] of this.wildcardConcretePaths.entries()) {
-      wildcardConcreteCopy.set(wildcardPath, new Set(concretePaths));
-    }
-    return {
-      schema: this.cloneSchema(this.schema),
-      compiledFields: compiledFieldsCopy,
-      dependencyGraph: this.dependencyGraph.clone(),
-      collectionRows: collectionRowsCopy,
-      collectionMaxIndex: new Map(this.collectionMaxIndex),
-      rowKeySeq: this.rowKeySeq,
-      omitVisibilityPaths: new Set(this.omitVisibilityPaths),
-      resetVisibilityPaths: new Set(this.resetVisibilityPaths),
-      wildcardConcretePaths: wildcardConcreteCopy,
-    };
   }
 
-  protected restoreStateBackup(backup: EngineStateBackup): void {
-    const restoredCompiledFields = new Map<string, CompiledField>();
-    for (const [path, compiled] of backup.compiledFields.entries()) {
-      restoredCompiledFields.set(path, this.cloneCompiledField(compiled));
-    }
-    const restoredWildcards = new Map<string, Set<string>>();
-    for (const [wildcardPath, concretePaths] of backup.wildcardConcretePaths.entries()) {
-      restoredWildcards.set(wildcardPath, new Set(concretePaths));
-    }
-    this.schema = this.cloneSchema(backup.schema);
-    this.compiledFields = restoredCompiledFields;
-    this.dependencyGraph = backup.dependencyGraph.clone();
-    this.collectionRows = new Map(
-      Array.from(backup.collectionRows.entries(), ([collectionPath, rows]) => [
-        collectionPath,
-        new Map(rows),
-      ]),
-    );
-    this.collectionMaxIndex = new Map(backup.collectionMaxIndex);
-    this.collectionRowsCache.clear();
-    this.rowKeySeq = backup.rowKeySeq;
-    this.omitVisibilityPaths = new Set(backup.omitVisibilityPaths);
-    this.resetVisibilityPaths = new Set(backup.resetVisibilityPaths);
-    this.wildcardConcretePaths = restoredWildcards;
-  }
-
-  protected cloneCompiledField(compiled: CompiledField): CompiledField {
-    return cloneCompiledFieldHelper(compiled);
-  }
-
-  protected cloneSchema(schema: EavSchema): EavSchema {
-    return cloneSchemaHelper(schema);
-  }
-
-  protected cloneField(field: EavField): EavField {
-    return cloneFieldHelper(field);
-  }
-
-  protected cloneValueNode(node: ValueNode): ValueNode {
-    return cloneValueNodeHelper(node);
-  }
-
-  protected syncPendingTransactionState(): string[] {
+  private syncPendingTransactionState(): string[] {
     const affectedPaths = new Set<string>();
     for (const [path, node] of this.transactionCoordinator.getPendingChanges()) {
-      if (!nodeEquals(this.pendingContext[path], node) || this.pendingDeletedPaths.has(path)) {
+      if (
+        !nodeEquals(this.frameManager.readPendingNode(path), node) ||
+        this.frameManager.isPendingDeleted(path)
+      ) {
         this.stagePendingValue(path, node);
       }
       affectedPaths.add(path);
     }
     for (const path of this.transactionCoordinator.getDeletedPaths()) {
-      if (!this.pendingDeletedPaths.has(path) || path in this.pendingContext) {
+      if (!this.frameManager.isPendingDeleted(path) || this.frameManager.hasPendingValue(path)) {
         this.stagePendingDeletion(path);
       }
       affectedPaths.add(path);
@@ -1620,27 +1196,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return Array.from(affectedPaths);
   }
 
-  protected validateSchema(schema: EavSchema): void {
-    validateSchemaDefinition(schema, this.parser, (dep, s) =>
-      this.resolveDependencyInSchema(dep, s),
-    );
-  }
-
-  protected resolveDependencyInSchema(dep: string, schema: EavSchema): boolean {
-    return resolveDependencyHelper(dep, schema);
-  }
-
-  protected validateCommand(command: ActionCommand): EvalError | null {
-    return command.type === CommandType.PatchMetadata ? this.validatePatchMetadata(command) : null;
-  }
-
-  protected validatePatchMetadata(command: PatchMetadataCommand): EvalError | null {
-    return validatePatchMetadataCommand(command, this.parser);
-  }
-
-  protected assertValidCommand(command: ActionCommand): void {
-    const validationError = this.validateCommand(command);
-    if (validationError && command.type === CommandType.PatchMetadata) {
+  private assertValidCommand(command: ActionCommand): void {
+    if (command.type !== CommandType.PatchMetadata) return;
+    const validationError = validatePatchMetadataCommand(command, this.parser);
+    if (validationError) {
       throw new EavProtocolError(
         validationError.code,
         `Invalid PATCH_METADATA: ${validationError.message}`,
@@ -1650,13 +1209,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   private readonly resolveVisibilityEvaluator: VisibilityEvaluatorResolver = (compiled) => {
     if (!this.decimalEvaluator) return this.evaluator;
-    if (compiled.field.precision === PrecisionMode.Decimal) return this.decimalEvaluator;
+    if (this.resolveFieldPrecision(compiled.field) === PrecisionMode.Decimal) {
+      return this.decimalEvaluator;
+    }
     if (!compiled.visibilityAST?.ok) return this.evaluator;
     const rawDeps =
       compiled.rawVisibilityDependencies ?? extractDependencies(compiled.visibilityAST.node);
     const dependencies = this.canonicalizeDependencies(compiled.path, rawDeps);
     const usesDecimal = dependencies.some(
-      (dep) => this.compiledFields.get(dep)?.field.precision === PrecisionMode.Decimal,
+      (dep) =>
+        this.resolveFieldPrecision(this.compiledFields.get(dep)?.field) === PrecisionMode.Decimal,
     );
     return usesDecimal ? this.decimalEvaluator : this.evaluator;
   };
@@ -1669,7 +1231,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       return !field?.visibility?.rule;
     }
     if (!this.transactionCoordinator.isActive()) {
-      const cached = this.visibilityCache.get(path);
+      const cached = this.visibilityStore.getCommitted(path);
       if (cached !== undefined) return cached;
     }
     return this.evaluateFieldVisibilityLive(path);
@@ -1686,7 +1248,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         continue;
       }
       if (!inTransaction) {
-        const cached = this.visibilityCache.get(path);
+        const cached = this.visibilityStore.getCommitted(path);
         if (cached !== undefined) {
           result[path] = cached;
           continue;
@@ -1716,6 +1278,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
 
   importState(state: ExportedEngineState): ChangeSet {
     this.assertNotEmitting('importState');
+    for (const observer of Array.from(this.lifecycleObservers)) {
+      observer.onBeforeImportState?.();
+    }
     return importEngineState(
       this,
       {
@@ -1747,16 +1312,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   removeItemByKey(collectionPath: string, rowKey: string): ChangeSet {
     this.assertNotEmitting('removeItemByKey');
     this.assertCompiled();
-    const concreteIndex = this.collectionRows.get(collectionPath)?.get(rowKey);
+    const concreteIndex = this.rowRegistry.getConcreteIndex(collectionPath, rowKey);
     if (concreteIndex === undefined) {
       return this.emptyChangeSet();
     }
     return this.removeItem(collectionPath, concreteIndex);
   }
 
-  protected handleAppendItem(command: AppendItemCommand, explicitIndex?: number): string[] {
-    const prevRowKeySeq = this.rowKeySeq;
-    const prevMaxIndex = this.collectionMaxIndex.get(command.path);
+  private handleAppendItem(command: AppendItemCommand, explicitIndex?: number): string[] {
+    const prevRowKeySeq = this.rowRegistry.getRowKeySeq();
+    const prevMaxIndex = this.rowRegistry.getMaxIndex(command.path);
     const nextIndex = explicitIndex !== undefined ? explicitIndex : (prevMaxIndex ?? -1) + 1;
     const result = executeAppendCollectionItem(
       command,
@@ -1770,13 +1335,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       nextIndex,
       true,
       (materializedIndex) => {
-        const addedKey = this.registerCollectionRow(command.path, materializedIndex);
+        const addedKey = this.rowRegistry.registerRow(command.path, materializedIndex);
         if (addedKey !== undefined) {
-          this.recordCollectionRowBaseline(command.path, addedKey, undefined);
+          this.frameManager.recordRowBaseline(command.path, addedKey, undefined);
         }
       },
     );
-    this.pushStructuralUndoOp({
+    this.frameManager.pushStructuralUndoOp({
       kind: 'append',
       collectionPath: command.path,
       concreteIndex: result.index,
@@ -1789,11 +1354,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         this.markAffectedVisibility(addedPath);
       }
     }
-    this.txVisibilityCache?.clear();
+    this.visibilityStore.clearTxCache();
     return result.paths;
   }
 
-  protected handleRemoveItem(command: RemoveItemCommand): string[] {
+  private handleRemoveItem(command: RemoveItemCommand): string[] {
     const collectionField = this.schema[command.path];
     const itemSchema = collectionField?.collection?.itemSchema;
     const removedEntries: RemovedFieldSnapshot[] = [];
@@ -1805,29 +1370,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         const existingCompiled = this.compiledFields.get(itemPath);
         removedEntries.push({
           path: itemPath,
-          field: this.cloneField(existingField),
-          compiled: existingCompiled ? this.cloneCompiledField(existingCompiled) : undefined,
+          field: cloneField(existingField),
+          compiled: existingCompiled ? cloneCompiledField(existingCompiled) : undefined,
         });
       }
     }
 
-    const removedRowKey = this.getCollectionRowKey(command.path, command.index);
-    const prevMaxIndex = this.collectionMaxIndex.get(command.path);
-    const nestedPrefix = `${command.path}[${command.index}].`;
-    const removedNestedRows: Array<{
-      readonly path: string;
-      readonly rows: Map<string, number>;
-      readonly maxIndex: number | undefined;
-    }> = [];
-    for (const [trackedPath, trackedRows] of this.collectionRows.entries()) {
-      if (trackedPath.startsWith(nestedPrefix)) {
-        removedNestedRows.push({
-          path: trackedPath,
-          rows: new Map(trackedRows),
-          maxIndex: this.collectionMaxIndex.get(trackedPath),
-        });
-      }
-    }
+    const removedRowKey = this.rowRegistry.getRowKey(command.path, command.index);
+    const prevMaxIndex = this.rowRegistry.getMaxIndex(command.path);
+    const removedNestedRows = this.rowRegistry.captureNestedRows(command.path, command.index);
 
     const removedPaths = executeRemoveCollectionItem(
       command,
@@ -1841,20 +1392,22 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (removedPaths.length === 0 && removedRowKey === undefined) return removedPaths;
     for (const path of removedPaths) {
       this.stagePendingDeletion(path);
-      this.omitVisibilityPaths.delete(path);
-      this.resetVisibilityPaths.delete(path);
+      this.visibilityStore.deletePathIndexes(path);
       this.unregisterWildcardConcretePath(path);
+      for (const observer of Array.from(this.lifecycleObservers)) {
+        observer.onFieldRemoved?.(path);
+      }
     }
     if (removedRowKey !== undefined) {
-      this.recordCollectionRowBaseline(command.path, removedRowKey, command.index);
+      this.frameManager.recordRowBaseline(command.path, removedRowKey, command.index);
     }
     for (const nested of removedNestedRows) {
       for (const [nestedKey, nestedIndex] of nested.rows) {
-        this.recordCollectionRowBaseline(nested.path, nestedKey, nestedIndex);
+        this.frameManager.recordRowBaseline(nested.path, nestedKey, nestedIndex);
       }
     }
-    this.unregisterCollectionRow(command.path, command.index);
-    this.pushStructuralUndoOp({
+    this.rowRegistry.unregisterRow(command.path, command.index);
+    this.frameManager.pushStructuralUndoOp({
       kind: 'remove',
       collectionPath: command.path,
       concreteIndex: command.index,
@@ -1863,11 +1416,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       prevMaxIndex,
       removedNestedRows,
     });
-    this.txVisibilityCache?.clear();
+    this.visibilityStore.clearTxCache();
     return removedPaths;
   }
 
-  protected emit(changeSet: ChangeSet): void {
+  private emit(changeSet: ChangeSet): void {
+    for (const observer of Array.from(this.lifecycleObservers)) {
+      observer.onBeforeEmit?.(changeSet);
+    }
     this.emitting = true;
     try {
       const hasChanges =
@@ -1921,11 +1477,52 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
   }
 
+  private evaluateFieldExpression(
+    path: string,
+    ast: ASTNode,
+    rawDependencies: readonly string[],
+    valueOverride?: EngineValue,
+  ): EvalResult<EngineValue> {
+    const deps = rawDependencies.includes(path) ? [...rawDependencies] : [...rawDependencies, path];
+    const context: Record<string, ValueNode> = this.buildScopedEvaluationContext(path, deps, true);
+    if (valueOverride !== undefined) {
+      const valueNode: ValueNode = { kind: 'value', value: valueOverride };
+      context[path] = valueNode;
+      context['value'] = valueNode;
+      const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
+      if (itemMatch?.[2] && !(itemMatch[2] in this.schema)) {
+        context[itemMatch[2]] = valueNode;
+      }
+    } else {
+      const existing = context[path];
+      if (existing?.kind === 'value') {
+        context['value'] = existing;
+      }
+    }
+    const selectedEvaluator = this.resolveFieldExpressionEvaluator(path, rawDependencies);
+    return selectedEvaluator.evaluate(ast, context);
+  }
+
+  private resolveFieldExpressionEvaluator(path: string, rawDeps: readonly string[]): Evaluator {
+    if (!this.decimalEvaluator) return this.evaluator;
+    if (
+      this.resolveFieldPrecision(this.compiledFields.get(path)?.field) === PrecisionMode.Decimal
+    ) {
+      return this.decimalEvaluator;
+    }
+    const deps = this.canonicalizeDependencies(path, [...rawDeps]);
+    const usesDecimal = deps.some(
+      (dep) =>
+        this.resolveFieldPrecision(this.compiledFields.get(dep)?.field) === PrecisionMode.Decimal,
+    );
+    return usesDecimal ? this.decimalEvaluator : this.evaluator;
+  }
+
   private isNoOpSetValue(
     command: Extract<ActionCommand, { type: typeof CommandType.SetValue }>,
   ): boolean {
-    if (this.pendingDeletedPaths.has(command.path)) return false;
-    const staged = this.pendingContext[command.path];
+    if (this.frameManager.isPendingDeleted(command.path)) return false;
+    const staged = this.frameManager.readPendingNode(command.path);
     const current = staged ?? this.blackboard.get(command.path);
     return current?.kind === 'value' && valuesEqual(current.value, command.payload);
   }
@@ -1941,7 +1538,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     };
   }
 
-  protected generateTransactionId(): string {
+  private generateTransactionId(): string {
     if (this.idGeneratorFn) {
       return this.idGeneratorFn();
     }
@@ -1949,11 +1546,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   }
 
   getBlackboard(): IBlackboard {
-    return createReadOnlyBlackboardView(this.blackboard, (node) => this.cloneValueNode(node));
+    return createReadOnlyBlackboardView(this.blackboard, cloneValueNode);
   }
 
   getSchema(): EavSchema {
-    return this.cloneSchema(this.schema);
+    return cloneSchema(this.schema);
   }
 
   getSchemaVersion(): string | undefined {
@@ -1978,219 +1575,27 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
    * to their sparse concrete engine indices across rollback, undo, redo, and importState.
    */
   getCollectionRows(collectionPath: string): readonly CollectionRowEntry[] {
-    const cached = this.collectionRowsCache.get(collectionPath);
-    if (cached) return cached;
-    const rows = this.collectionRows.get(collectionPath);
-    if (!rows || rows.size === 0) {
-      const empty: readonly CollectionRowEntry[] = Object.freeze([]);
-      this.collectionRowsCache.set(collectionPath, empty);
-      return empty;
-    }
-    const entries = Array.from(rows.entries(), ([key, index]) =>
-      Object.freeze({ key, index }),
-    ).sort((a, b) => a.index - b.index);
-    const frozen = Object.freeze(entries);
-    this.collectionRowsCache.set(collectionPath, frozen);
-    return frozen;
+    return this.rowRegistry.getRows(collectionPath);
   }
 
   /** Returns the stable row key assigned to a concrete engine index, or undefined if absent. */
   getCollectionRowKey(collectionPath: string, index: number): string | undefined {
-    const rows = this.collectionRows.get(collectionPath);
-    if (!rows) return undefined;
-    for (const [key, concreteIndex] of rows.entries()) {
-      if (concreteIndex === index) return key;
-    }
-    return undefined;
+    return this.rowRegistry.getRowKey(collectionPath, index);
   }
 
   /** Builds a sparse-index-safe field path for a row key, or '' when the key was deleted. */
   resolveCollectionPath(collectionPath: string, rowKey: string, fieldName: string): string {
-    const concreteIndex = this.collectionRows.get(collectionPath)?.get(rowKey);
-    return concreteIndex === undefined ? '' : `${collectionPath}[${concreteIndex}].${fieldName}`;
+    return this.rowRegistry.resolvePath(collectionPath, rowKey, fieldName);
   }
 
   /** Exported row identity for persistence and history snapshots. */
   exportCollectionRows(): Record<string, readonly CollectionRowEntry[]> {
-    const result: Record<string, readonly CollectionRowEntry[]> = {};
-    for (const collectionPath of this.collectionRows.keys()) {
-      const rows = this.getCollectionRows(collectionPath);
-      if (rows.length > 0) {
-        result[collectionPath] = rows.map((row) => ({ key: row.key, index: row.index }));
-      }
-    }
-    return result;
+    return this.rowRegistry.exportRows();
   }
 
   /** Restores exported row identity inside an importState() transaction, preventing phantom rows. */
   restoreCollectionRows(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void {
     this.ensureStructuralBackup();
-    this.collectionRowsCache.clear();
-    if (!rows) {
-      this.reconcileAllCollectionRowKeys();
-      return;
-    }
-
-    this.collectionRows.clear();
-    this.collectionMaxIndex.clear();
-    let maxSeq = 0;
-    for (const [collectionPath, entries] of Object.entries(rows)) {
-      const validIndices = new Set(listCollectionIndices(this.schema, collectionPath));
-      const rowMap = new Map<string, number>();
-      const seenIndices = new Set<number>();
-      for (const entry of entries) {
-        if (!validIndices.has(entry.index) || seenIndices.has(entry.index)) continue;
-        rowMap.set(entry.key, entry.index);
-        seenIndices.add(entry.index);
-        const match = entry.key.match(/#(\d+)$/);
-        if (match?.[1]) maxSeq = Math.max(maxSeq, Number(match[1]));
-      }
-      if (rowMap.size > 0) {
-        this.collectionRows.set(collectionPath, rowMap);
-      }
-    }
-    this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
-    this.reconcileAllCollectionRowKeys();
-  }
-
-  private hasCollectionRowDeltasChanged(
-    baseline: ReadonlyMap<string, ReadonlyMap<string, number | undefined>>,
-  ): boolean {
-    if (baseline.size === 0) return false;
-    for (const [collectionPath, keys] of baseline) {
-      const current = this.collectionRows.get(collectionPath);
-      for (const [rowKey, initialIndex] of keys) {
-        if (current?.get(rowKey) !== initialIndex) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  private hasCollectionRowsChanged(
-    prior: ReadonlyMap<string, ReadonlyMap<string, number>>,
-  ): boolean {
-    if (this.collectionRows.size !== prior.size) return true;
-    for (const [collectionPath, currentRows] of this.collectionRows.entries()) {
-      const priorRows = prior.get(collectionPath);
-      if (!priorRows || priorRows.size !== currentRows.size) return true;
-      for (const [rowKey, index] of currentRows.entries()) {
-        if (priorRows.get(rowKey) !== index) return true;
-      }
-    }
-    return false;
-  }
-
-  private registerCollectionRow(collectionPath: string, concreteIndex: number): string | undefined {
-    let rows = this.collectionRows.get(collectionPath);
-    if (!rows) {
-      rows = new Map();
-      this.collectionRows.set(collectionPath, rows);
-    }
-    const prevMax = this.collectionMaxIndex.get(collectionPath);
-    if (prevMax === undefined || concreteIndex > prevMax) {
-      this.collectionMaxIndex.set(collectionPath, concreteIndex);
-    }
-    for (const existingIndex of rows.values()) {
-      if (existingIndex === concreteIndex) {
-        this.collectionRowsCache.delete(collectionPath);
-        return undefined;
-      }
-    }
-    const key = this.nextRowKey(collectionPath);
-    rows.set(key, concreteIndex);
-    this.collectionRowsCache.delete(collectionPath);
-    return key;
-  }
-
-  private unregisterCollectionRow(collectionPath: string, concreteIndex: number): void {
-    const rows = this.collectionRows.get(collectionPath);
-    if (rows) {
-      for (const [key, existingIndex] of rows.entries()) {
-        if (existingIndex === concreteIndex) {
-          rows.delete(key);
-          break;
-        }
-      }
-      if (rows.size === 0) {
-        this.collectionRows.delete(collectionPath);
-        this.collectionMaxIndex.delete(collectionPath);
-      } else if (this.collectionMaxIndex.get(collectionPath) === concreteIndex) {
-        let nextMax = -1;
-        for (const remainingIndex of rows.values()) {
-          if (remainingIndex > nextMax) nextMax = remainingIndex;
-        }
-        this.collectionMaxIndex.set(collectionPath, nextMax);
-      }
-    }
-    this.collectionRowsCache.delete(collectionPath);
-
-    const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
-    for (const trackedPath of Array.from(this.collectionRows.keys())) {
-      if (trackedPath.startsWith(nestedPrefix)) {
-        this.collectionRows.delete(trackedPath);
-        this.collectionMaxIndex.delete(trackedPath);
-        this.collectionRowsCache.delete(trackedPath);
-      }
-    }
-  }
-
-  private nextRowKey(collectionPath: string): string {
-    this.rowKeySeq += 1;
-    return `${collectionPath}#${this.rowKeySeq}`;
-  }
-
-  private collectSchemaCollectionRoots(): Set<string> {
-    const roots = new Set<string>();
-    for (const [path, field] of Object.entries(this.schema)) {
-      if (field.collection) roots.add(path);
-      const match = path.match(/^(.+)\[(\d+)\]\./);
-      if (match?.[1]) roots.add(match[1]);
-    }
-    return roots;
-  }
-
-  private reconcileAllCollectionRowKeys(): void {
-    const roots = this.collectSchemaCollectionRoots();
-    for (const trackedPath of Array.from(this.collectionRows.keys())) {
-      if (!roots.has(trackedPath)) {
-        this.collectionRows.delete(trackedPath);
-        this.collectionRowsCache.delete(trackedPath);
-      }
-    }
-    for (const root of roots) {
-      this.reconcileCollectionRowKeys(root);
-    }
-  }
-
-  private reconcileCollectionRowKeys(collectionPath: string): void {
-    const indices = listCollectionIndices(this.schema, collectionPath);
-    const indexSet = new Set(indices);
-    const existing = this.collectionRows.get(collectionPath) ?? new Map<string, number>();
-    const next = new Map<string, number>();
-    const indexToKey = new Map<number, string>();
-
-    for (const [key, concreteIndex] of existing.entries()) {
-      if (indexSet.has(concreteIndex) && !indexToKey.has(concreteIndex)) {
-        indexToKey.set(concreteIndex, key);
-      }
-    }
-    for (const concreteIndex of indices) {
-      const key = indexToKey.get(concreteIndex) ?? this.nextRowKey(collectionPath);
-      next.set(key, concreteIndex);
-    }
-
-    if (next.size === 0) {
-      this.collectionRows.delete(collectionPath);
-      this.collectionMaxIndex.delete(collectionPath);
-    } else {
-      this.collectionRows.set(collectionPath, next);
-      const lastIndex = indices[indices.length - 1];
-      if (lastIndex !== undefined) {
-        this.collectionMaxIndex.set(collectionPath, lastIndex);
-      }
-    }
-    this.collectionRowsCache.delete(collectionPath);
+    this.rowRegistry.restoreRows(this.schema, rows);
   }
 }

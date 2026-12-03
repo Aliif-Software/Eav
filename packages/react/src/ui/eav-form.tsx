@@ -1,9 +1,10 @@
 import type {
   AuthoringField,
   AuthoringSchema,
-  EavEngineWithValidation,
+  EavEngine,
   EavSchema,
   EavTextResolver,
+  EavValidation,
   ValidationSummary,
 } from '@aliifsoftware/eav-core';
 import {
@@ -38,7 +39,8 @@ export interface EavCustomFieldRendererProps {
 export type EavFieldRendererMap = Record<string, ComponentType<EavCustomFieldRendererProps>>;
 
 export interface EavEngineContextValue {
-  readonly engine: EavEngineWithValidation;
+  readonly engine: EavEngine;
+  readonly validation: EavValidation;
   readonly resolveUiField: UseEavEngineResult['resolveUiField'];
   readonly renderers?: EavFieldRendererMap;
 }
@@ -106,7 +108,7 @@ export function EavForm({
     submittingRef.current = true;
     setSubmitted(true);
     try {
-      const summary = await api.engine.getValidationSummary();
+      const summary = await api.validation.getValidationSummary();
       if (summary.valid) {
         await onValidSubmit(api);
         return;
@@ -120,10 +122,11 @@ export function EavForm({
   const engineContextValue = useMemo<EavEngineContextValue>(
     () => ({
       engine: api.engine,
+      validation: api.validation,
       resolveUiField: api.resolveUiField,
       ...(renderers ? { renderers } : {}),
     }),
-    [api.engine, api.resolveUiField, renderers],
+    [api.engine, api.validation, api.resolveUiField, renderers],
   );
   const contextValue: EavFormContextValue = {
     engine: api,

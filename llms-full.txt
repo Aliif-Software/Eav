@@ -12,6 +12,8 @@ Framework-independent, deterministic computation and rules runtime for schema-dr
 
 EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@aliifsoftware/eav-core` has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
+**What this is not:** Despite the name, EAV is a client, server, and edge computation and form-logic rules runtime, not an SQL or database Entity-Attribute-Value schema library. See [Comparison with Alternatives](./docs/COMPARISON.md) for how it compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
+
 ## Packages
 
 | Package | Description |
@@ -58,9 +60,27 @@ Custom functions must be registered before calling `compile()`.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
 - Call `lintSchema(schema, { registry })` to detect calls to `TODAY()` or custom `pure: false` functions across rules, visibility expressions, validations, and nested collections (`SchemaLintCode.ImpureFunctionCall`).
 
-## Numeric Precision Boundary
+## Money and Decimal Precision
 
-- Fields with `precision: NumericMode.Decimal` use `ScaledBigIntDecimalAdapter`, which performs six-decimal fixed-point arithmetic in `BigInt` intermediates and rejects magnitudes above `1e15`.
+JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`). For financial, tax, or currency schemas, opt into fixed-point decimal arithmetic:
+
+```typescript
+import { EavEngine, PrecisionMode } from '@aliifsoftware/eav-core';
+
+// Apply fixed-point decimal math to every field by default (fields can still override per path)
+const engine = new EavEngine(undefined, undefined, {
+  defaultPrecision: PrecisionMode.Decimal,
+});
+engine.compile({
+  a: { value: 0.1 },
+  b: { value: 0.2 },
+  total: { rule: 'a + b' }, // 0.3 (exact)
+});
+```
+
+- Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
+- `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
+- `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates and rejects magnitudes above `1e15`.
 - Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
 - Computed values are stored and returned as JS `number` values (about 15 significant digits in total). Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Store values requiring higher precision as strings or scaled integers in application storage.
 
@@ -77,7 +97,6 @@ All three invoice reference apps execute the same authoring schema from [`apps/s
 - **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@aliifsoftware/eav-core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
 - **Angular 22 Demo (`apps/angular/invoice-demo`)**: start with `pnpm run demo:angular` on `http://localhost:4200`. Non-DOM Angular SSR compatibility is verified in [`packages/angular/tests/ssr.spec.ts`](./packages/angular/tests/ssr.spec.ts).
 - **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4201`.
-- **Domain reference applications**: `@aliifsoftware/eav-core` powers domain rule engines including `zakatcalc` and `mirathcalc`.
 
 ### Angular Usage
 
@@ -130,7 +149,19 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Packages are published under `0.1.0-beta.*`. Minor breaking contract refinements may occur before `1.0.0` and are recorded in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.2` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+
+### API Stability Tiers
+
+| Tier | Surfaces |
+|------|----------|
+| Stable | `EavEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
+| Likely stable | `EavValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
+| Experimental | `EavPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
+
+### Packaging Note
+
+All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps, with `"type": "commonjs"` kept for CommonJS compatibility alongside native ESM imports. Both formats are verified on every build by `pnpm run verify:pack`.
 
 | Target | Supported Versions |
 |--------|--------------------|
@@ -169,8 +200,11 @@ packages/react                 React hooks, form context, and headless primitive
 
 - [API Reference](./API.md)
 - [Design Contract](./DESIGN.md)
+- [Comparison with Alternatives](./docs/COMPARISON.md)
 - [Benchmarks](./docs/BENCHMARKS.md)
 - [Known Limitations](./docs/LIMITATIONS.md)
+- [Roadmap](./ROADMAP.md)
+- [Security Policy](./SECURITY.md)
 - [Release Guide](./docs/RELEASING.md)
 - [Changelog](./CHANGELOG.md)
 - [Style Guide](./STYLE_GUIDE.md)
@@ -402,6 +436,14 @@ interface FieldVisibilityRule {
 
 ### 4.6 Validation and submit
 
+- Validation is implemented by composition via `EavValidation(engine)` rather than subclassing
+  `EavEngine`. `EavEngine` exposes zero `protected` members and provides a narrow internal
+  symbol seam (`ENGINE_INTERNAL_HOST` in `packages/core/src/core/engine-internal.ts`) for lifecycle
+  observation and read-only field expression evaluation. `AsyncValidationService` attaches to an
+  `EavValidation` instance (`new AsyncValidationService(validation)`).
+- Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
+  `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
+  (`visibility-runtime.ts`), and `engine-state-io.ts` so `EavEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -410,7 +452,8 @@ interface FieldVisibilityRule {
 - `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
-  when the field or its dependencies use `PrecisionMode.Decimal`.
+  when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
+  `field.precision` or `EngineOptions.defaultPrecision`).
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
@@ -457,6 +500,11 @@ interface FieldVisibilityRule {
 
 ### 4.10 Collections and precision
 
+- `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
+  for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
+  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
+  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)` emits
+  `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
@@ -625,6 +673,7 @@ interface EngineOptions {
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
+  readonly defaultPrecision?: PrecisionMode;
   readonly clock?: () => number;
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
@@ -638,17 +687,20 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`.
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
 - `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
 
-### `EavEngineWithValidation`
+### `EavValidation`
 
-Extends `EavEngine` with synchronous field validation, pluggable named validators, and the `value` expression alias.
+Composed validation runtime that attaches to any `EavEngine` (`new EavValidation(engine)`), providing synchronous field validation, pluggable named validators, the `value` expression alias, async validation merging, and cached per-field slices without subclassing `EavEngine`.
 
 ```typescript
-class EavEngineWithValidation extends EavEngine {
+class EavValidation {
+  readonly engine: EavEngine;
+  constructor(engine: EavEngine);
   registerValidator(name: string, validate: CustomValidatorFn): void
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
@@ -664,6 +716,7 @@ class EavEngineWithValidation extends EavEngine {
   getFieldSlice(path: string): FieldSlice
   subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
   notifyValidationListeners(): void
+  destroy(): void
 }
 ```
 
@@ -674,7 +727,7 @@ Validation rule forms:
 | `required` | Built-in validator that accepts `0` and `false` and rejects `null`, `undefined`, and `''` |
 | `requiredTrue` | Built-in validator that accepts only `true`, for consent checkboxes |
 | `email` | Built-in validator checking email format when non-empty |
-| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` |
+| Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
 `validateField()` and `validateAll()` skip hidden paths. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
@@ -695,17 +748,20 @@ Nested object fields inside a collection item schema are flattened into dotted p
 
 ### `AsyncValidationService`
 
-Manages debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
+Constructed with `new AsyncValidationService(validation, options?)`, managing debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits, hidden transitions, compile, and destroy. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
 ### `lintSchema(schema, options?)`
 
 ```typescript
 interface SchemaLintOptions {
   readonly registry?: IFunctionRegistryView;
+  readonly defaultPrecision?: PrecisionMode;
 }
 
 function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult;
 ```
+
+Emits `SchemaLintCode.ImpureFunctionCall` warnings for calls to `TODAY()` or custom `pure: false` functions, and `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` is called on rules whose effective precision (`field.precision ?? options?.defaultPrecision`) is not `PrecisionMode.Decimal`.
 
 Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 
@@ -922,7 +978,7 @@ Built on Angular 22 Signal Forms (`@angular/forms/signals`: `form()`, `FieldTree
 ### Entrypoints
 
 - `@aliifsoftware/eav-angular`: Schema transform types and `SchemaTransform` re-exports
-- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
+- `@aliifsoftware/eav-angular/runtime`: Signal Form services (`EavFormService`, `EavEngineService`, `EavHistoryService`, `EavFieldRegistryService`), components (`EavFormComponent`, `EavNodeComponent`, `EavFieldComponent`, `EavFieldShellComponent`, `EavCollectionComponent`), `EavControlBase` and typed control components, `EavVisibilityDirective`, `EAV_SCHEMA`, `EAV_COMPILE_OPTIONS`, `EAV_ENGINE_OPTIONS`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`, `EAV_TEXT_RESOLVER`, `provideEavForm()`, `provideEavEngine()`, `provideEavEngineOptions()`, `provideEavHistory()`, `provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `provideEavFieldRenderers()`, and `provideEavTextResolver()`
 
 ### `EavEngineService` Selectors & Helpers
 
@@ -951,6 +1007,8 @@ class EavEngineService {
   selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
   getValidationResults(): ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
+  getEngine(): EavEngine | null;
+  getValidation(): EavValidation | null;
   collectionIndices(collectionPath: string): number[];
   collectionRowKeys(collectionPath: string): Signal<readonly string[]>;
   rowKeyAt(collectionPath: string, index: number): string | undefined;
@@ -997,12 +1055,15 @@ class EavFormService {
 
 ### Dependency Injection, Domain Extensions, i18n, & Custom Field Renderers
 
-Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
+Provide `provideEavForm()` on the host component that declares `<eav-form>`, or `provideEavEngine(schema, options)` with `provideEavHistory()` for custom design-system UIs. Pass `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) via `provideEavEngineOptions(engineOptions)` or `options.engineOptions` on `provideEavEngine()` / `EavEngineService.compile()`. Adapter provider helpers use `useFactory` so they work in both Angular 22 AOT apps (via partial Ivy linking) and plain Vitest or Node environments without the Angular Linker. Multi-provider helpers register custom domain functions, validators, and plugins before `compile()` freezes the function registry. Provide `provideEavTextResolver()` with a plain object or signal-backed injectable service to localize labels, hints, errors, and option labels reactively:
 
 ```typescript
 @Component({
   providers: [
-    ...provideEavEngine(domainSchema, { schemaVersion: '1.2.0' }),
+    ...provideEavEngine(domainSchema, {
+      schemaVersion: '1.2.0',
+      engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+    }),
     provideEavHistory(),
     provideEavFunctions(domainFunctions),
     provideEavValidators(domainValidators),
@@ -1050,7 +1111,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 
 `<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction and splits stable `EavEngineContext` (`useEavEngineContext()`), `EavTextResolverContext` (`useEavTextResolver()`), and `EavFormSubmitContext` from volatile `EavFormContext` (`useEavFormContext()`). Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
 
-`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `registerFunction()`. `useEavField(engineOrApi, path)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
+`<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
 ---
 
@@ -1091,6 +1152,48 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` received an authoring schema with a missing or blank `version` |
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option |
 
+## Source: docs/COMPARISON.md
+
+# Comparison with Alternatives
+
+EAV is a deterministic, incremental computation and rules runtime for schema-driven applications.
+It sits between stateless single-expression evaluators and full spreadsheet engines.
+
+## Summary Matrix
+
+| Capability | `@aliifsoftware/eav-core` | `json-logic-js` | `expr-eval` | `HyperFormula` | Form libraries (RHF, Formik, Angular Forms) |
+| --- | --- | --- | --- | --- | --- |
+| Primary model | Named field graph and collections | Stateless JSON AST rules | Single-expression evaluator | Cell-grid spreadsheet (A1) | UI control state and submit lifecycle |
+| Incremental dependency graph | Yes (O(\|affected\|) reverse-edge DAG) | No (caller orchestrates) | No (caller orchestrates) | Yes (cell dependency graph) | Manual watch/effect wiring |
+| Transactional rollback and `preview()` | Yes (nested savepoints and dry-run) | No | No | Undo/redo stack | No |
+| Conditional visibility (`omit` / `preserve` / `reset`) | Built-in with incremental diffs | No | No | No | Manual UI code |
+| Fixed-point decimal mode | Yes (`BigInt` 6dp `ScaledBigIntDecimalAdapter`) | IEEE-754 only | IEEE-754 only | IEEE-754 | IEEE-754 |
+| Injectable `clock`, `timeZone`, `idGenerator` | Yes (replay deterministic) | No | No | Limited | No |
+| Runtime dependencies | Zero | Zero | Zero | Multiple | Framework-bound |
+| Runs on edge workers without Node polyfills | Yes | Yes | Yes | Heavy footprint | Browser/SSR UI only |
+
+## When to Choose EAV
+
+- You author schemas as data with cascading rules, dynamic visibility (`omit`, `preserve`, `reset`),
+  collection aggregates (`SUM(items[*].lineTotal)`), and cross-field validations.
+- You want the exact same rules runtime across browsers, Node.js APIs, and edge workers with
+  reproducible replay (`clock`, `timeZone`, `idGenerator`).
+- You need atomic transactions, nested `batch()` savepoints, `preview()` dry-runs for confirmation
+  flows, and versioned state migrations (`applyMigrations`).
+- You want O(|affected|) updates on large schemas (1,000 to 50,000 fields) without pulling in a
+  spreadsheet runtime.
+
+## When to Choose Something Else
+
+- **Choose `json-logic-js`** if you only evaluate small standalone boolean predicates serialized as
+  JSON arrays and do not need a dependency graph, transactions, or collections.
+- **Choose `expr-eval`** if you only need a lightweight one-shot math parser with no state
+  management, visibility rules, or validation lifecycle.
+- **Choose `HyperFormula`** if your domain is a 2D spreadsheet grid with A1 cell coordinates, range
+  references (`A1:D50`), and hundreds of Excel-compatible functions.
+- **Choose plain React Hook Form, Formik, or Angular Forms** if your form has simple independent
+  inputs with minimal derived math and no shared server/edge rule evaluation.
+
 ## Source: docs/LIMITATIONS.md
 
 # Known Limitations
@@ -1117,7 +1220,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
 - The decimal adapter accepts magnitudes up to `1e15` and rejects larger inputs. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep values that need more exactness as strings or scaled integers in application storage.
 
 ## Plugins
@@ -1209,6 +1312,48 @@ Each staged release is reviewed and approved by a maintainer on npmjs.com before
 1. Create a GitHub Release from the pushed tag using the corresponding section from `CHANGELOG.md`.
 2. Ensure an empty `## [Unreleased]` section remains at the top of `CHANGELOG.md`.
 
+## Source: ROADMAP.md
+
+# Roadmap
+
+This document tracks the path to `0.1.0` and planned follow-up work. Issues and pull requests are
+welcome.
+
+## Toward `0.1.0` (API Freeze)
+
+- Stabilize the composed core architecture (`EavEngine` plus `EavValidation`, zero `protected`
+  inheritance surface, modular core runtimes).
+- Lock the stable core API tier (`compile`, `dispatch`, `batch`, `execute`, `preview`, `ChangeSet`,
+  `exportState`, `importState`, collection row identity, and `ErrorCode`).
+- Expand Linux CI benchmark reporting and release bundle-size tracking across every RC.
+- Add real-world community regression schema fixtures (tax-tiered invoices, mortgage schedules,
+  multi-step conditional forms) alongside expanded `fast-check` property suites.
+
+## Post `0.1.0` Candidates
+
+- **Incremental dirty-path validation listeners:** Track validation dependency reverse edges in
+  `EavValidation` so `subscribeToValidations()` recomputes only affected paths on commit instead of
+  calling `validateAll()`.
+- **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
+  evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
+  semantics.
+- **Hybrid delta-based `EngineHistory`:** Record compact value deltas for value-only commits while
+  falling back to full snapshots on structural changes, cutting memory and undo cost on very large
+  schemas.
+- **Ternary strictness alignment:** Evaluate aligning `cond ? a : b` with strict boolean checking
+  in `IF(cond, a, b)` for `1.0.0`.
+
+## Contributing
+
+Good first contributions include:
+
+- Real-world domain schema fixtures and regression tests in `packages/core/tests/`.
+- Additional `fast-check` property invariants covering nested collections, migrations, and plugins.
+- Documentation examples, error message polish, and framework integration guides.
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and [DESIGN.md](./DESIGN.md) before opening a pull
+request.
+
 ## Source: CHANGELOG.md
 
 # Changelog
@@ -1219,6 +1364,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Upgrading from `0.1.0-rc.2`
+
+Validation now uses composition instead of subclassing `EavEngine`:
+
+- Replace `const engine = new EavEngineWithValidation(bb, reg, opts)` with `const engine = new EavEngine(bb, reg, opts); const validation = new EavValidation(engine);`.
+- Call validation methods (`registerValidator`, `validateField`, `validateAll`, `validatePaths`, `validateSubtree`, `getValidationResults`, `getValidationSummary`, `getFieldSlice`, `subscribeToValidations`) on `validation` instead of `engine`.
+- Pass `validation` to `new AsyncValidationService(validation, opts)`.
+- In `@aliifsoftware/eav-angular`, `EavEngineService.getEngine()` now returns `EavEngine | null`, and `EavEngineService.getValidation()` returns `EavValidation | null`.
+- In `@aliifsoftware/eav-react`, `useEavEngine()` and `EavEngineContext` now expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Call `api.validation.getValidationSummary()` instead of `api.engine.getValidationSummary()`.
+
+### Added
+
+- Composed `EavValidation(engine)` runtime replacing `EavEngineWithValidation`, backed by an internal lifecycle and read-only query seam (`ENGINE_INTERNAL_HOST`) with zero `protected` members on `EavEngine`.
+- Opt-in `EngineOptions.defaultPrecision?: PrecisionMode` so financial and currency engines can default every field to `PrecisionMode.Decimal` while allowing per-field overrides.
+- `EngineOptions` forwarding in both UI adapters: `EAV_ENGINE_OPTIONS`, `provideEavEngineOptions()`, and `EavCompileOptions.engineOptions` in `@aliifsoftware/eav-angular`, plus `UseEavEngineOptions.engineOptions` in `@aliifsoftware/eav-react`.
+- `SchemaLintCode.NonDecimalRound` (`NON_DECIMAL_ROUND`) lint warning in `lintSchema(schema, { defaultPrecision })` when `ROUND(...)` is called on a non-decimal rule.
+- Randomized `fast-check` property invariants for `exportState()` / `importState()` round-trip idempotence and `preview()` zero-mutation equivalence.
+- Public comparison guide (`docs/COMPARISON.md`), `ROADMAP.md`, Linux CI benchmark workflow (`.github/workflows/benchmarks.yml`), automated doc-version sync checks, and minified/gzipped bundle-size reporting in `scripts/verify-release.mjs`.
+
+### Changed
+
+- **BREAKING:** Removed `EavEngineWithValidation` in favor of composing `new EavValidation(engine)`. Updated `AsyncValidationService`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`, reference apps, and documentation.
+- Modularized `packages/core/src/core/engine.ts` by extracting `TransactionFrameManager` (`transaction.ts`), `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore` (`visibility-runtime.ts`), scoped context helpers, and state backup helpers (`engine-state-io.ts`).
+- Parser EOF errors (such as `a +`) now report `Unexpected end of expression` instead of `Unexpected character: \u0000`.
+- Updated `README.md` (fixed version line, added "What this is not", Money and Decimal Precision, Stability Tiers, and dual CJS/ESM packaging notes), `SECURITY.md` (parser depth and untrusted-schema limits), and npm discoverability keywords across all packages.
+
+### Fixed
+
+- Fixed lazy `decimalEvaluator` initialization so `PrecisionMode.Decimal` fields declared only inside collection `itemSchema` definitions or added via `AppendItem` / `PatchMetadata` always use `ScaledBigIntDecimalAdapter`.
 
 ## [0.1.0-rc.2] - 2026-12-03
 
@@ -1495,8 +1670,29 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-beta.3` packages. Fixes are released as a new beta
+Supported versions are the current published `0.1.0-rc.2` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
+
+## Parser Limits and Untrusted Schemas
+
+`@aliifsoftware/eav-core` parses expressions into an AST without `eval` or the `Function`
+constructor, and evaluates only registered built-in or user-supplied functions against blackboard
+values.
+
+When accepting expressions or schemas from untrusted or partially trusted authors, keep the default
+runtime guards enabled:
+
+- **Expression nesting depth:** `Parser` enforces `EngineLimit.MaxExpressionDepth` (`100` by
+  default) and fails with `ErrorCode.ParseMaxDepthExceeded` when exceeded. Raise
+  `ParserOptions.maxDepth` only for trusted schemas.
+- **Expression size and schema size:** Validate maximum expression byte length and field count at
+  your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
+- **Bounded loops and re-entrancy:** `EavEngine` caps plugin derivation passes
+  (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
+  `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
+- **Regular expressions (`MATCH`):** `MATCH(text, pattern)` compiles JavaScript regular expressions
+  from rule patterns. Audit or restrict `MATCH` patterns in untrusted schemas to avoid catastrophic
+  backtracking.
 
 General bugs that are not security issues belong in the public issue tracker.
 

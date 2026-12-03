@@ -7,10 +7,12 @@ import {
   CommandType,
   CompileOptions,
   CustomValidatorFn,
-  EavEngineWithValidation,
+  EavEngine,
   EavFunctionRegistration,
   EavPlugin,
   EavSchema,
+  EavValidation,
+  EngineOptions,
   EngineValue,
   ExportedEngineState,
   FieldExplanation,
@@ -32,6 +34,7 @@ import {
   publishIfUnpublishedChange,
   publishValidationStoreSnapshot,
   registerEngineNotifier,
+  registerEngineValidation,
   subscribeEngine,
 } from './engine-version';
 
@@ -40,6 +43,7 @@ export { getEngineStoreSnapshot, subscribeEngine } from './engine-version';
 export type { EavFunctionRegistration } from '@aliifsoftware/eav-core';
 
 export interface UseEavEngineOptions extends CompileOptions, SchemaTransformOptions {
+  readonly engineOptions?: EngineOptions;
   readonly functions?: readonly EavFunctionRegistration[];
   readonly validators?: Readonly<Record<string, CustomValidatorFn>>;
   readonly plugins?: readonly EavPlugin[];
@@ -50,7 +54,10 @@ export interface UseEavEngineResult {
   schemaVersion: string | undefined;
   uiSchema: AuthoringSchema | undefined;
   resolveUiField: (path: string) => AuthoringField | undefined;
-  compile: (schema: EavSchema | AuthoringSchema, options?: UseEavEngineOptions) => void;
+  compile: (
+    schema: EavSchema | AuthoringSchema,
+    options?: Omit<UseEavEngineOptions, 'engineOptions'>,
+  ) => void;
   registerFunction: (
     name: string,
     arity: FunctionArity,
@@ -72,10 +79,11 @@ export interface UseEavEngineResult {
   importState: (state: ExportedEngineState) => ChangeSet;
   appendItem: (path: string, overrides?: Record<string, EngineValue>) => ChangeSet;
   removeItem: (path: string, index: number) => ChangeSet;
-  engine: EavEngineWithValidation;
+  engine: EavEngine;
+  validation: EavValidation;
 }
 
-const uiSchemas = new WeakMap<EavEngineWithValidation, AuthoringSchema | undefined>();
+const uiSchemas = new WeakMap<EavEngine, AuthoringSchema | undefined>();
 
 function lookupUiField(
   schema: AuthoringSchema | undefined,
@@ -96,7 +104,8 @@ function lookupUiField(
 }
 
 function registerEngineExtensions(
-  target: EavEngineWithValidation,
+  target: EavEngine,
+  validation: EavValidation,
   options?: UseEavEngineOptions,
 ): void {
   if (!options) return;
@@ -112,7 +121,7 @@ function registerEngineExtensions(
   }
   if (options.validators) {
     for (const [name, validate] of Object.entries(options.validators)) {
-      target.registerValidator(name, validate);
+      validation.registerValidator(name, validate);
     }
   }
   if (options.plugins) {
@@ -123,46 +132,49 @@ function registerEngineExtensions(
 }
 
 /**
- * Thin React hook around EavEngineWithValidation. One engine per hook call, no render-time ref
+ * Thin React hook around EavEngine and EavValidation. One engine per hook call, no render-time ref
  * writes.
  */
 export function useEavEngine(
   initialSchema?: EavSchema | AuthoringSchema,
   options?: UseEavEngineOptions,
 ): UseEavEngineResult {
-  const [engine] = useState(() => {
-    const created = new EavEngineWithValidation();
-    registerEngineExtensions(created, options);
+  const [{ engine, validation }] = useState(() => {
+    const createdEngine = new EavEngine(undefined, undefined, options?.engineOptions);
+    const createdValidation = new EavValidation(createdEngine);
+    registerEngineValidation(createdEngine, createdValidation);
+    registerEngineExtensions(createdEngine, createdValidation, options);
     if (initialSchema) {
+      const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
       if (isAuthoringSchema(initialSchema)) {
-        const result = new SchemaTransform(options).transform(initialSchema);
-        uiSchemas.set(created, result.uiSchema);
-        created.compile(result.coreSchema, {
-          ...options,
-          schemaVersion: options?.schemaVersion ?? result.schemaVersion,
+        const result = new SchemaTransform(compileOpts).transform(initialSchema);
+        uiSchemas.set(createdEngine, result.uiSchema);
+        createdEngine.compile(result.coreSchema, {
+          ...compileOpts,
+          schemaVersion: compileOpts.schemaVersion ?? result.schemaVersion,
         });
       } else {
-        uiSchemas.set(created, undefined);
-        created.compile(initialSchema, options);
+        uiSchemas.set(createdEngine, undefined);
+        createdEngine.compile(initialSchema, options ? compileOpts : undefined);
       }
     }
-    publishEngineStoreSnapshot(created, null);
-    return created;
+    publishEngineStoreSnapshot(createdEngine, null, createdValidation);
+    return { engine: createdEngine, validation: createdValidation };
   });
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
       const unsubState = engine.subscribe((changeSet) => {
-        publishEngineStoreSnapshot(engine, changeSet);
+        publishEngineStoreSnapshot(engine, changeSet, validation);
         onStoreChange();
       });
-      const unsubValidation = engine.subscribeToValidations(() => {
-        publishValidationStoreSnapshot(engine);
+      const unsubValidation = validation.subscribeToValidations(() => {
+        publishValidationStoreSnapshot(engine, validation);
         onStoreChange();
       });
       const unsubCompile = engine.subscribeToCompiles(() => {
-        publishEngineStoreSnapshot(engine, null);
+        publishEngineStoreSnapshot(engine, null, validation);
         onStoreChange();
       });
       return () => {
@@ -172,14 +184,17 @@ export function useEavEngine(
         unsubCompile();
       };
     },
-    [engine],
+    [engine, validation],
   );
   const getSnapshot = useCallback(() => getEngineStoreSnapshot(engine), [engine]);
   const storeSnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const compile = useCallback(
-    (schema: EavSchema | AuthoringSchema, compileOpts?: UseEavEngineOptions) => {
-      registerEngineExtensions(engine, compileOpts);
+    (
+      schema: EavSchema | AuthoringSchema,
+      compileOpts?: Omit<UseEavEngineOptions, 'engineOptions'>,
+    ) => {
+      registerEngineExtensions(engine, validation, compileOpts);
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOpts).transform(schema);
         uiSchemas.set(engine, result.uiSchema);
@@ -191,10 +206,10 @@ export function useEavEngine(
         uiSchemas.set(engine, undefined);
         engine.compile(schema, compileOpts);
       }
-      publishEngineStoreSnapshot(engine, null);
+      publishEngineStoreSnapshot(engine, null, validation);
       notifyEngineListeners(engine);
     },
-    [engine],
+    [engine, validation],
   );
 
   const registerFunction = useCallback(
@@ -207,8 +222,8 @@ export function useEavEngine(
     [engine],
   );
   const registerValidator = useCallback(
-    (name: string, validate: CustomValidatorFn) => engine.registerValidator(name, validate),
-    [engine],
+    (name: string, validate: CustomValidatorFn) => validation.registerValidator(name, validate),
+    [validation],
   );
   const registerPlugin = useCallback(
     (plugin: EavPlugin) => engine.registerPlugin(plugin),
@@ -314,10 +329,11 @@ export function useEavEngine(
     appendItem,
     removeItem,
     engine,
+    validation,
   };
 }
 
-export function useEngineVersion(engine: EavEngineWithValidation): number {
+export function useEngineVersion(engine: EavEngine): number {
   const subscribe = useCallback(
     (onStoreChange: () => void) => subscribeEngine(engine, onStoreChange),
     [engine],

@@ -3,11 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior, type EavSchema } from '../src/core/model';
-import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
+import { EavValidation } from '../src/validation/eav-validation';
 
 describe('Incremental hot paths and two-tier savepoints', () => {
   it('reverts outer value delta and inner structural append when outer batch throws after inner commit', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     const schema: EavSchema = {
       A: { value: 0 },
       doubledA: { rule: 'A * 2' },
@@ -74,12 +75,15 @@ describe('Incremental hot paths and two-tier savepoints', () => {
     engine.appendItem('items', { price: 10 });
     expect(engine.getCollectionRows('items')).toEqual([{ key: 'items#1', index: 0 }]);
     expect(engine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 11 });
+    expect(validation.validateField('items[0].price').valid).toBe(true);
 
+    validation.destroy();
     engine.destroy();
   });
 
   it('isolates inner structural rollback (RemoveItem + PatchMetadata) without disturbing outer frame', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({
       base: { value: 10 },
       items: {
@@ -131,8 +135,9 @@ describe('Incremental hot paths and two-tier savepoints', () => {
     expect(engine.getBlackboard().get('items[0].amount')).toEqual({ kind: 'value', value: 20 });
     expect(engine.getBlackboard().get('sum')).toEqual({ kind: 'value', value: 35 });
     expect(engine.getCollectionRowKey('items', 0)).toBe(rowKeyBefore);
-    expect(engine.validateFieldValue('items[0].amount', -5).valid).toBe(false);
+    expect(validation.validateFieldValue('items[0].amount', -5).valid).toBe(false);
 
+    validation.destroy();
     engine.destroy();
   });
 

@@ -40,10 +40,14 @@
 	"keywords": [
 		"eav",
 		"entity-attribute-value",
+		"rules-engine",
+		"calculation-engine",
+		"expression-engine",
+		"formula-engine",
+		"form-logic",
 		"forms",
 		"validation",
 		"reactive",
-		"rules-engine",
 		"typescript",
 		"framework-agnostic"
 	],

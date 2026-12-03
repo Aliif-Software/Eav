@@ -198,8 +198,8 @@ describe('useEavEngine validation state', () => {
     function Harness() {
       const api = useEavEngine({ name: { value: 'bad' } });
       useEffect(() => {
-        const service = new AsyncValidationService(api.engine, { debounceMs: 1 });
-        api.engine.setAsyncValidationSource(service);
+        const service = new AsyncValidationService(api.validation, { debounceMs: 1 });
+        api.validation.setAsyncValidationSource(service);
         service.registerAsyncValidator('name', async () => ({
           path: 'name',
           valid: false,

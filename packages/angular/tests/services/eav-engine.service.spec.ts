@@ -12,6 +12,8 @@ import {
   ErrorCode,
   ExportedEngineState,
   HiddenValueBehavior,
+  PrecisionMode,
+  TimeZone,
   ValidationResult,
 } from '@aliifsoftware/eav-core';
 import { computed, createEnvironmentInjector, signal } from '@angular/core';
@@ -21,6 +23,7 @@ import {
   EAV_SCHEMA,
   EavEngineService,
   provideEavEngine,
+  provideEavEngineOptions,
   provideEavFunctions,
   provideEavPlugins,
   provideEavValidators,
@@ -320,8 +323,8 @@ describe('EavEngineService', () => {
 
   it('should update validations signal when async validation settles without emitting changes$', async () => {
     service.compile({ username: { value: 'taken' } });
-    const engine = service.getEngine()!;
-    const asyncValidation = new AsyncValidationService(engine, { debounceMs: 1 });
+    const validation = service.getValidation()!;
+    const asyncValidation = new AsyncValidationService(validation, { debounceMs: 1 });
     asyncValidation.registerAsyncValidator('username', async () => ({
       path: 'username',
       valid: false,
@@ -620,7 +623,7 @@ describe('EavEngineService', () => {
     expect(downstreamRuns).toBe(2);
 
     // Async validation settlement on target updates selectFieldSlice reactively
-    const asyncValidation = new AsyncValidationService(service.getEngine()!, { debounceMs: 1 });
+    const asyncValidation = new AsyncValidationService(service.getValidation()!, { debounceMs: 1 });
     asyncValidation.registerAsyncValidator('target', async () => ({
       path: 'target',
       valid: false,
@@ -630,5 +633,72 @@ describe('EavEngineService', () => {
     expect(derived()).toBe('25:false:Too high');
     expect(downstreamRuns).toBe(3);
     asyncValidation.destroy();
+  });
+
+  it('should forward EngineOptions via provideEavEngine(), provideEavEngineOptions(), and compile()', () => {
+    const traces: string[] = [];
+    let nextId = 1;
+    const fixedClock = () => Date.parse('2026-06-15T12:00:00Z');
+    const schema: EavSchema = {
+      a: { value: 0.1 },
+      b: { value: 0.2 },
+      sum: { rule: 'a + b' },
+      asOf: { rule: 'TODAY()' },
+    };
+
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(schema, {
+          engineOptions: {
+            defaultPrecision: PrecisionMode.Decimal,
+            clock: fixedClock,
+            timeZone: TimeZone.Utc,
+            idGenerator: () => `tx-${nextId++}`,
+            onTrace: (event) => traces.push(event.transactionId),
+          },
+        }),
+      ],
+      null as never,
+    );
+
+    try {
+      const provided = injector.get(EavEngineService);
+      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+
+      provided.setValue('a', 0.2);
+      expect(provided.getValue('sum')).toBe(0.4);
+      expect(traces).toContain('tx-1');
+    } finally {
+      injector.destroy();
+    }
+
+    const defaultOptionsInjector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(),
+        provideEavEngineOptions({
+          defaultPrecision: PrecisionMode.Decimal,
+          clock: fixedClock,
+          timeZone: TimeZone.Utc,
+        }),
+      ],
+      null as never,
+    );
+
+    try {
+      const provided = defaultOptionsInjector.get(EavEngineService);
+      provided.compile(schema);
+      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+
+      // Per-call engineOptions override DI defaults while preserving unspecified keys
+      provided.compile(schema, {
+        engineOptions: { defaultPrecision: PrecisionMode.Standard },
+      });
+      expect(provided.getValue('sum')).toBe(0.1 + 0.2);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+    } finally {
+      defaultOptionsInjector.destroy();
+    }
   });
 });

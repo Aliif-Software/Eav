@@ -3,6 +3,7 @@ import type { DependencyGraph } from '../graph/dependency-graph';
 import { EavProtocolError } from './errors';
 import type {
   AppendItemCommand,
+  CollectionRowEntry,
   EavField,
   EavSchema,
   IBlackboard,
@@ -74,6 +75,41 @@ export function listCollectionIndices(schema: EavSchema, collectionPath: string)
     if (match?.[1]) indices.add(parseInt(match[1], 10));
   }
   return Array.from(indices).sort((a, b) => a - b);
+}
+
+/**
+ * Collect all wildcard dependency keys (`items[*]`, `items[*].field`, and nested wildcards) under a
+ * collection.
+ */
+export function collectCollectionWildcardKeys(
+  schema: Readonly<EavSchema>,
+  collectionPath: string,
+  normalizedRoot: string,
+): string[] {
+  const keys: string[] = [`${normalizedRoot}[*]`];
+  if (collectionPath !== normalizedRoot) {
+    keys.push(`${collectionPath}[*]`);
+  }
+  const collectionField = schema[collectionPath];
+  const itemSchema = collectionField?.collection?.itemSchema;
+  if (!itemSchema) return keys;
+
+  const visit = (prefix: string, fields: Record<string, EavField>): void => {
+    for (const [name, field] of Object.entries(fields)) {
+      const wildcardPath = `${prefix}.${name}`;
+      keys.push(wildcardPath);
+      if (field.collection?.itemSchema) {
+        keys.push(`${wildcardPath}[*]`);
+        visit(`${wildcardPath}[*]`, field.collection.itemSchema);
+      }
+    }
+  };
+
+  visit(`${normalizedRoot}[*]`, itemSchema);
+  if (collectionPath !== normalizedRoot) {
+    visit(`${collectionPath}[*]`, itemSchema);
+  }
+  return keys;
 }
 
 /** Materialize a new collection item index in schema, compile fields, and stage values. */
@@ -200,4 +236,355 @@ export function executeRemoveCollectionItem(
     transactionCoordinator.stageDeletion(path);
   }
   return removedPaths;
+}
+
+export interface NestedCollectionRowBackup {
+  readonly path: string;
+  readonly rows: Map<string, number>;
+  readonly maxIndex: number | undefined;
+}
+
+/**
+ * Owns transactional collection row identity (`key <-> concreteIndex`), cached sorted row lists,
+ * monotonic per-collection max indices, and global row key sequence generation.
+ */
+export class CollectionRowRegistry {
+  private rows = new Map<string, Map<string, number>>();
+  private maxIndex = new Map<string, number>();
+  private readonly cache = new Map<string, readonly CollectionRowEntry[]>();
+  private rowKeySeq = 0;
+
+  clear(): void {
+    this.rows.clear();
+    this.maxIndex.clear();
+    this.cache.clear();
+    this.rowKeySeq = 0;
+  }
+
+  getRowKeySeq(): number {
+    return this.rowKeySeq;
+  }
+
+  setRowKeySeq(seq: number): void {
+    this.rowKeySeq = seq;
+  }
+
+  getMaxIndex(collectionPath: string): number | undefined {
+    return this.maxIndex.get(collectionPath);
+  }
+
+  getRows(collectionPath: string): readonly CollectionRowEntry[] {
+    const cached = this.cache.get(collectionPath);
+    if (cached) return cached;
+    const rows = this.rows.get(collectionPath);
+    if (!rows || rows.size === 0) {
+      const empty: readonly CollectionRowEntry[] = Object.freeze([]);
+      this.cache.set(collectionPath, empty);
+      return empty;
+    }
+    const entries = Array.from(rows.entries(), ([key, index]) =>
+      Object.freeze({ key, index }),
+    ).sort((a, b) => a.index - b.index);
+    const frozen = Object.freeze(entries);
+    this.cache.set(collectionPath, frozen);
+    return frozen;
+  }
+
+  getRowKey(collectionPath: string, index: number): string | undefined {
+    const rows = this.rows.get(collectionPath);
+    if (!rows) return undefined;
+    for (const [key, concreteIndex] of rows.entries()) {
+      if (concreteIndex === index) return key;
+    }
+    return undefined;
+  }
+
+  getConcreteIndex(collectionPath: string, rowKey: string): number | undefined {
+    return this.rows.get(collectionPath)?.get(rowKey);
+  }
+
+  resolvePath(collectionPath: string, rowKey: string, fieldName: string): string {
+    const concreteIndex = this.rows.get(collectionPath)?.get(rowKey);
+    return concreteIndex === undefined ? '' : `${collectionPath}[${concreteIndex}].${fieldName}`;
+  }
+
+  registerRow(collectionPath: string, concreteIndex: number): string | undefined {
+    let rows = this.rows.get(collectionPath);
+    if (!rows) {
+      rows = new Map();
+      this.rows.set(collectionPath, rows);
+    }
+    const prevMax = this.maxIndex.get(collectionPath);
+    if (prevMax === undefined || concreteIndex > prevMax) {
+      this.maxIndex.set(collectionPath, concreteIndex);
+    }
+    for (const existingIndex of rows.values()) {
+      if (existingIndex === concreteIndex) {
+        this.cache.delete(collectionPath);
+        return undefined;
+      }
+    }
+    const key = this.nextRowKey(collectionPath);
+    rows.set(key, concreteIndex);
+    this.cache.delete(collectionPath);
+    return key;
+  }
+
+  captureNestedRows(collectionPath: string, concreteIndex: number): NestedCollectionRowBackup[] {
+    const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
+    const captured: NestedCollectionRowBackup[] = [];
+    for (const [trackedPath, trackedRows] of this.rows.entries()) {
+      if (trackedPath.startsWith(nestedPrefix)) {
+        captured.push({
+          path: trackedPath,
+          rows: new Map(trackedRows),
+          maxIndex: this.maxIndex.get(trackedPath),
+        });
+      }
+    }
+    return captured;
+  }
+
+  unregisterRow(collectionPath: string, concreteIndex: number): void {
+    const rows = this.rows.get(collectionPath);
+    if (rows) {
+      for (const [key, existingIndex] of rows.entries()) {
+        if (existingIndex === concreteIndex) {
+          rows.delete(key);
+          break;
+        }
+      }
+      if (rows.size === 0) {
+        this.rows.delete(collectionPath);
+        this.maxIndex.delete(collectionPath);
+      } else if (this.maxIndex.get(collectionPath) === concreteIndex) {
+        let nextMax = -1;
+        for (const remainingIndex of rows.values()) {
+          if (remainingIndex > nextMax) nextMax = remainingIndex;
+        }
+        this.maxIndex.set(collectionPath, nextMax);
+      }
+    }
+    this.cache.delete(collectionPath);
+
+    const nestedPrefix = `${collectionPath}[${concreteIndex}].`;
+    for (const trackedPath of Array.from(this.rows.keys())) {
+      if (trackedPath.startsWith(nestedPrefix)) {
+        this.rows.delete(trackedPath);
+        this.maxIndex.delete(trackedPath);
+        this.cache.delete(trackedPath);
+      }
+    }
+  }
+
+  undoAppendRow(
+    collectionPath: string,
+    concreteIndex: number,
+    prevMaxIndex: number | undefined,
+    prevRowKeySeq: number,
+  ): void {
+    const rows = this.rows.get(collectionPath);
+    if (rows) {
+      for (const [key, existingIndex] of rows.entries()) {
+        if (existingIndex === concreteIndex) {
+          rows.delete(key);
+          break;
+        }
+      }
+      if (rows.size === 0) {
+        this.rows.delete(collectionPath);
+      }
+    }
+    if (prevMaxIndex === undefined) {
+      this.maxIndex.delete(collectionPath);
+    } else {
+      this.maxIndex.set(collectionPath, prevMaxIndex);
+    }
+    this.cache.delete(collectionPath);
+    this.rowKeySeq = prevRowKeySeq;
+  }
+
+  undoRemoveRow(
+    collectionPath: string,
+    concreteIndex: number,
+    removedRowKey: string | undefined,
+    prevMaxIndex: number | undefined,
+    removedNestedRows: readonly NestedCollectionRowBackup[],
+  ): void {
+    if (removedRowKey !== undefined) {
+      let rows = this.rows.get(collectionPath);
+      if (!rows) {
+        rows = new Map<string, number>();
+        this.rows.set(collectionPath, rows);
+      }
+      rows.set(removedRowKey, concreteIndex);
+    }
+    if (prevMaxIndex === undefined) {
+      this.maxIndex.delete(collectionPath);
+    } else {
+      this.maxIndex.set(collectionPath, prevMaxIndex);
+    }
+    this.cache.delete(collectionPath);
+
+    for (const nested of removedNestedRows) {
+      this.rows.set(nested.path, new Map(nested.rows));
+      if (nested.maxIndex !== undefined) {
+        this.maxIndex.set(nested.path, nested.maxIndex);
+      }
+      this.cache.delete(nested.path);
+    }
+  }
+
+  exportRows(): Record<string, readonly CollectionRowEntry[]> {
+    const result: Record<string, readonly CollectionRowEntry[]> = {};
+    for (const collectionPath of this.rows.keys()) {
+      const rows = this.getRows(collectionPath);
+      if (rows.length > 0) {
+        result[collectionPath] = rows.map((row) => ({ key: row.key, index: row.index }));
+      }
+    }
+    return result;
+  }
+
+  restoreRows(
+    schema: EavSchema,
+    rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+  ): void {
+    this.cache.clear();
+    if (!rows) {
+      this.reconcileAll(schema);
+      return;
+    }
+
+    this.rows.clear();
+    this.maxIndex.clear();
+    let maxSeq = 0;
+    for (const [collectionPath, entries] of Object.entries(rows)) {
+      const validIndices = new Set(listCollectionIndices(schema, collectionPath));
+      const rowMap = new Map<string, number>();
+      const seenIndices = new Set<number>();
+      for (const entry of entries) {
+        if (!validIndices.has(entry.index) || seenIndices.has(entry.index)) continue;
+        rowMap.set(entry.key, entry.index);
+        seenIndices.add(entry.index);
+        const match = entry.key.match(/#(\d+)$/);
+        if (match?.[1]) maxSeq = Math.max(maxSeq, Number(match[1]));
+      }
+      if (rowMap.size > 0) {
+        this.rows.set(collectionPath, rowMap);
+      }
+    }
+    this.rowKeySeq = Math.max(this.rowKeySeq, maxSeq);
+    this.reconcileAll(schema);
+  }
+
+  reconcileAll(schema: EavSchema): void {
+    const roots = this.collectSchemaCollectionRoots(schema);
+    for (const trackedPath of Array.from(this.rows.keys())) {
+      if (!roots.has(trackedPath)) {
+        this.rows.delete(trackedPath);
+        this.cache.delete(trackedPath);
+      }
+    }
+    for (const root of roots) {
+      this.reconcileCollection(schema, root);
+    }
+  }
+
+  hasDeltasChanged(
+    baseline: ReadonlyMap<string, ReadonlyMap<string, number | undefined>>,
+  ): boolean {
+    if (baseline.size === 0) return false;
+    for (const [collectionPath, keys] of baseline) {
+      const current = this.rows.get(collectionPath);
+      for (const [rowKey, initialIndex] of keys) {
+        if (current?.get(rowKey) !== initialIndex) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  hasSnapshotChanged(prior: ReadonlyMap<string, ReadonlyMap<string, number>>): boolean {
+    if (this.rows.size !== prior.size) return true;
+    for (const [collectionPath, currentRows] of this.rows.entries()) {
+      const priorRows = prior.get(collectionPath);
+      if (!priorRows || priorRows.size !== currentRows.size) return true;
+      for (const [rowKey, index] of currentRows.entries()) {
+        if (priorRows.get(rowKey) !== index) return true;
+      }
+    }
+    return false;
+  }
+
+  cloneRowsMap(): Map<string, Map<string, number>> {
+    const copy = new Map<string, Map<string, number>>();
+    for (const [collectionPath, rows] of this.rows.entries()) {
+      copy.set(collectionPath, new Map(rows));
+    }
+    return copy;
+  }
+
+  cloneMaxIndexMap(): Map<string, number> {
+    return new Map(this.maxIndex);
+  }
+
+  restoreFromBackup(
+    rows: ReadonlyMap<string, ReadonlyMap<string, number>>,
+    maxIndex: ReadonlyMap<string, number>,
+    rowKeySeq: number,
+  ): void {
+    this.rows = new Map(
+      Array.from(rows.entries(), ([collectionPath, entries]) => [collectionPath, new Map(entries)]),
+    );
+    this.maxIndex = new Map(maxIndex);
+    this.cache.clear();
+    this.rowKeySeq = rowKeySeq;
+  }
+
+  private nextRowKey(collectionPath: string): string {
+    this.rowKeySeq += 1;
+    return `${collectionPath}#${this.rowKeySeq}`;
+  }
+
+  private collectSchemaCollectionRoots(schema: EavSchema): Set<string> {
+    const roots = new Set<string>();
+    for (const [path, field] of Object.entries(schema)) {
+      if (field.collection) roots.add(path);
+      const match = path.match(/^(.+)\[(\d+)\]\./);
+      if (match?.[1]) roots.add(match[1]);
+    }
+    return roots;
+  }
+
+  private reconcileCollection(schema: EavSchema, collectionPath: string): void {
+    const indices = listCollectionIndices(schema, collectionPath);
+    const indexSet = new Set(indices);
+    const existing = this.rows.get(collectionPath) ?? new Map<string, number>();
+    const next = new Map<string, number>();
+    const indexToKey = new Map<number, string>();
+
+    for (const [key, concreteIndex] of existing.entries()) {
+      if (indexSet.has(concreteIndex) && !indexToKey.has(concreteIndex)) {
+        indexToKey.set(concreteIndex, key);
+      }
+    }
+    for (const concreteIndex of indices) {
+      const key = indexToKey.get(concreteIndex) ?? this.nextRowKey(collectionPath);
+      next.set(key, concreteIndex);
+    }
+
+    if (next.size === 0) {
+      this.rows.delete(collectionPath);
+      this.maxIndex.delete(collectionPath);
+    } else {
+      this.rows.set(collectionPath, next);
+      const lastIndex = indices[indices.length - 1];
+      if (lastIndex !== undefined) {
+        this.maxIndex.set(collectionPath, lastIndex);
+      }
+    }
+    this.cache.delete(collectionPath);
+  }
 }

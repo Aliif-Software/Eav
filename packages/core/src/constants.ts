@@ -91,6 +91,7 @@ export const SchemaLintCode = {
   EmptyValidation: 'EMPTY_VALIDATION',
   InvalidValidationSyntax: 'INVALID_VALIDATION_SYNTAX',
   ImpureFunctionCall: 'IMPURE_FUNCTION_CALL',
+  NonDecimalRound: 'NON_DECIMAL_ROUND',
 } as const;
 export type SchemaLintCode = (typeof SchemaLintCode)[keyof typeof SchemaLintCode];
 

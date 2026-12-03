@@ -16,7 +16,7 @@ pnpm add @aliifsoftware/eav-angular @aliifsoftware/eav-core
 | Import | Description |
 |--------|-------------|
 | `@aliifsoftware/eav-angular` | `SchemaTransform` and `NgEavSchema` types (zero `@angular/*` runtime imports) |
-| `@aliifsoftware/eav-angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideEavForm`, `provideEavEngine`, `provideEavHistory`, `provideEavFunctions`, `provideEavValidators`, `provideEavPlugins`, `provideEavTextResolver`, `provideEavFieldRenderers`), components, typed controls, and directives |
+| `@aliifsoftware/eav-angular/runtime` | Partial Ivy AOT Signal Form services, DI providers (`provideEavForm`, `provideEavEngine`, `provideEavEngineOptions`, `provideEavHistory`, `provideEavFunctions`, `provideEavValidators`, `provideEavPlugins`, `provideEavTextResolver`, `provideEavFieldRenderers`), components, typed controls, and directives |
 
 ## Automatic and Custom Layout Rendering
 
@@ -96,7 +96,7 @@ Register custom functions, validators, plugins, history, and an optional initial
 })
 ```
 
-- **Composable extensions:** `provideEavFunctions()`, `provideEavValidators()`, and `provideEavPlugins()` register extensions (including `pure?: boolean` function metadata) prior to compilation.
+- **Composable extensions:** `provideEavEngineOptions()`, `provideEavFunctions()`, `provideEavValidators()`, and `provideEavPlugins()` forward `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and register extensions (including `pure?: boolean` function metadata) prior to compilation. `provideEavEngine(schema, { engineOptions })` and `EavEngineService.compile(schema, { engineOptions })` also accept per-call `EngineOptions`.
 - **Angular 22 AOT and SSR safety:** `@aliifsoftware/eav-angular/runtime` ships partial Ivy compiled metadata for AOT builds, and all provider helpers use `useFactory` so they run cleanly in Angular SSR, Vitest, and non-DOM Node environments without the Angular Linker (verified in `tests/ssr.spec.ts`).
 - **History:** `provideEavHistory()` (or `provideEavForm()`) registers form-scoped `EavHistoryService`, wrapping `EngineHistory` with `canUndo`, `canRedo`, `depth`, `undo()`, `redo()`, `clear()`, and `migrate()`.
 - **Reactive i18n:** `provideEavTextResolver()` binds `EAV_TEXT_RESOLVER` to a plain object (`useValue`) or an injectable signal-backed service (`useExisting`) so built-in `<eav-field-shell>`, `<eav-field>`, `<eav-select-control>`, `<eav-radio-control>`, and `<eav-checkbox-control>` components resolve labels, hints, validation messages, and option labels reactively when locale signals change.

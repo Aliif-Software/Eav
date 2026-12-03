@@ -1,4 +1,4 @@
-import type { EavEngineWithValidation } from '@aliifsoftware/eav-core';
+import type { EavEngine } from '@aliifsoftware/eav-core';
 import { EavField, useEavCollection, useEavField } from '@aliifsoftware/eav-react';
 import { memo } from 'react';
 
@@ -8,7 +8,7 @@ const LineTotalCell = memo(function LineTotalCell({
   engine,
   path,
 }: {
-  engine: EavEngineWithValidation;
+  engine: EavEngine;
   path: string;
 }) {
   const field = useEavField(engine, path);
@@ -19,7 +19,7 @@ export function LineItemsTable({
   engine,
   onClearAll,
 }: {
-  engine: EavEngineWithValidation;
+  engine: EavEngine;
   onClearAll: () => void;
 }) {
   const { rows, count, resolveFieldPath, append, removeByKey } = useEavCollection(engine, 'items');

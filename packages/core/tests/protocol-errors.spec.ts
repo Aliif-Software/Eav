@@ -6,8 +6,8 @@ import {
   CommandType,
   DependencyGraph,
   EavEngine,
-  EavEngineWithValidation,
   EavProtocolError,
+  EavValidation,
   EngineHistory,
   ErrorCode,
   InMemoryBlackboard,
@@ -155,7 +155,8 @@ describe('Unified EavProtocolError contract', () => {
   });
 
   it('throws typed registry, validator, schema transform, migration, and derivation errors', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.registerFunction('DOUBLE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 2);
 
     expectProtocolError(
@@ -168,7 +169,7 @@ describe('Unified EavProtocolError contract', () => {
       ErrorCode.DuplicateFunction,
     );
     expectProtocolError(
-      () => engine.registerValidator('   ', () => true),
+      () => validation.registerValidator('   ', () => true),
       ErrorCode.InvalidValidatorName,
     );
 

@@ -22,12 +22,12 @@ Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as 
 - Wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
 - Structured evaluation diagnostics (`EvalError.path`, `dependencyPath`, `phase`, `rowKey`, `dependencyChain`) and zero-overhead opt-in `EngineOptions.onTrace` profiling hook
 - Versioned `AuthoringSchema` transformation via `SchemaTransform`
-- Synchronous and asynchronous validation (`EavEngineWithValidation`, `registerValidator`, `AsyncValidationService`) with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
+- Synchronous and asynchronous validation via composed `EavValidation(engine)`, `registerValidator`, and `AsyncValidationService(validation)` with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
 - `explain(path)` introspection, `exportState()` / `importState()`, atomic `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
 - `EavPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
 - Fixed-point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` helpers
 - Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built-ins
-- `lintSchema(schema, options?)` static schema linter with cycle checks and impure function warnings (`SchemaLintCode.ImpureFunctionCall`)
+- `lintSchema(schema, options?)` static schema linter with cycle checks, impure function warnings (`SchemaLintCode.ImpureFunctionCall`), and non-decimal `ROUND` warnings (`SchemaLintCode.NonDecimalRound`)
 
 ## Quick Start
 
@@ -78,17 +78,18 @@ Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineO
 
 ## Numeric Precision Boundary
 
-Fields with `precision: NumericMode.Decimal` use `ScaledBigIntDecimalAdapter` (six decimal places in `BigInt` intermediates, rejecting magnitudes above `1e15`). Because values are stored and returned as JS `number` values, results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`.
+Pass `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions` (or set `precision: PrecisionMode.Decimal` on individual fields) to evaluate financial and currency expressions through `ScaledBigIntDecimalAdapter` (six decimal places in `BigInt` intermediates, rejecting magnitudes above `1e15`). Because values are stored and returned as JS `number` values, results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`.
 
 ## Validation
 
-Use `EavEngineWithValidation` when your schema includes `validations`:
+Compose `EavValidation` around any `EavEngine` when your schema includes `validations`:
 
 ```typescript
-import { EavEngineWithValidation } from '@aliifsoftware/eav-core';
+import { EavEngine, EavValidation } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngineWithValidation();
-engine.registerValidator('even', (val) => typeof val === 'number' && val % 2 === 0);
+const engine = new EavEngine();
+const validation = new EavValidation(engine);
+validation.registerValidator('even', (val) => typeof val === 'number' && val % 2 === 0);
 
 engine.compile({
   qty: {
@@ -100,7 +101,7 @@ engine.compile({
   },
 });
 
-const result = engine.validateField('qty');
+const result = validation.validateField('qty');
 ```
 
 Validation rules can reference the field's path, the `value` alias, built-in validators (`required`, `requiredTrue`, `email`), or custom validators registered via `registerValidator()`. Hidden fields are skipped during validation. Every visibility rule requires an explicit `onHide` policy of `omit`, `preserve`, or `reset`.

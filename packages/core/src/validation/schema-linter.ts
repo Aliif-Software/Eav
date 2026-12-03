@@ -1,5 +1,11 @@
 import { SchemaLintCode, ValidationRuleName } from '../constants';
-import type { EavField, EavSchema, IFunctionRegistryView } from '../core/model';
+import {
+  FunctionName,
+  PrecisionMode,
+  type EavField,
+  type EavSchema,
+  type IFunctionRegistryView,
+} from '../core/model';
 import { FunctionRegistry } from '../core/registry';
 import {
   DependencyGraph,
@@ -25,6 +31,7 @@ export interface SchemaLintResult {
 
 export interface SchemaLintOptions {
   readonly registry?: IFunctionRegistryView;
+  readonly defaultPrecision?: PrecisionMode;
 }
 
 /**
@@ -52,6 +59,7 @@ export function lintSchema(schema: EavSchema, options?: SchemaLintOptions): Sche
       referenced,
       issues,
       schema,
+      options?.defaultPrecision,
     );
   }
 
@@ -105,6 +113,25 @@ function lintImpureCalls(
   }
 }
 
+function lintNonDecimalRound(
+  ast: ASTNode,
+  path: string,
+  field: EavField,
+  defaultPrecision: PrecisionMode | undefined,
+  issues: SchemaLintIssue[],
+): void {
+  const effectivePrecision = field.precision ?? defaultPrecision;
+  if (effectivePrecision === PrecisionMode.Decimal) return;
+  if (extractCalledFunctions(ast).includes(FunctionName.Round)) {
+    issues.push({
+      severity: 'warning',
+      code: SchemaLintCode.NonDecimalRound,
+      path,
+      message: `Rule at "${path}" calls "${FunctionName.Round}" without PrecisionMode.Decimal; set field.precision or EngineOptions.defaultPrecision to PrecisionMode.Decimal to avoid IEEE-754 drift`,
+    });
+  }
+}
+
 function lintField(
   path: string,
   field: EavField,
@@ -115,6 +142,7 @@ function lintField(
   referenced: Set<string>,
   issues: SchemaLintIssue[],
   schema: EavSchema,
+  defaultPrecision: PrecisionMode | undefined,
 ): void {
   const allDeps: string[] = [];
 
@@ -137,6 +165,7 @@ function lintField(
         });
       } else {
         lintImpureCalls(parseResult.node, path, 'Rule', registry, issues);
+        lintNonDecimalRound(parseResult.node, path, field, defaultPrecision, issues);
         const deps = extractDependencies(parseResult.node);
         allDeps.push(...deps);
         for (const dep of deps) {
@@ -196,7 +225,14 @@ function lintField(
   lintValidations(path, field, parser, registry, issues);
 
   if (field.collection?.itemSchema) {
-    lintCollectionItemSchema(path, field.collection.itemSchema, parser, registry, issues);
+    lintCollectionItemSchema(
+      path,
+      field.collection.itemSchema,
+      parser,
+      registry,
+      issues,
+      defaultPrecision,
+    );
   }
 }
 
@@ -206,6 +242,7 @@ function lintCollectionItemSchema(
   parser: Parser,
   registry: IFunctionRegistryView,
   issues: SchemaLintIssue[],
+  defaultPrecision: PrecisionMode | undefined,
 ): void {
   for (const [itemKey, itemField] of Object.entries(itemSchema)) {
     const itemPath = `${collectionPath}[*].${itemKey}`;
@@ -229,6 +266,7 @@ function lintCollectionItemSchema(
           });
         } else {
           lintImpureCalls(parseResult.node, itemPath, 'Rule', registry, issues);
+          lintNonDecimalRound(parseResult.node, itemPath, itemField, defaultPrecision, issues);
         }
       }
     }
@@ -259,7 +297,14 @@ function lintCollectionItemSchema(
     lintValidations(itemPath, itemField, parser, registry, issues);
 
     if (itemField.collection?.itemSchema) {
-      lintCollectionItemSchema(itemPath, itemField.collection.itemSchema, parser, registry, issues);
+      lintCollectionItemSchema(
+        itemPath,
+        itemField.collection.itemSchema,
+        parser,
+        registry,
+        issues,
+        defaultPrecision,
+      );
     }
   }
 }

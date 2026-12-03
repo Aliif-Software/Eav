@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { EngineLimit, RoundingMode } from '../src/constants';
+import { EavEngine } from '../src/core/engine';
+import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { roundFixed, roundSignificant } from '../src/precision';
+import { EavValidation } from '../src/validation/eav-validation';
 
 describe('decimal-precision', () => {
   it('avoids IEEE-754 half-up drift on currency values', () => {
@@ -48,5 +51,50 @@ describe('decimal-precision', () => {
     expect(() =>
       roundFixed(`0.${'0'.repeat(EngineLimit.MaxDecimalPrecisionDigits + 1)}1`, 2),
     ).toThrow(RangeError);
+  });
+
+  it('applies EngineOptions.defaultPrecision across rules, visibility, validations, and collections while honoring field overrides', () => {
+    const engine = new EavEngine(undefined, undefined, {
+      defaultPrecision: PrecisionMode.Decimal,
+    });
+    const validation = new EavValidation(engine);
+    engine.compile({
+      a: { value: 0.1 },
+      b: { value: 0.2 },
+      sum: { rule: 'a + b' },
+      exactVisible: {
+        value: 'shown',
+        visibility: { rule: 'a + b == 0.3', onHide: HiddenValueBehavior.Preserve },
+      },
+      checked: {
+        value: 0.3,
+        validations: [{ rule: 'value >= a + b', message: 'Must reach sum' }],
+      },
+      standardSum: {
+        rule: 'a + b',
+        precision: PrecisionMode.Standard,
+      },
+      items: {
+        collection: {
+          itemSchema: {
+            price: { value: 0.1 },
+            line: { rule: 'price + 0.2' },
+          },
+        },
+      },
+    });
+    engine.appendItem('items', { price: 0.1 });
+
+    expect(engine.getBlackboard().get('sum')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.isFieldVisible('exactVisible')).toBe(true);
+    expect(validation.validateField('checked').valid).toBe(true);
+    expect(engine.getBlackboard().get('items[0].line')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('standardSum')).toEqual({
+      kind: 'value',
+      value: 0.1 + 0.2,
+    });
+
+    validation.destroy();
+    engine.destroy();
   });
 });

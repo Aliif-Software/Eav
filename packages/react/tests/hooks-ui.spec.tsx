@@ -4,7 +4,7 @@ import {
   AsyncValidationService,
   CommandOrigin,
   CommandType,
-  EavEngineWithValidation,
+  EavEngine,
   EavProtocolError,
   EngineHistory,
   ErrorCode,
@@ -49,7 +49,7 @@ describe('React hook isolation and core-backed row identity', () => {
       );
     }
 
-    const BProbe = memo(function BProbe({ engine }: { engine: EavEngineWithValidation }) {
+    const BProbe = memo(function BProbe({ engine }: { engine: EavEngine }) {
       const b = useEavField(engine, 'b');
       bRenders += 1;
       return <span data-testid="b-val">{String(b.value)}</span>;
@@ -187,7 +187,7 @@ describe('React hook isolation and core-backed row identity', () => {
         const unsub = eav.engine.subscribe(() => {
           stateEmissions += 1;
         });
-        const asyncService = new AsyncValidationService(eav.engine, { debounceMs: 1 });
+        const asyncService = new AsyncValidationService(eav.validation, { debounceMs: 1 });
         asyncService.registerAsyncValidator('username', async () => ({
           path: 'username',
           valid: false,
@@ -211,10 +211,10 @@ describe('React hook isolation and core-backed row identity', () => {
   });
 
   it('updates useEngineVersion(rawEngine) even when useEavEngine() is not mounted', () => {
-    const rawEngine = new EavEngineWithValidation();
+    const rawEngine = new EavEngine();
     rawEngine.compile({ count: { value: 1 } });
 
-    function VersionProbe({ engine }: { engine: EavEngineWithValidation }) {
+    function VersionProbe({ engine }: { engine: EavEngine }) {
       const version = useEngineVersion(engine);
       return <span data-testid="ver">{version}</span>;
     }
@@ -236,10 +236,10 @@ describe('React hook isolation and core-backed row identity', () => {
   });
 
   it('keeps useEavHistory subscriptions intact under React StrictMode and detaches on unmount', () => {
-    const rawEngine = new EavEngineWithValidation();
+    const rawEngine = new EavEngine();
     rawEngine.compile({ a: { value: 1 } });
 
-    function HistoryProbe({ engine }: { engine: EavEngineWithValidation }) {
+    function HistoryProbe({ engine }: { engine: EavEngine }) {
       const history = useEavHistory(engine);
       return (
         <div>

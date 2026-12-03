@@ -6,6 +6,8 @@ Framework-independent, deterministic computation and rules runtime for schema-dr
 
 EAV evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@aliifsoftware/eav-core` has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
 
+**What this is not:** Despite the name, EAV is a client, server, and edge computation and form-logic rules runtime, not an SQL or database Entity-Attribute-Value schema library. See [Comparison with Alternatives](./docs/COMPARISON.md) for how it compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
+
 ## Packages
 
 | Package | Description |
@@ -52,9 +54,27 @@ Custom functions must be registered before calling `compile()`.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
 - Call `lintSchema(schema, { registry })` to detect calls to `TODAY()` or custom `pure: false` functions across rules, visibility expressions, validations, and nested collections (`SchemaLintCode.ImpureFunctionCall`).
 
-## Numeric Precision Boundary
+## Money and Decimal Precision
 
-- Fields with `precision: NumericMode.Decimal` use `ScaledBigIntDecimalAdapter`, which performs six-decimal fixed-point arithmetic in `BigInt` intermediates and rejects magnitudes above `1e15`.
+JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 === 0.30000000000000004`). For financial, tax, or currency schemas, opt into fixed-point decimal arithmetic:
+
+```typescript
+import { EavEngine, PrecisionMode } from '@aliifsoftware/eav-core';
+
+// Apply fixed-point decimal math to every field by default (fields can still override per path)
+const engine = new EavEngine(undefined, undefined, {
+  defaultPrecision: PrecisionMode.Decimal,
+});
+engine.compile({
+  a: { value: 0.1 },
+  b: { value: 0.2 },
+  total: { rule: 'a + b' }, // 0.3 (exact)
+});
+```
+
+- Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
+- `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
+- `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates and rejects magnitudes above `1e15`.
 - Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
 - Computed values are stored and returned as JS `number` values (about 15 significant digits in total). Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Store values requiring higher precision as strings or scaled integers in application storage.
 
@@ -71,7 +91,6 @@ All three invoice reference apps execute the same authoring schema from [`apps/s
 - **Cloudflare Workers + Hono (`apps/edge/rules-api`)**: stateless `POST /evaluate` and `POST /explain` JSON API running `@aliifsoftware/eav-core` on Workers with no `nodejs_compat` flag. See [`apps/edge/rules-api/README.md`](./apps/edge/rules-api/README.md).
 - **Angular 22 Demo (`apps/angular/invoice-demo`)**: start with `pnpm run demo:angular` on `http://localhost:4200`. Non-DOM Angular SSR compatibility is verified in [`packages/angular/tests/ssr.spec.ts`](./packages/angular/tests/ssr.spec.ts).
 - **React 19 Demo (`apps/react/invoice-demo`)**: start with `pnpm run demo:react` on `http://localhost:4201`.
-- **Domain reference applications**: `@aliifsoftware/eav-core` powers domain rule engines including `zakatcalc` and `mirathcalc`.
 
 ### Angular Usage
 
@@ -124,7 +143,19 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Packages are published under `0.1.0-beta.*`. Minor breaking contract refinements may occur before `1.0.0` and are recorded in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.2` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+
+### API Stability Tiers
+
+| Tier | Surfaces |
+|------|----------|
+| Stable | `EavEngine` (`compile`, `dispatch`, `batch`, `execute`, `preview`, `subscribe`), `ChangeSet`, `ActionCommand`, `exportState`, `importState`, collection row identity, `ErrorCode`, `PrecisionMode`, `HiddenValueBehavior` |
+| Likely stable | `EavValidation`, `AsyncValidationService`, `EngineHistory`, `SchemaTransform`, `applyMigrations`, `lintSchema`, Angular and React adapters |
+| Experimental | `EavPlugin` lifecycle hooks, `EngineOptions.onTrace` trace payload details |
+
+### Packaging Note
+
+All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps, with `"type": "commonjs"` kept for CommonJS compatibility alongside native ESM imports. Both formats are verified on every build by `pnpm run verify:pack`.
 
 | Target | Supported Versions |
 |--------|--------------------|
@@ -163,8 +194,11 @@ packages/react                 React hooks, form context, and headless primitive
 
 - [API Reference](./API.md)
 - [Design Contract](./DESIGN.md)
+- [Comparison with Alternatives](./docs/COMPARISON.md)
 - [Benchmarks](./docs/BENCHMARKS.md)
 - [Known Limitations](./docs/LIMITATIONS.md)
+- [Roadmap](./ROADMAP.md)
+- [Security Policy](./SECURITY.md)
 - [Release Guide](./docs/RELEASING.md)
 - [Changelog](./CHANGELOG.md)
 - [Style Guide](./STYLE_GUIDE.md)

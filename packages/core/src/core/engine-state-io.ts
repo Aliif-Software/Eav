@@ -1,4 +1,6 @@
 import { CommandOrigin, CommandType, ErrorCode } from '../constants';
+import type { DependencyGraph } from '../graph/dependency-graph';
+import type { CollectionRowRegistry } from './collection-runtime';
 import { EavProtocolError } from './errors';
 import type {
   ActionCommand,
@@ -8,11 +10,82 @@ import type {
   ExportedEngineState,
   IBlackboard,
 } from './model';
+import { cloneCompiledField, cloneSchema } from './schema-validator';
 import {
   buildExportedState,
   existingCollectionIndices,
   presentCollectionIndices,
 } from './state-io';
+import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
+
+export interface EngineStateBackup {
+  schema: EavSchema;
+  compiledFields: Map<string, CompiledField>;
+  dependencyGraph: DependencyGraph;
+  collectionRows: Map<string, Map<string, number>>;
+  collectionMaxIndex: Map<string, number>;
+  rowKeySeq: number;
+  omitVisibilityPaths: Set<string>;
+  resetVisibilityPaths: Set<string>;
+  wildcardConcretePaths: Map<string, Set<string>>;
+}
+
+export function createEngineStateBackup(params: {
+  readonly schema: EavSchema;
+  readonly compiledFields: ReadonlyMap<string, CompiledField>;
+  readonly dependencyGraph: DependencyGraph;
+  readonly rowRegistry: CollectionRowRegistry;
+  readonly visibilityStore: VisibilityStateStore;
+  readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
+}): EngineStateBackup {
+  const compiledFieldsCopy = new Map<string, CompiledField>();
+  for (const [path, compiled] of params.compiledFields.entries()) {
+    compiledFieldsCopy.set(path, cloneCompiledField(compiled));
+  }
+  const wildcardConcreteCopy = new Map<string, Set<string>>();
+  for (const [wildcardPath, concretePaths] of params.wildcardConcretePaths.entries()) {
+    wildcardConcreteCopy.set(wildcardPath, new Set(concretePaths));
+  }
+  return {
+    schema: cloneSchema(params.schema),
+    compiledFields: compiledFieldsCopy,
+    dependencyGraph: params.dependencyGraph.clone(),
+    collectionRows: params.rowRegistry.cloneRowsMap(),
+    collectionMaxIndex: params.rowRegistry.cloneMaxIndexMap(),
+    rowKeySeq: params.rowRegistry.getRowKeySeq(),
+    omitVisibilityPaths: params.visibilityStore.cloneOmitPaths(),
+    resetVisibilityPaths: params.visibilityStore.cloneResetPaths(),
+    wildcardConcretePaths: wildcardConcreteCopy,
+  };
+}
+
+export function restoreEngineStateBackup(
+  backup: EngineStateBackup,
+  rowRegistry: CollectionRowRegistry,
+  visibilityStore: VisibilityStateStore,
+): {
+  readonly schema: EavSchema;
+  readonly compiledFields: Map<string, CompiledField>;
+  readonly dependencyGraph: DependencyGraph;
+  readonly wildcardConcretePaths: Map<string, Set<string>>;
+} {
+  const restoredCompiledFields = new Map<string, CompiledField>();
+  for (const [path, compiled] of backup.compiledFields.entries()) {
+    restoredCompiledFields.set(path, cloneCompiledField(compiled));
+  }
+  const restoredWildcards = new Map<string, Set<string>>();
+  for (const [wildcardPath, concretePaths] of backup.wildcardConcretePaths.entries()) {
+    restoredWildcards.set(wildcardPath, new Set(concretePaths));
+  }
+  rowRegistry.restoreFromBackup(backup.collectionRows, backup.collectionMaxIndex, backup.rowKeySeq);
+  visibilityStore.restoreIndexes(backup.omitVisibilityPaths, backup.resetVisibilityPaths);
+  return {
+    schema: cloneSchema(backup.schema),
+    compiledFields: restoredCompiledFields,
+    dependencyGraph: backup.dependencyGraph.clone(),
+    wildcardConcretePaths: restoredWildcards,
+  };
+}
 
 export interface EngineStateIoHost {
   getSchemaVersion(): string | undefined;

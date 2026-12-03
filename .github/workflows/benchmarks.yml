@@ -1,0 +1,47 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  benchmark-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.0.9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Run benchmark report on Linux
+        run: |
+          pnpm run benchmark:report | tee benchmark-report-linux.md
+          {
+            echo "## Linux Runner Benchmark Report"
+            echo ""
+            cat benchmark-report-linux.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Record package bundle sizes
+        run: |
+          node scripts/verify-release.mjs | tee release-check.txt
+          {
+            echo ""
+            echo "## Package Bundle Sizes"
+            echo '```'
+            cat release-check.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-report-linux
+          path: benchmark-report-linux.md
