@@ -1,11 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { ErrorCode } from '../src/constants';
+import {
+  CommandOrigin,
+  CommandType,
+  ErrorCode,
+  EvalPhase,
+  ResetMode,
+  ResetScope,
+} from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
 import {
   ArityKind,
   EavSchema,
+  FunctionName,
   PrecisionMode,
   SetValueCommand,
   DeleteCommand,
@@ -27,7 +35,7 @@ describe('EavEngine', () => {
   describe('lifecycle', () => {
     it('should require compile() before dispatch', () => {
       expect(() => {
-        engine.dispatch({ path: 'X', type: 'SET_VALUE', payload: 1 } as SetValueCommand);
+        engine.dispatch({ path: 'X', type: CommandType.SetValue, payload: 1 } as SetValueCommand);
       }).toThrow('Engine not compiled');
     });
 
@@ -47,7 +55,7 @@ describe('EavEngine', () => {
         Total: { rule: '' },
       };
 
-      expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
+      expect(() => engine.compile(schema)).toThrow(ErrorCode.CompileInvalidSyntax);
     });
 
     it('should reject whitespace-only rules during compile', () => {
@@ -55,7 +63,7 @@ describe('EavEngine', () => {
         Total: { rule: '   ' },
       };
 
-      expect(() => engine.compile(schema)).toThrow('COMPILE_INVALID_SYNTAX');
+      expect(() => engine.compile(schema)).toThrow(ErrorCode.CompileInvalidSyntax);
     });
 
     it('should freeze registry on compile', () => {
@@ -121,8 +129,11 @@ describe('EavEngine', () => {
       expect(engine.getBlackboard().get('Result')).toEqual({
         kind: 'error',
         error: {
-          code: 'EVAL_TYPE_MISMATCH',
+          code: ErrorCode.EvalTypeMismatch,
           message: 'Expected number, got string',
+          path: 'Result',
+          phase: EvalPhase.Evaluate,
+          dependencyChain: ['Result'],
         },
       });
     });
@@ -147,7 +158,7 @@ describe('EavEngine', () => {
     it('should dispatch SET_VALUE and return ChangeSet', () => {
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 200,
       } as SetValueCommand);
 
@@ -159,7 +170,7 @@ describe('EavEngine', () => {
     it('should dispatch DELETE and track in deletedPaths', () => {
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'DELETE',
+        type: CommandType.Delete,
       } as DeleteCommand);
 
       expect(changeSet.deletedPaths).toContain('Price');
@@ -176,11 +187,11 @@ describe('EavEngine', () => {
 
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'DELETE',
+        type: CommandType.Delete,
       } as DeleteCommand);
 
       expect(changeSet.deletedPaths).toContain('Price');
-      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(changeSet.errors['Total']?.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
       expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
     });
 
@@ -191,16 +202,20 @@ describe('EavEngine', () => {
         Price: { value: 100 },
         Total: { rule: 'Price + 1' },
       });
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 200,
+      } as SetValueCommand);
 
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'RESET',
-        payload: { scope: 'PATH', mode: 'DELETE' },
+        type: CommandType.Reset,
+        payload: { scope: ResetScope.Path, mode: ResetMode.Delete },
       } as ResetCommand);
 
       expect(changeSet.deletedPaths).toContain('Price');
-      expect(changeSet.errors['Total']?.code).toBe('EVAL_UNDEFINED_RUNTIME_VALUE');
+      expect(changeSet.errors['Total']?.code).toBe(ErrorCode.EvalUndefinedRuntimeValue);
       expect(engine.getBlackboard().get('Total')?.kind).toBe('error');
     });
 
@@ -211,12 +226,16 @@ describe('EavEngine', () => {
         Price: { value: 100 },
         Total: { rule: 'Price + 1' },
       });
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 200,
+      } as SetValueCommand);
 
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'RESET',
-        payload: { scope: 'PATH', mode: 'TO_SCHEMA_DEFAULT' },
+        type: CommandType.Reset,
+        payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
       } as ResetCommand);
 
       expect(changeSet.changes['Price']).toBe(100);
@@ -227,9 +246,9 @@ describe('EavEngine', () => {
     it('should include origin in command', () => {
       const changeSet = engine.dispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 200,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       } as SetValueCommand);
 
       expect(changeSet.changes['Price']).toBe(200);
@@ -247,9 +266,9 @@ describe('EavEngine', () => {
 
     it('should execute multiple commands in one transaction', () => {
       const changeSet = engine.batch((dispatch) => {
-        dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
-        dispatch({ path: 'B', type: 'SET_VALUE', payload: 20 } as SetValueCommand);
-        dispatch({ path: 'C', type: 'SET_VALUE', payload: 30 } as SetValueCommand);
+        dispatch({ path: 'A', type: CommandType.SetValue, payload: 10 } as SetValueCommand);
+        dispatch({ path: 'B', type: CommandType.SetValue, payload: 20 } as SetValueCommand);
+        dispatch({ path: 'C', type: CommandType.SetValue, payload: 30 } as SetValueCommand);
       });
 
       expect(Object.keys(changeSet.changes)).toHaveLength(3);
@@ -263,8 +282,8 @@ describe('EavEngine', () => {
       engine.subscribe(listener);
 
       engine.batch((dispatch) => {
-        dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
-        dispatch({ path: 'B', type: 'SET_VALUE', payload: 20 } as SetValueCommand);
+        dispatch({ path: 'A', type: CommandType.SetValue, payload: 10 } as SetValueCommand);
+        dispatch({ path: 'B', type: CommandType.SetValue, payload: 20 } as SetValueCommand);
       });
 
       expect(listener).toHaveBeenCalledTimes(1);
@@ -276,7 +295,7 @@ describe('EavEngine', () => {
 
       expect(() => {
         engine.batch((dispatch) => {
-          dispatch({ path: 'A', type: 'SET_VALUE', payload: 999 } as SetValueCommand);
+          dispatch({ path: 'A', type: CommandType.SetValue, payload: 999 } as SetValueCommand);
           // Simulate an error by throwing
           throw new Error('Intentional error');
         });
@@ -298,7 +317,7 @@ describe('EavEngine', () => {
 
       expect(() => {
         engine.batch((dispatch) => {
-          dispatch({ path: 'A', type: 'SET_VALUE', payload: 10 } as SetValueCommand);
+          dispatch({ path: 'A', type: CommandType.SetValue, payload: 10 } as SetValueCommand);
           throw new Error('Intentional error');
         });
       }).toThrow('Intentional error');
@@ -317,7 +336,11 @@ describe('EavEngine', () => {
       const listener = vi.fn();
       engine.subscribe(listener);
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 200,
+      } as SetValueCommand);
 
       expect(listener).toHaveBeenCalledTimes(1);
       expect(listener).toHaveBeenCalledWith(
@@ -334,7 +357,11 @@ describe('EavEngine', () => {
       engine.subscribe(listener1);
       engine.subscribe(listener2);
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 200,
+      } as SetValueCommand);
 
       expect(listener1).toHaveBeenCalledTimes(1);
       expect(listener2).toHaveBeenCalledTimes(1);
@@ -344,12 +371,20 @@ describe('EavEngine', () => {
       const listener = vi.fn();
       const unsubscribe = engine.subscribe(listener);
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 200,
+      } as SetValueCommand);
       expect(listener).toHaveBeenCalledTimes(1);
 
       unsubscribe();
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 300 } as SetValueCommand);
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 300,
+      } as SetValueCommand);
       expect(listener).toHaveBeenCalledTimes(1); // Still 1, not 2
     });
 
@@ -364,7 +399,11 @@ describe('EavEngine', () => {
 
       // Should not throw
       expect(() => {
-        engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 200 } as SetValueCommand);
+        engine.dispatch({
+          path: 'Price',
+          type: CommandType.SetValue,
+          payload: 200,
+        } as SetValueCommand);
       }).not.toThrow();
 
       expect(goodListener).toHaveBeenCalled(); // Good listener still called
@@ -380,7 +419,7 @@ describe('EavEngine', () => {
       expect(() => {
         engine.dispatch({
           path: 'Price',
-          type: 'PATCH_METADATA',
+          type: CommandType.PatchMetadata,
           payload: { rule: '' },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
@@ -391,7 +430,7 @@ describe('EavEngine', () => {
       expect(() => {
         engine.dispatch({
           path: 'Price',
-          type: 'PATCH_METADATA',
+          type: CommandType.PatchMetadata,
           payload: { rule: 'Tax * 2' },
         } as PatchMetadataCommand);
       }).not.toThrow();
@@ -408,7 +447,7 @@ describe('EavEngine', () => {
 
       const patchResult = engine.dispatch({
         path: 'X',
-        type: 'PATCH_METADATA',
+        type: CommandType.PatchMetadata,
         payload: { rule: 'B' },
       } as PatchMetadataCommand);
 
@@ -416,7 +455,7 @@ describe('EavEngine', () => {
 
       const aChange = engine.dispatch({
         path: 'A',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 99,
       } as SetValueCommand);
 
@@ -426,7 +465,7 @@ describe('EavEngine', () => {
 
       const bChange = engine.dispatch({
         path: 'B',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 7,
       } as SetValueCommand);
 
@@ -447,7 +486,7 @@ describe('EavEngine', () => {
         engine.batch((dispatch) => {
           dispatch({
             path: 'X',
-            type: 'PATCH_METADATA',
+            type: CommandType.PatchMetadata,
             payload: { rule: 'B' },
           } as PatchMetadataCommand);
           throw new Error('Intentional error');
@@ -456,7 +495,7 @@ describe('EavEngine', () => {
 
       const aChange = engine.dispatch({
         path: 'A',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 5,
       } as SetValueCommand);
       expect(aChange.changes['X']).toBe(5);
@@ -464,7 +503,7 @@ describe('EavEngine', () => {
 
       const bChange = engine.dispatch({
         path: 'B',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 100,
       } as SetValueCommand);
       expect(bChange.changes['X']).toBeUndefined();
@@ -482,10 +521,10 @@ describe('EavEngine', () => {
       expect(() => {
         engine.dispatch({
           path: 'B',
-          type: 'PATCH_METADATA',
+          type: CommandType.PatchMetadata,
           payload: { rule: 'X + 1' },
         } as PatchMetadataCommand);
-      }).toThrow('COMPILE_CYCLE_DETECTED');
+      }).toThrow(ErrorCode.CompileCycleDetected);
 
       // Rejection must leave prior state intact
       expect(engine.getBlackboard().get('B')).toEqual({ kind: 'value', value: 1 });
@@ -494,7 +533,7 @@ describe('EavEngine', () => {
       // Engine should continue processing new transactions
       const postRejection = engine.dispatch({
         path: 'A',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 2,
       } as SetValueCommand);
       expect(postRejection.changes['B']).toBe(2);
@@ -503,7 +542,7 @@ describe('EavEngine', () => {
       // Metadata correction should succeed and unlock new dependency shape
       const correction = engine.dispatch({
         path: 'B',
-        type: 'PATCH_METADATA',
+        type: CommandType.PatchMetadata,
         payload: { rule: 'A + 10' },
       } as PatchMetadataCommand);
       expect(correction.changes['B']).toBe(12);
@@ -514,7 +553,7 @@ describe('EavEngine', () => {
       expect(() => {
         engine.dispatch({
           path: 'Price',
-          type: 'PATCH_METADATA',
+          type: CommandType.PatchMetadata,
           payload: { visibility: { onHide: HiddenValueBehavior.Preserve, rule: '   ' } },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
@@ -522,7 +561,7 @@ describe('EavEngine', () => {
       expect(() => {
         engine.dispatch({
           path: 'Price',
-          type: 'PATCH_METADATA',
+          type: CommandType.PatchMetadata,
           payload: { visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'Price >>>' } },
         } as PatchMetadataCommand);
       }).toThrow('Invalid PATCH_METADATA');
@@ -627,19 +666,26 @@ describe('EavEngine', () => {
         init: () => {},
         onDestroy: () => {},
         deriveCommands: (command) =>
-          command.type === 'SET_VALUE' && command.path === 'Price' && command.payload === 10
+          command.type === CommandType.SetValue &&
+          command.path === 'Price' &&
+          command.payload === 10
             ? [
                 {
-                  type: 'SET_VALUE',
+                  type: CommandType.SetValue,
                   path: 'Price',
                   payload: 999,
-                  origin: 'SYSTEM',
+                  origin: CommandOrigin.System,
                 } as SetValueCommand,
               ]
             : [],
       });
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' });
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 10,
+        origin: CommandOrigin.User,
+      });
       expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 999 });
     });
 
@@ -654,30 +700,84 @@ describe('EavEngine', () => {
       });
 
       expect(() =>
-        engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' }),
-      ).toThrow('MAX_DERIVATION_PASSES_EXCEEDED');
+        engine.dispatch({
+          path: 'Price',
+          type: CommandType.SetValue,
+          payload: 10,
+          origin: CommandOrigin.User,
+        }),
+      ).toThrow(ErrorCode.MaxDerivationPassesExceeded);
     });
 
-    it('blocks reentrant dispatch during emit', () => {
+    it('queues reentrant dispatch FIFO during emit up to the configured bound', () => {
       engine.compile({ Price: { value: 100 } });
       let reentrantError = '';
+      let dispatches = 0;
 
       engine.registerPlugin({
         name: 'reentrant',
         init: () => {},
         onDestroy: () => {},
         afterTransaction: () => {
+          dispatches += 1;
+          if (dispatches > 1) return;
           try {
-            engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 999, origin: 'SYSTEM' });
+            engine.dispatch({
+              path: 'Price',
+              type: CommandType.SetValue,
+              payload: 999,
+              origin: CommandOrigin.System,
+            });
           } catch (error) {
             reentrantError = error instanceof Error ? error.message : String(error);
           }
         },
       });
 
-      engine.dispatch({ path: 'Price', type: 'SET_VALUE', payload: 10, origin: 'USER' });
+      engine.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 10,
+        origin: CommandOrigin.User,
+      });
+      expect(reentrantError).toBe('');
+      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 999 });
+    });
+
+    it('bounds the reentrant dispatch queue to avoid infinite listener loops', () => {
+      const bounded = new EavEngine(undefined, undefined, { maxReentrantQueueDepth: 2 });
+      bounded.compile({ Price: { value: 100 } });
+      let reentrantError = '';
+
+      bounded.registerPlugin({
+        name: 'loop',
+        init: () => {},
+        onDestroy: () => {},
+        afterTransaction: () => {
+          try {
+            bounded.dispatch({
+              path: 'Price',
+              type: CommandType.SetValue,
+              payload: (() => {
+                const node = bounded.getBlackboard().get('Price');
+                return node?.kind === 'value' ? Number(node.value) + 1 : 1;
+              })(),
+              origin: CommandOrigin.System,
+            });
+          } catch (error) {
+            reentrantError = error instanceof Error ? error.message : String(error);
+          }
+        },
+      });
+
+      bounded.dispatch({
+        path: 'Price',
+        type: CommandType.SetValue,
+        payload: 10,
+        origin: CommandOrigin.User,
+      });
       expect(reentrantError).toBe(ErrorCode.ReentrantTransaction);
-      expect(engine.getBlackboard().get('Price')).toMatchObject({ kind: 'value', value: 10 });
+      bounded.destroy();
     });
   });
 
@@ -706,8 +806,8 @@ describe('EavEngine', () => {
       engine1.compile({});
 
       // Both should have built-ins
-      expect(engine1.getFunctionRegistry().get('ABS')).toBeDefined();
-      expect(engine2.getFunctionRegistry().get('ABS')).toBeDefined();
+      expect(engine1.getFunctionRegistry().get(FunctionName.Abs)).toBeDefined();
+      expect(engine2.getFunctionRegistry().get(FunctionName.Abs)).toBeDefined();
 
       engine1.destroy();
       engine2.destroy();
@@ -728,8 +828,26 @@ describe('EavEngine', () => {
       expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 0 });
       expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: 100 });
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'flag', payload: true, origin: 'USER' });
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: true,
+        origin: CommandOrigin.User,
+      });
       expect(engine.getBlackboard().get('total')).toMatchObject({ kind: 'value', value: 100 });
+    });
+
+    it('evaluates decimal field visibility with decimal math', () => {
+      engine.compile({
+        amount: {
+          value: 5,
+          precision: PrecisionMode.Decimal,
+          visibility: { rule: '0.1 + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+        },
+      });
+
+      expect(engine.isFieldVisible('amount')).toBe(true);
+      expect(engine.evaluateVisibility()['amount']).toBe(true);
     });
 
     it('preserve keeps the raw value visible to formulas', () => {
@@ -754,8 +872,35 @@ describe('EavEngine', () => {
         },
       });
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'flag', payload: false, origin: 'USER' });
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: false,
+        origin: CommandOrigin.User,
+      });
       expect(engine.getBlackboard().get('amount')).toMatchObject({ kind: 'value', value: null });
+    });
+
+    it('does not resurrect a hidden reset field deleted in a transaction', () => {
+      engine.compile({
+        flag: { value: true },
+        amount: {
+          value: 50,
+          visibility: { onHide: HiddenValueBehavior.Reset, rule: 'flag' },
+        },
+      });
+
+      const changeSet = engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.SetValue,
+          path: 'flag',
+          payload: false,
+          origin: CommandOrigin.User,
+        });
+        dispatch({ type: CommandType.Delete, path: 'amount', origin: CommandOrigin.User });
+      });
+      expect(changeSet.deletedPaths).toContain('amount');
+      expect(engine.getBlackboard().get('amount')).toBeUndefined();
     });
 
     it('reset clears a non-null value that starts hidden on compile', () => {
@@ -830,10 +975,10 @@ describe('EavEngine', () => {
       });
 
       engine.dispatch({
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         path: 'items[0].enabled',
         payload: true,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
       expect(engine.getBlackboard().get('items[0].lineTotal')).toMatchObject({
         kind: 'value',
@@ -843,67 +988,77 @@ describe('EavEngine', () => {
   });
 
   it('does not leak precision across unrelated fields', () => {
-    class PrecisionProbe extends EavEngine {
-      precisionFor(path: string, owner: string) {
-        const previous = this.precisionContext.ownerPath;
-        this.precisionContext.ownerPath = owner;
-        try {
-          return this.precisionContext.getPrecision(path);
-        } finally {
-          this.precisionContext.ownerPath = previous;
-        }
-      }
-    }
-
-    const probe = new PrecisionProbe();
-    probe.compile({
-      amount: { value: 1 },
+    const engine = new EavEngine();
+    engine.compile({
+      amount: { value: 0.1 },
+      rootVisible: {
+        value: 'root',
+        visibility: { rule: 'amount + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+      },
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 1, precision: PrecisionMode.Decimal },
+            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            itemVisible: {
+              value: 'item',
+              visibility: { rule: 'amount + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+            },
           },
         },
       },
       taxes: {
         collection: {
           itemSchema: {
-            rate: { value: 0 },
+            rate: { value: 0.1 },
+            taxVisible: {
+              value: 'tax',
+              visibility: { rule: 'rate + 0.2 == 0.3', onHide: HiddenValueBehavior.Preserve },
+            },
           },
         },
       },
     });
-    probe.appendItem('items', { amount: 1 });
-    probe.appendItem('taxes', { rate: 1 });
+    engine.appendItem('items', { amount: 0.1 });
+    engine.appendItem('taxes', { rate: 0.1 });
 
-    expect(probe.precisionFor('amount', 'rootRule')).toBeUndefined();
-    expect(probe.precisionFor('amount', 'items[0].total')).toBe(PrecisionMode.Decimal);
-    expect(probe.precisionFor('rate', 'taxes[0].total')).toBeUndefined();
-    probe.destroy();
+    // Root `amount` stays IEEE-754 (0.1 + 0.2 !== 0.3), while `items[0].amount` is Decimal (0.1 + 0.2 === 0.3)
+    expect(engine.isFieldVisible('rootVisible')).toBe(false);
+    expect(engine.isFieldVisible('items[0].itemVisible')).toBe(true);
+    expect(engine.isFieldVisible('taxes[0].taxVisible')).toBe(false);
+    engine.destroy();
   });
 
   it('restores the precision owner after recomputation', () => {
-    class OwnerProbe extends EavEngine {
-      get ownerPath() {
-        return this.precisionContext.ownerPath;
-      }
-    }
-
-    const probe = new OwnerProbe();
-    probe.compile({
+    const engine = new EavEngine();
+    engine.compile({
+      amount: { value: 0.1 },
+      rootSum: { rule: 'amount + 0.2' },
       items: {
         collection: {
           itemSchema: {
-            amount: { value: 1, precision: PrecisionMode.Decimal },
-            total: { rule: 'amount * 2' },
+            amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            total: { rule: 'amount + 0.2', precision: PrecisionMode.Decimal },
           },
         },
       },
     });
-    probe.appendItem('items', { amount: 2 });
+    engine.appendItem('items', { amount: 0.1 });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'amount',
+      payload: 0.2,
+      origin: CommandOrigin.User,
+    });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'amount',
+      payload: 0.1,
+      origin: CommandOrigin.User,
+    });
 
-    expect(probe.ownerPath).toBeUndefined();
-    probe.destroy();
+    expect(engine.getBlackboard().get('items[0].total')).toEqual({ kind: 'value', value: 0.3 });
+    expect(engine.getBlackboard().get('rootSum')).toEqual({ kind: 'value', value: 0.1 + 0.2 });
+    engine.destroy();
   });
 
   it('clears compile listeners on destroy', () => {

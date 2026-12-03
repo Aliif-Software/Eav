@@ -12,18 +12,18 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-beta.1`, and a matching tag `v0.1.0-beta.1`. The Release workflow publishes any version containing a `-` suffix under the npm `next` dist-tag:
+Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.2`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.2`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
 
 ```bash
-# Set the same prerelease version in all three package.json files, then:
-git tag v0.1.0-beta.1
-git push origin v0.1.0-beta.1
+# Set the same prerelease version and publishConfig.tag in all three package.json files, then:
+git tag v0.1.0-rc.2
+git push origin v0.1.0-rc.2
 ```
 
 Consumers install the preview with:
 
 ```bash
-pnpm add @aliifsoftware/eav-core@next @aliifsoftware/eav-angular@next @aliifsoftware/eav-react@next
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc @aliifsoftware/eav-react@rc
 ```
 
 Stable versions (e.g. `0.1.0`) are published under `latest`.
@@ -35,6 +35,7 @@ Run the full verification suite from the workspace root:
 ```bash
 pnpm install
 pnpm run check
+node scripts/verify-release.mjs
 ```
 
 Verify that:

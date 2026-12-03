@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { HiddenValueBehavior, type ValueNode } from '../src/core/model';
+import { CommandOrigin, CommandType } from '../src/constants';
+import { EavEngine } from '../src/core/engine';
+import {
+  ArityKind,
+  type ChangeSet,
+  type EavSchema,
+  HiddenValueBehavior,
+  type ValueNode,
+} from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import {
   buildEvaluationContextForPath,
@@ -53,5 +61,247 @@ describe('buildEvaluationContextForPath', () => {
     const context = buildEvaluationContextForPath(compiled.path, snapshot, {}, new Set());
 
     expect(evaluateFieldVisibility(field, compiled, evaluator, context)).toBe(true);
+  });
+});
+
+describe('incremental visibilityChanges and visibilityCache', () => {
+  it('reports Preserve visibility flips and notifies subscribers even when stored values do not change', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      showNote: { value: true },
+      note: {
+        value: 'keep me',
+        visibility: { rule: 'showNote == true', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+
+    const received: ChangeSet[] = [];
+    engine.subscribe((cs) => received.push(cs));
+
+    const hideCs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'showNote',
+      payload: false,
+      origin: CommandOrigin.User,
+    });
+    expect(hideCs.visibilityChanges).toEqual({ note: false });
+    expect(hideCs.changes['note']).toBeUndefined();
+    expect(engine.isFieldVisible('note')).toBe(false);
+    expect(received).toHaveLength(1);
+    expect(received[0]?.visibilityChanges).toEqual({ note: false });
+
+    // PatchMetadata changing only visibility emits and reports the flip without any value change
+    const patchCs = engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'note',
+      payload: {
+        visibility: { rule: 'true', onHide: HiddenValueBehavior.Preserve },
+      },
+      origin: CommandOrigin.System,
+    });
+    expect(patchCs.changes).toEqual({});
+    expect(patchCs.visibilityChanges).toEqual({ note: true });
+    expect(engine.isFieldVisible('note')).toBe(true);
+    expect(received).toHaveLength(2);
+
+    engine.destroy();
+  });
+
+  it('reports Omit and Reset visibility flips including cascading resets', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      tier: { value: 'pro' },
+      omittedBonus: {
+        value: 50,
+        visibility: { rule: "tier == 'pro'", onHide: HiddenValueBehavior.Omit },
+      },
+      total: { rule: 'COALESCE(omittedBonus, 0) + 10' },
+      resetChild: {
+        value: 100,
+        visibility: { rule: "tier == 'pro'", onHide: HiddenValueBehavior.Reset },
+      },
+      grandchild: {
+        value: 'active',
+        visibility: { rule: 'resetChild == 100', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+
+    expect(engine.isFieldVisible('omittedBonus')).toBe(true);
+    expect(engine.isFieldVisible('resetChild')).toBe(true);
+    expect(engine.isFieldVisible('grandchild')).toBe(true);
+
+    const cs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'tier',
+      payload: 'basic',
+      origin: CommandOrigin.User,
+    });
+
+    expect(cs.changes['total']).toBe(10);
+    expect(cs.changes['resetChild']).toBe(null);
+    expect(cs.visibilityChanges).toEqual({
+      omittedBonus: false,
+      resetChild: false,
+      grandchild: false,
+    });
+    expect(engine.isFieldVisible('omittedBonus')).toBe(false);
+    expect(engine.isFieldVisible('resetChild')).toBe(false);
+    expect(engine.isFieldVisible('grandchild')).toBe(false);
+
+    engine.destroy();
+  });
+
+  it('omits net-unchanged visibility toggles inside a batch and restores visibilityCache on nested rollback', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      flag: { value: true },
+      other: { value: 1 },
+      panel: {
+        value: 'hello',
+        visibility: { rule: 'flag == true', onHide: HiddenValueBehavior.Preserve },
+      },
+    });
+
+    const netNoOp = engine.batch((dispatch) => {
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: false,
+        origin: CommandOrigin.User,
+      });
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: true,
+        origin: CommandOrigin.User,
+      });
+    });
+    expect(netNoOp.visibilityChanges).toEqual({});
+    expect(engine.isFieldVisible('panel')).toBe(true);
+
+    const outerCs = engine.batch((dispatch) => {
+      dispatch({
+        type: CommandType.SetValue,
+        path: 'other',
+        payload: 2,
+        origin: CommandOrigin.User,
+      });
+      expect(() => {
+        engine.batch((innerDispatch) => {
+          innerDispatch({
+            type: CommandType.SetValue,
+            path: 'flag',
+            payload: false,
+            origin: CommandOrigin.User,
+          });
+          throw new Error('abort inner');
+        });
+      }).toThrow('abort inner');
+    });
+
+    expect(outerCs.changes).toEqual({ other: 2 });
+    expect(outerCs.visibilityChanges).toEqual({});
+    expect(engine.isFieldVisible('panel')).toBe(true);
+
+    engine.destroy();
+  });
+
+  it('keeps visibilityCache synchronized across AppendItem, RemoveItem, and importState', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      showNotes: { value: false },
+      hasItems: {
+        value: 'banner',
+        visibility: { rule: 'COUNT(items[*].qty) > 0', onHide: HiddenValueBehavior.Preserve },
+      },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+            note: {
+              value: '',
+              visibility: { rule: 'showNotes == true', onHide: HiddenValueBehavior.Preserve },
+            },
+          },
+        },
+      },
+    });
+
+    expect(engine.isFieldVisible('hasItems')).toBe(false);
+    const snapshotBefore = engine.exportState();
+
+    const appendCs = engine.appendItem('items', { qty: 2 });
+    expect(appendCs.visibilityChanges).toEqual({
+      hasItems: true,
+      'items[0].note': false,
+    });
+    expect(engine.isFieldVisible('hasItems')).toBe(true);
+    expect(engine.isFieldVisible('items[0].note')).toBe(false);
+
+    const showCs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'showNotes',
+      payload: true,
+      origin: CommandOrigin.User,
+    });
+    expect(showCs.visibilityChanges).toEqual({ 'items[0].note': true });
+    expect(engine.isFieldVisible('items[0].note')).toBe(true);
+
+    const removeCs = engine.removeItem('items', 0);
+    expect(removeCs.visibilityChanges).toEqual({ hasItems: false });
+    expect(engine.isFieldVisible('hasItems')).toBe(false);
+
+    // Import restores earlier state and updates visibilityCache cleanly
+    const importCs = engine.importState(snapshotBefore);
+    expect(importCs.visibilityChanges).toEqual({});
+    expect(engine.isFieldVisible('hasItems')).toBe(false);
+
+    engine.destroy();
+  });
+
+  it('evaluates only affected visibility rules in O(|affected|) time', () => {
+    const evalSpy = vi.fn((args: readonly unknown[]) => ({
+      ok: true as const,
+      value: Boolean(args[0]),
+    }));
+
+    const engine = new EavEngine();
+    engine.registerFunction('TRACK_VIS', { kind: ArityKind.Exact, count: 1 }, evalSpy);
+
+    const schema: EavSchema = {
+      targetFlag: { value: true },
+      unrelatedFlag: { value: true },
+      targetField: {
+        value: 'a',
+        visibility: { rule: 'TRACK_VIS(targetFlag)', onHide: HiddenValueBehavior.Preserve },
+      },
+    };
+    for (let i = 0; i < 100; i++) {
+      schema[`unrelated_${i}`] = {
+        value: i,
+        visibility: { rule: 'TRACK_VIS(unrelatedFlag)', onHide: HiddenValueBehavior.Preserve },
+      };
+    }
+
+    engine.compile(schema);
+    expect(evalSpy).toHaveBeenCalledTimes(101);
+    evalSpy.mockClear();
+
+    const cs = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'targetFlag',
+      payload: false,
+      origin: CommandOrigin.User,
+    });
+
+    expect(cs.visibilityChanges).toEqual({ targetField: false });
+    expect(evalSpy).toHaveBeenCalledTimes(1);
+
+    // Reading cached visibility outside a transaction performs zero additional evaluations
+    expect(engine.isFieldVisible('targetField')).toBe(false);
+    expect(engine.isFieldVisible('unrelated_50')).toBe(true);
+    expect(evalSpy).toHaveBeenCalledTimes(1);
+
+    engine.destroy();
   });
 });

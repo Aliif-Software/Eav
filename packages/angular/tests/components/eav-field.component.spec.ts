@@ -2,7 +2,7 @@ import '@angular/compiler';
 import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
-  Injector,
+  Injectable,
   StaticProvider,
   WritableSignal,
   runInInjectionContext,
@@ -14,6 +14,8 @@ import {
   EavCheckboxControlComponent,
   EavComputedControlComponent,
   EavNumberControlComponent,
+  EavRadioControlComponent,
+  EavSelectControlComponent,
   EavTextControlComponent,
 } from '../../src/components';
 import { EavFieldShellComponent } from '../../src/components/eav-field-shell.component';
@@ -25,6 +27,11 @@ import { NgEavField, NgEavSchema } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
 import { EavFieldRegistryService } from '../../src/services/eav-field-registry.service';
 import { EavFormService } from '../../src/services/eav-form.service';
+import {
+  EAV_TEXT_RESOLVER,
+  EavTextResolver,
+  provideEavTextResolver,
+} from '../../src/services/eav-text-resolver';
 import { createChildInjector, createFormScope } from '../helpers/form-scope';
 
 function createFieldTestHarness(schema: NgEavSchema, initialFieldName: string) {
@@ -283,5 +290,137 @@ describe('EavFieldComponent', () => {
     expect(formComp.rootEntries().length).toBe(4);
 
     harness.destroy();
+  });
+
+  it('should reactively resolve labels, hints, errors, and option labels via signal-backed EAV_TEXT_RESOLVER', () => {
+    @Injectable()
+    class TestI18nResolver implements EavTextResolver {
+      readonly locale = signal<'en' | 'ar'>('en');
+
+      label(path: string, field: NgEavField): string | undefined {
+        if (this.locale() === 'ar' && path === 'madhhab') return 'المذهب';
+        if (this.locale() === 'ar' && path === 'agreed') return 'موافق';
+        return field.ui?.label;
+      }
+
+      hint(path: string, field: NgEavField): string | undefined {
+        if (this.locale() === 'ar' && path === 'madhhab') return 'اختر المذهب';
+        return field.ui?.hint;
+      }
+
+      error(messageOrCode: string): string | undefined {
+        if (this.locale() === 'ar' && messageOrCode === 'err.required') return 'مطلوب';
+        return messageOrCode;
+      }
+
+      option(value: string | number | boolean, fallbackLabel: string): string | undefined {
+        if (this.locale() === 'ar' && value === 'hanafi') return 'حنفي';
+        return fallbackLabel;
+      }
+    }
+
+    const i18nSchema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        madhhab: {
+          type: EavFieldType.Select,
+          value: '',
+          validations: [{ rule: 'required', message: 'err.required' }],
+          ui: {
+            label: 'School',
+            hint: 'Choose a school',
+            options: [{ label: 'Hanafi', value: 'hanafi' }],
+          },
+        },
+        agreed: {
+          type: EavFieldType.Checkbox,
+          value: false,
+          ui: { label: 'Agreed' },
+        },
+      },
+    };
+
+    const i18n = new TestI18nResolver();
+    expect(provideEavTextResolver(TestI18nResolver)).toEqual({
+      provide: EAV_TEXT_RESOLVER,
+      useExisting: TestI18nResolver,
+    });
+    expect(provideEavTextResolver(i18n)).toEqual({
+      provide: EAV_TEXT_RESOLVER,
+      useValue: i18n,
+    });
+
+    const scope = createFormScope([]);
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: EavEngineService, useValue: scope.engineService },
+      { provide: EavFormService, useValue: scope.formService },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+      { provide: EAV_TEXT_RESOLVER, useValue: i18n },
+    ]);
+
+    scope.formService.createForm(i18nSchema);
+
+    const fieldComp = runInInjectionContext(childInjector, () => new EavFieldComponent());
+    Object.assign(fieldComp, {
+      fieldName: signal('madhhab'),
+      field: signal(i18nSchema.fields['madhhab']),
+      hideLabel: signal(false),
+    });
+
+    const shellComp = runInInjectionContext(childInjector, () => new EavFieldShellComponent());
+    Object.assign(shellComp, {
+      fieldName: signal('madhhab'),
+      field: signal(i18nSchema.fields['madhhab']!),
+      inputId: signal('id-madhhab'),
+      errorId: signal('id-madhhab-err'),
+      hintId: signal('id-madhhab-hint'),
+      hideLabel: signal(false),
+      isRequired: signal(true),
+      hasError: signal(false),
+      errorMessage: signal(''),
+      level: signal(0),
+    });
+
+    const selectComp = runInInjectionContext(childInjector, () => new EavSelectControlComponent());
+    Object.assign(selectComp, {
+      fieldName: signal('madhhab'),
+      field: signal(i18nSchema.fields['madhhab']!),
+    });
+
+    const radioComp = runInInjectionContext(childInjector, () => new EavRadioControlComponent());
+    Object.assign(radioComp, {
+      fieldName: signal('madhhab'),
+      field: signal(i18nSchema.fields['madhhab']!),
+    });
+
+    const checkboxComp = runInInjectionContext(
+      childInjector,
+      () => new EavCheckboxControlComponent(),
+    );
+    Object.assign(checkboxComp, {
+      fieldName: signal('agreed'),
+      field: signal(i18nSchema.fields['agreed']!),
+    });
+
+    const signalField = scope.formService.getField('madhhab')!;
+    signalField().markAsTouched();
+
+    expect(shellComp.resolvedLabel()).toBe('School');
+    expect(shellComp.resolvedHint()).toBe('Choose a school');
+    expect(fieldComp.getErrorMessage()).toBe('err.required');
+    expect(selectComp.resolvedOptions()).toEqual([{ value: 'hanafi', label: 'Hanafi' }]);
+    expect(radioComp.resolvedOptions()).toEqual([{ value: 'hanafi', label: 'Hanafi' }]);
+    expect(checkboxComp.resolvedLabel()).toBe('Agreed');
+
+    // Switching the locale signal updates every resolved text reactively
+    i18n.locale.set('ar');
+    expect(shellComp.resolvedLabel()).toBe('المذهب');
+    expect(shellComp.resolvedHint()).toBe('اختر المذهب');
+    expect(fieldComp.getErrorMessage()).toBe('مطلوب');
+    expect(selectComp.resolvedOptions()).toEqual([{ value: 'hanafi', label: 'حنفي' }]);
+    expect(radioComp.resolvedOptions()).toEqual([{ value: 'hanafi', label: 'حنفي' }]);
+    expect(checkboxComp.resolvedLabel()).toBe('موافق');
+
+    scope.destroy();
   });
 });

@@ -166,6 +166,7 @@ storybook-static/
 # Angular specific
 .angular/
 .angular-cache/
+.ngc-out/
 
 # React specific (if using create-react-app)
 # (already covered by dist/ build/ above)

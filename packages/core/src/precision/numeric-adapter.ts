@@ -1,3 +1,6 @@
+import { EngineLimit } from '../constants';
+import { formatScaled, roundDecimal, scaleDecimal } from './decimal';
+
 export const NumericMode = {
   Ieee754: 'ieee754',
   FixedDecimal: 'fixed-decimal',
@@ -11,11 +14,14 @@ export interface NumericAdapter {
   mul(left: number, right: number): number;
   div(left: number, right: number): number;
   round(value: number, scale: number): number;
+  sum(values: readonly number[]): number;
+  avg(values: readonly number[]): number | null;
 }
 
-const SCALED_DECIMAL_PLACES = 6;
+const SCALED_DECIMAL_PLACES = EngineLimit.ScaledDecimalPlaces;
 const SCALE = 10 ** SCALED_DECIMAL_PLACES;
 const SCALE_BIGINT = BigInt(SCALE);
+const MAX_DECIMAL_MAGNITUDE = EngineLimit.MaxDecimalMagnitude;
 
 export class Ieee754Adapter implements NumericAdapter {
   readonly mode = NumericMode.Ieee754;
@@ -37,8 +43,18 @@ export class Ieee754Adapter implements NumericAdapter {
   }
 
   round(value: number, scale: number): number {
-    const factor = 10 ** scale;
-    return Math.round(value * factor) / factor;
+    return roundDecimal(value, scale);
+  }
+
+  sum(values: readonly number[]): number {
+    let total = 0;
+    for (const value of values) total += value;
+    return total;
+  }
+
+  avg(values: readonly number[]): number | null {
+    if (values.length === 0) return null;
+    return this.sum(values) / values.length;
   }
 }
 
@@ -71,20 +87,29 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
   }
 
   round(value: number, scale: number): number {
-    if (!Number.isFinite(value) || !Number.isInteger(scale) || Math.abs(scale) > 100) {
-      return NaN;
+    return roundDecimal(value, scale);
+  }
+
+  sum(values: readonly number[]): number {
+    const total = this.sumScaled(values);
+    return total === null ? NaN : this.fromScaled(total);
+  }
+
+  avg(values: readonly number[]): number | null {
+    if (values.length === 0) return null;
+    const total = this.sumScaled(values);
+    if (total === null) return NaN;
+    return this.fromScaled(this.divideRound(total, BigInt(values.length)));
+  }
+
+  private sumScaled(values: readonly number[]): bigint | null {
+    let total = 0n;
+    for (const value of values) {
+      const scaled = this.toScaled(value);
+      if (scaled === null) return null;
+      total += scaled;
     }
-    const factor = 10 ** scale;
-    if (!Number.isFinite(factor) || factor > SCALE || factor < 1) {
-      const scaled = Math.sign(value) * Math.round(Math.abs(value) * factor);
-      const result = scaled / factor;
-      return result === 0 ? 0 : result;
-    }
-    const scaled = this.toScaled(value);
-    if (scaled === null) return NaN;
-    const divisor = BigInt(SCALE / factor);
-    const result = Number(this.divideRound(scaled, divisor)) / factor;
-    return result === 0 ? 0 : result;
+    return total;
   }
 
   private divideRound(numerator: bigint, denominator: bigint): bigint {
@@ -98,12 +123,11 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
   }
 
   private toScaled(value: number): bigint | null {
-    const scaled = Math.round(value * SCALE);
-    if (!Number.isSafeInteger(scaled)) return null;
-    return BigInt(scaled);
+    if (!Number.isFinite(value) || Math.abs(value) > MAX_DECIMAL_MAGNITUDE) return null;
+    return scaleDecimal(value, SCALED_DECIMAL_PLACES);
   }
 
   private fromScaled(value: bigint): number {
-    return Number(value) / SCALE;
+    return formatScaled(value, SCALED_DECIMAL_PLACES);
   }
 }

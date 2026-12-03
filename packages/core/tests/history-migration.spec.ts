@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+import { CommandOrigin, CommandType, ErrorCode, MigrationPolicyKind } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { EngineHistory } from '../src/core/history';
 import { applyMigrations, ensureDefault, renamePath } from '../src/core/migration';
@@ -26,7 +27,12 @@ describe('EngineHistory', () => {
   });
 
   it('undoes and redoes value edits', () => {
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 10, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 10,
+      origin: CommandOrigin.User,
+    });
     expect(engine.getBlackboard().get('sum')).toMatchObject({ kind: 'value', value: 12 });
 
     expect(history.canUndo()).toBe(true);
@@ -85,13 +91,18 @@ describe('EngineHistory', () => {
     const h = new EngineHistory(e);
     h.attach();
 
-    e.dispatch({ type: 'SET_VALUE', path: 'optionalNote', payload: 'added', origin: 'USER' });
+    e.dispatch({
+      type: CommandType.SetValue,
+      path: 'optionalNote',
+      payload: 'added',
+      origin: CommandOrigin.User,
+    });
     expect(e.getBlackboard().get('optionalNote')).toEqual({ kind: 'value', value: 'added' });
 
     h.undo();
     expect(e.getBlackboard().get('optionalNote')).toBeUndefined();
 
-    e.dispatch({ type: 'DELETE', path: 'a', origin: 'USER' });
+    e.dispatch({ type: CommandType.Delete, path: 'a', origin: CommandOrigin.User });
     expect(e.getBlackboard().get('a')).toBeUndefined();
 
     h.undo();
@@ -101,14 +112,21 @@ describe('EngineHistory', () => {
     e.destroy();
   });
 
-  it('preserves history across recompile until an explicit migration policy', () => {
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+  it('clears history atomically on recompile under the beta.4 schema history policy', () => {
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 5,
+      origin: CommandOrigin.User,
+    });
     expect(history.canUndo()).toBe(true);
 
     engine.compile({ a: { value: 1 } });
-    expect(history.canUndo()).toBe(true);
+    expect(history.canUndo()).toBe(false);
+    expect(history.canRedo()).toBe(false);
+    expect(history.depth()).toEqual({ undo: 0, redo: 0 });
 
-    history.migrate({ kind: 'clear' });
+    history.migrate({ kind: MigrationPolicyKind.Clear });
     expect(history.canUndo()).toBe(false);
   });
 
@@ -116,7 +134,12 @@ describe('EngineHistory', () => {
     const unsubscribe = history.subscribe(vi.fn());
     unsubscribe();
 
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 7, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 7,
+      origin: CommandOrigin.User,
+    });
     expect(history.canUndo()).toBe(true);
   });
 
@@ -135,7 +158,12 @@ describe('EngineHistory', () => {
     const unsubscribe = deferred.subscribe(vi.fn());
 
     deferredEngine.compile({ a: { value: 1 } });
-    deferredEngine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 2, origin: 'USER' });
+    deferredEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 2,
+      origin: CommandOrigin.User,
+    });
 
     expect(deferred.getSnapshot().canUndo).toBe(true);
     expect(deferred.undo()).toBe(true);
@@ -150,7 +178,12 @@ describe('EngineHistory', () => {
     const unsubscribe = history.subscribe(listener);
 
     expect(history.getSnapshot().canUndo).toBe(false);
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 5, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 5,
+      origin: CommandOrigin.User,
+    });
 
     expect(listener).toHaveBeenCalled();
     expect(history.getSnapshot().canUndo).toBe(true);
@@ -242,6 +275,122 @@ describe('applyMigrations', () => {
     engine.destroy();
   });
 
+  it('preserves and deep-clones rowKeys on same-version applyMigrations()', () => {
+    const originalEntries = [
+      { key: 'items#0', index: 0 },
+      { key: 'items#2', index: 2 },
+    ];
+    const snapshot = {
+      version: 1 as const,
+      schemaVersion: '1.2.0',
+      values: { 'items[0].name': 'Gold', 'items[2].name': 'Cash' },
+      errors: {},
+      rowKeys: { items: originalEntries },
+    };
+
+    const result = applyMigrations(snapshot, {}, '1.2.0', []);
+    expect(result.steps).toEqual([]);
+    expect(result.state.rowKeys).toEqual({
+      items: [
+        { key: 'items#0', index: 0 },
+        { key: 'items#2', index: 2 },
+      ],
+    });
+    expect(result.state.rowKeys).not.toBe(snapshot.rowKeys);
+    expect(result.state.rowKeys?.['items']).not.toBe(originalEntries);
+
+    const mutableEntries = result.state.rowKeys?.['items'] as Array<{ key: string; index: number }>;
+    const firstEntry = mutableEntries[0];
+    expect(firstEntry).toBeDefined();
+    if (firstEntry) {
+      firstEntry.key = 'mutated';
+    }
+    mutableEntries.push({ key: 'items#9', index: 9 });
+
+    expect(snapshot.rowKeys.items).toEqual([
+      { key: 'items#0', index: 0 },
+      { key: 'items#2', index: 2 },
+    ]);
+  });
+
+  it('preserves sparse rowKeys through multi-step renamePath() and ensureDefault() into importState()', () => {
+    const v1Schema = {
+      oldTitle: { value: 'Draft' },
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    };
+    const v1Engine = new EavEngine();
+    v1Engine.compile(v1Schema, { schemaVersion: '1.0' });
+    v1Engine.appendItem('items', { name: 'First' });
+    v1Engine.appendItem('items', { name: 'Second' });
+    v1Engine.appendItem('items', { name: 'Third' });
+    v1Engine.removeItem('items', 1);
+
+    const exported = v1Engine.exportState();
+    const expectedRows = v1Engine.getCollectionRows('items');
+    expect(expectedRows).toHaveLength(2);
+    expect(expectedRows.map((row) => row.index)).toEqual([0, 2]);
+    v1Engine.destroy();
+
+    const v2Schema = {
+      title: { value: '' },
+      currency: { value: 'USD' },
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    };
+
+    const migrated = applyMigrations(exported, v2Schema, '2.0', [
+      {
+        from: '1.0',
+        to: '1.1',
+        migrate: (s) => renamePath(s, 'oldTitle', 'title'),
+      },
+      {
+        from: '1.1',
+        to: '2.0',
+        migrate: (s) => ensureDefault(s, 'currency', 'USD'),
+      },
+    ]);
+
+    expect(migrated.steps).toEqual(['1.0→1.1', '1.1→2.0']);
+    expect(migrated.state.rowKeys?.['items']).toEqual(expectedRows);
+
+    const v2Engine = new EavEngine();
+    v2Engine.compile(v2Schema, { schemaVersion: '2.0' });
+    v2Engine.importState(migrated.state);
+
+    expect(v2Engine.getBlackboard().get('title')).toMatchObject({ kind: 'value', value: 'Draft' });
+    expect(v2Engine.getBlackboard().get('currency')).toMatchObject({ kind: 'value', value: 'USD' });
+    expect(v2Engine.getCollectionRows('items')).toEqual(expectedRows);
+    expect(v2Engine.getBlackboard().get('items[0].name')).toMatchObject({
+      kind: 'value',
+      value: 'First',
+    });
+    expect(v2Engine.getBlackboard().get('items[2].name')).toMatchObject({
+      kind: 'value',
+      value: 'Third',
+    });
+    v2Engine.destroy();
+  });
+
+  it('moves the collection rowKeys bucket when renamePath() renames a collection root', () => {
+    const initial = {
+      version: 1 as const,
+      schemaVersion: '1.0',
+      values: { 'oldItems[0].name': 'Alpha', 'other[0].name': 'Beta' },
+      errors: {},
+      rowKeys: {
+        oldItems: [{ key: 'oldItems#0', index: 0 }],
+        other: [{ key: 'other#0', index: 0 }],
+      },
+    };
+
+    const renamed = renamePath(initial, 'oldItems', 'newItems');
+    expect(renamed.rowKeys?.['oldItems']).toBeUndefined();
+    expect(renamed.rowKeys?.['newItems']).toEqual([{ key: 'oldItems#0', index: 0 }]);
+    expect(renamed.rowKeys?.['other']).toEqual([{ key: 'other#0', index: 0 }]);
+    // Input snapshot remains untouched
+    expect(initial.rowKeys.oldItems).toEqual([{ key: 'oldItems#0', index: 0 }]);
+  });
+
   it('invokes EavPlugin onCompile, deriveCommands, and afterTransaction hooks', () => {
     const engine = new EavEngine();
     const events: string[] = [];
@@ -252,8 +401,10 @@ describe('applyMigrations', () => {
       onCompile: () => events.push('onCompile'),
       deriveCommands: (cmd) => {
         events.push(`derive:${cmd.type}:${cmd.path}`);
-        if (cmd.type === 'SET_VALUE' && cmd.path === 'a' && cmd.payload === 3) {
-          return [{ type: 'SET_VALUE', path: 'a', payload: 30, origin: 'SYSTEM' }];
+        if (cmd.type === CommandType.SetValue && cmd.path === 'a' && cmd.payload === 3) {
+          return [
+            { type: CommandType.SetValue, path: 'a', payload: 30, origin: CommandOrigin.System },
+          ];
         }
         return [];
       },
@@ -264,7 +415,12 @@ describe('applyMigrations', () => {
     });
 
     engine.compile({ a: { value: 1 } });
-    engine.dispatch({ type: 'SET_VALUE', path: 'a', payload: 3, origin: 'USER' });
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 3,
+      origin: CommandOrigin.User,
+    });
     expect(engine.getBlackboard().get('a')).toEqual({ kind: 'value', value: 30 });
     engine.destroy();
 
@@ -287,10 +443,129 @@ describe('applyMigrations', () => {
     const h = new EngineHistory(e);
     h.attach();
 
-    e.dispatch({ type: 'SET_VALUE', path: 'a', payload: 'y', origin: 'USER' });
-    h.migrate({ kind: 'transform', transform: (state) => ({ ...state, schemaVersion: '2.0' }) });
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
 
-    expect(() => h.undo()).toThrow('HISTORY_SCHEMA_VERSION_MISMATCH');
+    expect(() => h.undo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    h.detach();
+    e.destroy();
+  });
+
+  it('keeps the undo stack intact when undo hits a version mismatch', () => {
+    const e = new EavEngine();
+    e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    const before = h.depth();
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
+
+    expect(() => h.undo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(h.depth()).toEqual(before);
+    expect(h.canUndo()).toBe(true);
+    expect(h.canRedo()).toBe(false);
+
+    h.detach();
+    e.destroy();
+  });
+
+  it('keeps both stacks intact when redo hits a version mismatch', () => {
+    const e = new EavEngine();
+    e.compile({ version: '1.0', fields: { a: { type: 'text', value: 'x' } } });
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.dispatch({ type: CommandType.SetValue, path: 'a', payload: 'y', origin: CommandOrigin.User });
+    h.undo();
+    const before = h.depth();
+    h.migrate({
+      kind: MigrationPolicyKind.Transform,
+      transform: (state) => ({ ...state, schemaVersion: '2.0' }),
+    });
+
+    expect(() => h.redo()).toThrow(ErrorCode.HistorySchemaVersionMismatch);
+    expect(h.depth()).toEqual(before);
+    expect(h.canUndo()).toBe(false);
+    expect(h.canRedo()).toBe(true);
+
+    h.detach();
+    e.destroy();
+  });
+
+  it('preserves nested collection rowKey identity and sparse indices across undo, redo, and importState', () => {
+    const e = new EavEngine();
+    e.compile(
+      {
+        groups: {
+          collection: {
+            itemSchema: {
+              rate: { value: 2 },
+              items: {
+                collection: {
+                  itemSchema: {
+                    amount: { value: 0 },
+                    total: { rule: 'amount * $parent.rate' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        grandTotal: { rule: 'SUM(groups[*].items[*].total)' },
+      },
+      { schemaVersion: '1.0' },
+    );
+    const h = new EngineHistory(e);
+    h.attach();
+
+    e.appendItem('groups', { rate: 2 });
+    e.appendItem('groups[0].items', { amount: 10 });
+    e.appendItem('groups[0].items', { amount: 20 });
+    e.appendItem('groups[0].items', { amount: 30 });
+
+    const initialGroups = e.getCollectionRows('groups');
+    const initialItems = e.getCollectionRows('groups[0].items');
+    const firstKey = initialItems[0]?.key ?? '';
+    const secondKey = initialItems[1]?.key ?? '';
+    const thirdKey = initialItems[2]?.key ?? '';
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 120 });
+
+    // Remove first and third rows by stable key -> leaves sparse index 1
+    e.removeItemByKey('groups[0].items', firstKey);
+    e.removeItemByKey('groups[0].items', thirdKey);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([{ key: secondKey, index: 1 }]);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 40 });
+
+    // Undo restores index 2 with its exact original key
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([
+      { key: secondKey, index: 1 },
+      { key: thirdKey, index: 2 },
+    ]);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 100 });
+
+    // Undo again restores index 0 with its exact original key
+    expect(h.undo()).toBe(true);
+    expect(e.getCollectionRows('groups')).toEqual(initialGroups);
+    expect(e.getCollectionRows('groups[0].items')).toEqual(initialItems);
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 120 });
+
+    // Redo twice returns cleanly to sparse index 1 with the exact surviving key
+    expect(h.redo()).toBe(true);
+    expect(h.redo()).toBe(true);
+    expect(e.getCollectionRows('groups[0].items')).toEqual([{ key: secondKey, index: 1 }]);
+    expect(e.resolveCollectionPath('groups[0].items', secondKey, 'total')).toBe(
+      'groups[0].items[1].total',
+    );
+    expect(e.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 40 });
+
     h.detach();
     e.destroy();
   });

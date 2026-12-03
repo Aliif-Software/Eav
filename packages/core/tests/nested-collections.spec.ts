@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { CommandOrigin, CommandType } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
+import { HiddenValueBehavior } from '../src/core/model';
 
 describe('nested collections', () => {
   it('recomputes aggregates after nested item mutations', () => {
@@ -69,10 +71,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'groups[0].label',
       payload: 'B',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('groups[0].items[0].parentLabel')).toMatchObject({
       kind: 'value',
@@ -117,10 +119,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'regions[0].label',
       payload: 'S',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('regions[0].groups[0].items[0].regionLabel')).toMatchObject({
       kind: 'value',
@@ -149,10 +151,10 @@ describe('nested collections', () => {
     });
 
     engine.dispatch({
-      type: 'SET_VALUE',
+      type: CommandType.SetValue,
       path: 'items[0].meta.sku',
       payload: 'C',
-      origin: 'USER',
+      origin: CommandOrigin.User,
     });
     expect(engine.getBlackboard().get('items[0].display')).toMatchObject({
       kind: 'value',
@@ -196,6 +198,268 @@ describe('nested collections', () => {
     expect(after).not.toContain('groups[0].items[0].amount');
     expect(after).toContain('groups[1].items[0].amount');
 
+    engine.destroy();
+  });
+
+  it('recomputes every row when a root scalar changes', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      goldSpotPrice: { value: 10 },
+      items: {
+        collection: {
+          itemSchema: {
+            grams: { value: 0 },
+            value: { rule: 'grams * goldSpotPrice' },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].value)' },
+    });
+
+    engine.appendItem('items', { grams: 2 });
+    engine.appendItem('items', { grams: 3 });
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 20 });
+    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 30 });
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 50 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'goldSpotPrice',
+      payload: 20,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 40 });
+    expect(engine.getBlackboard().get('items[1].value')).toMatchObject({ value: 60 });
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 100 });
+
+    engine.destroy();
+  });
+
+  it('updates row visibility and omitted totals when a root scalar changes', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      madhhab: { value: 'shafi' },
+      items: {
+        collection: {
+          itemSchema: {
+            amount: {
+              value: 10,
+              visibility: {
+                rule: "madhhab == 'hanafi'",
+                onHide: HiddenValueBehavior.Omit,
+              },
+            },
+          },
+        },
+      },
+      total: { rule: 'SUM(items[*].amount)' },
+    });
+
+    engine.appendItem('items');
+    expect(engine.isFieldVisible('items[0].amount')).toBe(false);
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 0 });
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'madhhab',
+      payload: 'hanafi',
+      origin: CommandOrigin.User,
+    });
+    expect(engine.isFieldVisible('items[0].amount')).toBe(true);
+    expect(engine.getBlackboard().get('total')).toMatchObject({ value: 10 });
+
+    engine.destroy();
+  });
+
+  it('keeps a local sibling field shadowing a root field of the same name', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      rate: { value: 10 },
+      items: {
+        collection: {
+          itemSchema: {
+            rate: { value: 2 },
+            value: { rule: 'rate * 3' },
+          },
+        },
+      },
+    });
+
+    engine.appendItem('items');
+    expect(engine.getBlackboard().get('items[0].value')).toMatchObject({ value: 6 });
+
+    engine.destroy();
+  });
+
+  it('preserves stable rowKey invariants across sparse deletion, nested recalculation, and export/import', () => {
+    const engine = new EavEngine();
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            factor: { value: 1 },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                  total: { rule: 'qty * $parent.factor' },
+                },
+              },
+            },
+          },
+        },
+      },
+      grandTotal: { rule: 'SUM(groups[*].items[*].total)' },
+    };
+
+    engine.compile(schema, { schemaVersion: '1.0' });
+    engine.appendItem('groups', { factor: 2 });
+    engine.appendItem('groups', { factor: 3 });
+
+    const groupRows = engine.getCollectionRows('groups');
+    expect(groupRows).toHaveLength(2);
+    const group0Key = groupRows[0]?.key ?? '';
+    const group1Key = groupRows[1]?.key ?? '';
+
+    engine.appendItem('groups[0].items', { qty: 4 });
+    engine.appendItem('groups[0].items', { qty: 5 });
+    engine.appendItem('groups[0].items', { qty: 6 });
+    engine.appendItem('groups[1].items', { qty: 10 });
+
+    const g0Before = engine.getCollectionRows('groups[0].items');
+    expect(g0Before).toHaveLength(3);
+    const firstItemKey = g0Before[0]?.key ?? '';
+    const middleItemKey = g0Before[1]?.key ?? '';
+    const lastItemKey = g0Before[2]?.key ?? '';
+
+    // Sparse deletion of middle child row by stable rowKey
+    engine.removeItemByKey('groups[0].items', middleItemKey);
+    expect(engine.getCollectionRows('groups[0].items')).toEqual([
+      { key: firstItemKey, index: 0 },
+      { key: lastItemKey, index: 2 },
+    ]);
+    expect(engine.resolveCollectionPath('groups[0].items', middleItemKey, 'qty')).toBe('');
+    expect(engine.resolveCollectionPath('groups[0].items', lastItemKey, 'qty')).toBe(
+      'groups[0].items[2].qty',
+    );
+    // (4 + 6) * 2 + 10 * 3 = 50
+    expect(engine.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 50 });
+
+    // Parent update recomputes surviving sparse child rows only
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: engine.resolveCollectionPath('groups', group0Key, 'factor'),
+      payload: 4,
+      origin: CommandOrigin.User,
+    });
+    // (4 + 6) * 4 + 10 * 3 = 70
+    expect(engine.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 70 });
+
+    // Round-trip through exportState() / importState() into a fresh engine preserves exact rowKeys
+    const snapshot = engine.exportState();
+    const rehydrated = new EavEngine();
+    rehydrated.compile(schema, { schemaVersion: '1.0' });
+    rehydrated.importState(snapshot);
+
+    expect(rehydrated.getCollectionRows('groups')).toEqual([
+      { key: group0Key, index: 0 },
+      { key: group1Key, index: 1 },
+    ]);
+    expect(rehydrated.getCollectionRows('groups[0].items')).toEqual([
+      { key: firstItemKey, index: 0 },
+      { key: lastItemKey, index: 2 },
+    ]);
+    expect(rehydrated.resolveCollectionPath('groups[0].items', lastItemKey, 'total')).toBe(
+      'groups[0].items[2].total',
+    );
+    expect(rehydrated.getBlackboard().get('grandTotal')).toEqual({ kind: 'value', value: 70 });
+
+    // Appending after rehydration mints a strictly fresh key without colliding with restored keys
+    rehydrated.appendItem('groups[0].items', { qty: 1 });
+    const g0After = rehydrated.getCollectionRows('groups[0].items');
+    expect(g0After).toHaveLength(3);
+    const newestKey = g0After[2]?.key ?? '';
+    expect(newestKey).not.toBe(firstItemKey);
+    expect(newestKey).not.toBe(middleItemKey);
+    expect(newestKey).not.toBe(lastItemKey);
+    expect(g0After[2]?.index).toBe(3);
+
+    rehydrated.destroy();
+    engine.destroy();
+  });
+
+  it('evaluates and incrementally updates partially concrete wildcards like SUM(groups[0].items[*].total)', () => {
+    const schema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            label: { value: '' },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                  price: { value: 0 },
+                  total: { rule: 'qty * price' },
+                },
+              },
+            },
+          },
+        },
+      },
+      firstGroupTotal: { rule: 'SUM(groups[0].items[*].total)' },
+      allGroupsTotal: { rule: 'SUM(groups[*].items[*].total)' },
+    };
+
+    const engine = new EavEngine();
+    engine.compile(schema, { schemaVersion: '1.0' });
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 0 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 0 });
+
+    engine.appendItem('groups', { label: 'G0' });
+    engine.appendItem('groups', { label: 'G1' });
+
+    engine.appendItem('groups[0].items', { qty: 2, price: 10 });
+    engine.appendItem('groups[0].items', { qty: 3, price: 20 });
+    engine.appendItem('groups[1].items', { qty: 5, price: 100 });
+
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 80 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 580 });
+
+    // Editing a group 0 item updates both sums
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'groups[0].items[0].price',
+      payload: 25,
+      origin: CommandOrigin.User,
+    });
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 110 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 610 });
+
+    // Editing a group 1 item updates allGroupsTotal without changing firstGroupTotal
+    const g1Edit = engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'groups[1].items[0].price',
+      payload: 40,
+      origin: CommandOrigin.User,
+    });
+    expect(g1Edit.changes['firstGroupTotal']).toBeUndefined();
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 110 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 310 });
+
+    // Removing an item from group 0 recomputes firstGroupTotal accurately
+    engine.removeItem('groups[0].items', 1);
+    expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
+    expect(engine.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 250 });
+
+    // Round-trip via exportState() / importState() keeps partially concrete wildcard totals intact
+    const snapshot = engine.exportState();
+    const rehydrated = new EavEngine();
+    rehydrated.compile(schema, { schemaVersion: '1.0' });
+    rehydrated.importState(snapshot);
+    expect(rehydrated.getBlackboard().get('firstGroupTotal')).toEqual({ kind: 'value', value: 50 });
+    expect(rehydrated.getBlackboard().get('allGroupsTotal')).toEqual({ kind: 'value', value: 250 });
+
+    rehydrated.destroy();
     engine.destroy();
   });
 });

@@ -1,6 +1,7 @@
-import { Injectable, InjectionToken, Provider, Type, inject } from '@angular/core';
+import { Injectable, InjectionToken, Provider, Type } from '@angular/core';
 
 import { DEFAULT_EAV_FIELD_RENDERERS } from '../components/eav-controls';
+import { tryInjectOptional } from '../try-inject';
 
 export type EavFieldRendererMap = Record<string, Type<unknown>>;
 
@@ -20,7 +21,7 @@ export class EavFieldRegistryService {
   );
 
   constructor() {
-    const initial = inject(EAV_FIELD_RENDERERS, { optional: true });
+    const initial = tryInjectOptional(EAV_FIELD_RENDERERS);
     if (initial) {
       this.registerMany(initial);
     }
@@ -48,5 +49,11 @@ export class EavFieldRegistryService {
 
 /** Provide custom field renderer components for `<eav-field>` and `<eav-node>`. */
 export function provideEavFieldRenderers(renderers: EavFieldRendererMap): Provider[] {
-  return [{ provide: EAV_FIELD_RENDERERS, useValue: renderers }, EavFieldRegistryService];
+  return [
+    { provide: EAV_FIELD_RENDERERS, useValue: renderers },
+    {
+      provide: EavFieldRegistryService,
+      useFactory: () => new EavFieldRegistryService(),
+    },
+  ];
 }

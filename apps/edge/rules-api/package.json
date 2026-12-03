@@ -1,0 +1,28 @@
+{
+  "name": "@aliifsoftware/edge-rules-api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.mjs",
+    "test": "vitest run --config vitest.config.mts",
+    "typecheck": "tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "lint": "oxlint src tests --import-plugin --node-plugin",
+    "lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
+    "format": "oxfmt --write src tests",
+    "format:check": "oxfmt --check src tests",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
+  },
+  "dependencies": {
+    "@aliifsoftware/eav-core": "workspace:^",
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "oxfmt": "^0.80.0",
+    "oxlint": "^1.95.0",
+    "rolldown": "^1.3.4",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

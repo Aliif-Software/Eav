@@ -1,4 +1,4 @@
-import { AstNodeType, ErrorCode } from '../constants';
+import { AstNodeType, EngineLimit, ErrorCode } from '../constants';
 import type {
   ASTNode,
   BinaryExpressionNode,
@@ -7,7 +7,7 @@ import type {
   ParseResult,
 } from './ast';
 
-export const MAX_EXPRESSION_DEPTH = 100;
+export const MAX_EXPRESSION_DEPTH = EngineLimit.MaxExpressionDepth;
 
 export type ParserBinaryOperator = BinaryExpressionNode['operator'];
 
@@ -248,6 +248,10 @@ export class Parser {
 
     if (this.match('(')) {
       return this.parseParenthesizedExpression();
+    }
+
+    if (this.position >= this.input.length) {
+      this.error('Unexpected end of expression');
     }
 
     this.error(`Unexpected character: ${this.peek()}`);

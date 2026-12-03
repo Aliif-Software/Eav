@@ -1,14 +1,16 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
 import type { FocusEventHandler } from 'react';
 
-import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
+import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
 import type { EavSelectOption } from './eav-field.types';
 
 export interface EavSelectFieldProps {
   id: string;
   errorId: string;
+  hintId?: string | undefined;
   describedBy?: string | undefined;
   label?: string | undefined;
+  hint?: string | undefined;
   required: boolean;
   hasError: boolean;
   error: string | undefined;
@@ -23,8 +25,10 @@ export interface EavSelectFieldProps {
 export function EavSelectField({
   id,
   errorId,
+  hintId,
   describedBy,
   label,
+  hint,
   required,
   hasError,
   error,
@@ -37,8 +41,12 @@ export function EavSelectField({
 }: EavSelectFieldProps) {
   const displayValue = value === null || value === undefined ? '' : String(value);
   return (
-    <label htmlFor={id} style={fieldStyle}>
-      <FieldLabel label={label} required={required} />
+    <div style={fieldStyle}>
+      {label ? (
+        <label htmlFor={id}>
+          <FieldLabel label={label} required={required} />
+        </label>
+      ) : null}
       <select
         id={id}
         style={inputStyle}
@@ -65,7 +73,11 @@ export function EavSelectField({
           </option>
         ))}
       </select>
-      {hasError && error ? <FieldError id={errorId} message={error} /> : null}
-    </label>
+      {hasError && error ? (
+        <FieldError id={errorId} message={error} />
+      ) : hint && hintId ? (
+        <FieldHint id={hintId} message={hint} />
+      ) : null}
+    </div>
   );
 }

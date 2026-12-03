@@ -1,7 +1,8 @@
 {
 	"name": "@aliifsoftware/eav-core",
-	"version": "0.1.0-beta.2",
-	"description": "Deterministic rule and expression engine for schema-driven forms",
+	"version": "0.1.0-rc.2",
+	"description": "Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications",
+	"sideEffects": false,
 	"main": "dist/index.js",
 	"module": "dist/index.mjs",
 	"types": "dist/index.d.ts",
@@ -39,18 +40,23 @@
 	"keywords": [
 		"eav",
 		"entity-attribute-value",
+		"rules-engine",
+		"calculation-engine",
+		"expression-engine",
+		"formula-engine",
+		"form-logic",
 		"forms",
 		"validation",
 		"reactive",
-		"rules-engine",
 		"typescript",
 		"framework-agnostic"
 	],
-	"author": "EAV-Engine Contributors",
+	"author": "Aliif Software (Waanfeetan LLC)",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav"
+		"url": "https://github.com/Aliif-Software/Eav",
+		"directory": "packages/core"
 	},
 	"bugs": {
 		"url": "https://github.com/Aliif-Software/Eav/issues"
@@ -62,6 +68,7 @@
 	},
 	"devDependencies": {
 		"@types/node": "^26.6.11",
+		"fast-check": "^4.11.0",
 		"oxfmt": "^0.80.0",
 		"oxlint": "^1.95.0",
 		"rolldown": "^1.3.4",
@@ -70,6 +77,6 @@
 	},
 	"publishConfig": {
 		"access": "public",
-		"tag": "latest"
+		"tag": "rc"
 	}
 }

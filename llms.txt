@@ -1,15 +1,18 @@
 # EAV Engine
 
-Deterministic rule and computation engine for schema driven forms. Core is framework agnostic.
-Adapters exist for Angular Signal Forms and React. The engine evaluates expressions with an AST, a
-dependency graph, transactional state updates, validation, collections, and undo and redo history.
+Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript
+applications. Core has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes
+such as Cloudflare Workers. Adapters exist for Angular Signal Forms and React. The engine evaluates
+expressions with an AST, an incremental dependency graph, transactional state updates, validation,
+collections, static schema linting, and undo and redo history.
 
 ## Start here
 
-- [README](README.md): packages, quick start, demo commands, repository layout.
+- [README](README.md): packages, quick start, determinism contract, precision boundary, compatibility matrix, demos, and repository layout.
 - [Design contract](DESIGN.md): permanent rules, settled contracts, verified invariants, error codes.
-- [API reference](API.md): public types, methods, built in functions, adapters.
-- [Known limitations](docs/LIMITATIONS.md): expression scope, precision scope, adapter constraints.
+- [API reference](API.md): public types, methods, built in functions, diagnostics, tracing, linter, and adapters.
+- [Benchmarks](docs/BENCHMARKS.md): measured latency, node counts, and heap deltas up to 50,000 fields and 10,000 rows.
+- [Known limitations](docs/LIMITATIONS.md): expression scope, precision scope, determinism notes, adapter constraints.
 
 ## Project records
 
@@ -18,13 +21,15 @@ dependency graph, transactional state updates, validation, collections, and undo
 - [Contributing](CONTRIBUTING.md): development workflow and checks.
 - [Security](SECURITY.md): reporting policy.
 
-## Package entry points
+## Package entry points and reference apps
 
-- `@aliifsoftware/eav-core`: engine, parser, schema transform, validation, history, migrations.
-- `@aliifsoftware/eav-angular`: Angular runtime services, components, directives, form bridge.
-- `@aliifsoftware/eav-react`: hooks, form context, headless fields, recursive node renderer.
+- `@aliifsoftware/eav-core`: engine, parser, incremental DAG, schema transform, validation, diagnostics, tracing, history, migrations, and static linter.
+- `@aliifsoftware/eav-angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.
+- `@aliifsoftware/eav-react`: hooks, form context, headless fields, and recursive node renderer.
+- `apps/edge/rules-api`: Cloudflare Workers Hono reference API running the shared invoice schema with no `nodejs_compat`.
 
 ## Verification
 
 Run `pnpm run check` from the repository root. It runs typecheck, lint, format check, unit tests,
-benchmarks, builds, and package verification.
+benchmarks, builds, package verification, and documentation checks. Run `pnpm run benchmark:report`
+to reproduce the scale benchmark report.

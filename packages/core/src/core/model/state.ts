@@ -7,6 +7,7 @@ export interface ChangeSet {
   changes: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   deletedPaths: string[];
+  visibilityChanges: Record<string, boolean>;
 }
 
 export interface ReadonlyEngineView {
@@ -34,12 +35,19 @@ export interface IExecutionEngine {
   execute(commands: ActionCommand[]): ChangeSet;
 }
 
+/** Stable identity pairing a synthetic row key with its concrete engine index. */
+export interface CollectionRowEntry {
+  readonly key: string;
+  readonly index: number;
+}
+
 /** Serialized engine state for persistence / rehydration after compile. */
 export interface ExportedEngineState {
   version: 1;
   schemaVersion?: string;
   values: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
+  rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 
 /** Diagnostic snapshot for a single field path. */
@@ -54,4 +62,15 @@ export interface FieldExplanation {
   visibilityRule?: string;
   visible: boolean;
   validations: FieldValidationRule[];
+}
+
+/** Opt-in per-transaction execution trace emitted to `EngineOptions.onTrace`. */
+export interface EvaluationTraceEvent {
+  readonly transactionId: string;
+  readonly triggeredPaths: readonly string[];
+  readonly executionPlan: readonly string[];
+  readonly evaluatedPaths: readonly string[];
+  readonly skippedNoOpCount: number;
+  readonly durationMs: number;
+  readonly visibilityErrors?: readonly EvalError[];
 }

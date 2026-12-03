@@ -2,15 +2,15 @@ cff-version: 1.2.0
 type: software
 message: If you use this software, please cite it using these metadata.
 title: EAV Engine
-abstract: Deterministic rule and computation engine for schema-driven forms.
-version: 0.1.0-beta.2
-date-released: '2026-11-29'
+abstract: Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
+version: 0.1.0-rc.2
+date-released: '2026-12-03'
 license: MIT
 repository-code: https://github.com/Aliif-Software/Eav
 authors:
   - family-names: Beketa
     given-names: Abdullah
-    affiliation: Aliif Software
+    affiliation: Aliif Software (Waanfeetan LLC)
     orcid: https://orcid.org/0000-0002-0522-4535
 keywords:
   - entity-attribute-value

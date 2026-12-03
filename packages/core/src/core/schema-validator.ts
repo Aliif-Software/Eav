@@ -1,6 +1,7 @@
-import { ErrorCode } from '../constants';
+import { ErrorCode, EvalPhase } from '../constants';
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
+import { EavProtocolError } from './errors';
 import type {
   EavField,
   EavSchema,
@@ -9,7 +10,36 @@ import type {
   PatchMetadataCommand,
   ValueNode,
 } from './model';
+import { cloneEvalError } from './transaction';
 import type { CompiledField } from './visibility-runtime';
+
+/** Resolve a single raw AST dependency relative to an owning concrete path. */
+export function canonicalizeSingleDependency(
+  path: string,
+  dep: string,
+  indices: readonly RegExpMatchArray[],
+  itemPrefix: string | undefined,
+  schema?: EavSchema,
+): string {
+  const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
+  if (parentMatch) {
+    const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
+    const remainder = parentMatch[2] ?? '';
+    const target = indices[indices.length - 1 - level];
+    if (target && target.index !== undefined) {
+      return `${path.slice(0, target.index + target[0].length)}.${remainder}`;
+    }
+    return remainder;
+  }
+  if (dep.startsWith('$')) return dep;
+  if (!itemPrefix) return dep;
+  if (dep.includes('[')) return dep;
+  const siblingPath = `${itemPrefix}.${dep}`;
+  if (schema && !Object.hasOwn(schema, siblingPath) && Object.hasOwn(schema, dep)) {
+    return dep;
+  }
+  return siblingPath;
+}
 
 /** Canonicalize relative sibling dependencies for concrete collection item paths (`col[0].field`). */
 export function canonicalizeItemDependencies(
@@ -21,21 +51,9 @@ export function canonicalizeItemDependencies(
   const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);
   const itemPrefix = itemMatch?.[1];
 
-  return dependencies.map((dep) => {
-    const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
-    if (parentMatch) {
-      const level = parentMatch[1] ? Number(parentMatch[1]) : 1;
-      const target = indices[indices.length - 1 - level];
-      return target
-        ? `${path.slice(0, target.index + target[0].length)}.${parentMatch[2]}`
-        : parentMatch[2]!;
-    }
-    if (dep.startsWith('$')) return dep;
-    if (!itemPrefix) return dep;
-    if (dep.includes('[')) return dep;
-    if (dep.includes('.') && schema?.[dep]) return dep;
-    return `${itemPrefix}.${dep}`;
-  });
+  return dependencies.map((dep) =>
+    canonicalizeSingleDependency(path, dep, indices, itemPrefix, schema),
+  );
 }
 
 /** Check whether a dependency identifier resolves in a schema or nested collection itemSchema. */
@@ -46,11 +64,13 @@ export function resolveDependencyInSchema(dep: string, schema: EavSchema): boole
   const parts = dep.split('.');
 
   for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!;
+    const part = parts[i];
+    if (part === undefined) return false;
     const collectionMatch = part.match(/^(.+)\[(?:\*|\d+)\]$/);
 
     if (collectionMatch) {
-      const collectionName = collectionMatch[1]!;
+      const collectionName = collectionMatch[1];
+      if (!collectionName) return false;
       const collectionField = fields[collectionName];
       if (!collectionField?.collection?.itemSchema) return false;
       fields = collectionField.collection.itemSchema;
@@ -79,11 +99,15 @@ export function validateSchemaDefinition(
   for (const [path, field] of Object.entries(schema)) {
     if (field.rule !== undefined) {
       if (field.rule === '' || field.rule.trim() === '') {
-        throw new Error(`COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`);
+        throw new EavProtocolError(
+          ErrorCode.CompileInvalidSyntax,
+          `COMPILE_INVALID_SYNTAX: Empty rule at path "${path}"`,
+        );
       }
       const parseResult = parser.parse(field.rule);
       if (!parseResult.ok) {
-        throw new Error(
+        throw new EavProtocolError(
+          ErrorCode.CompileInvalidSyntax,
           `COMPILE_INVALID_SYNTAX: Invalid rule at "${path}": ${parseResult.error.message}`,
         );
       }
@@ -91,7 +115,8 @@ export function validateSchemaDefinition(
       for (const dep of deps) {
         const normalizedDep = dep.replace(/\[\d+\]/g, '[*]');
         if (!fieldPaths.has(dep) && !fieldPaths.has(normalizedDep) && !resolveDep(dep, schema)) {
-          throw new Error(
+          throw new EavProtocolError(
+            ErrorCode.CompileUndefinedIdentifier,
             `COMPILE_UNDEFINED_IDENTIFIER: Rule at "${path}" references undefined identifier "${dep}"`,
           );
         }
@@ -112,6 +137,7 @@ export function validatePatchMetadataCommand(
         code: ErrorCode.CompileInvalidMetadata,
         message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
         path: command.path,
+        phase: EvalPhase.Compile,
       };
     }
     const parseResult = parser.parse(payload.rule);
@@ -120,6 +146,7 @@ export function validatePatchMetadataCommand(
         code: ErrorCode.CompileInvalidMetadata,
         message: `Invalid rule syntax: ${parseResult.error.message}`,
         path: command.path,
+        phase: EvalPhase.Compile,
       };
     }
   }
@@ -130,6 +157,7 @@ export function validatePatchMetadataCommand(
         code: ErrorCode.CompileInvalidMetadata,
         message: `Empty visibility rule in PATCH_METADATA at path "${command.path}"`,
         path: command.path,
+        phase: EvalPhase.Compile,
       };
     }
     const parseResult = parser.parse(payload.visibility.rule);
@@ -138,6 +166,7 @@ export function validatePatchMetadataCommand(
         code: ErrorCode.CompileInvalidMetadata,
         message: `Invalid visibility rule syntax: ${parseResult.error.message}`,
         path: command.path,
+        phase: EvalPhase.Compile,
       };
     }
   }
@@ -184,6 +213,12 @@ export function cloneCompiledField(compiled: CompiledField): CompiledField {
   if (compiled.visibilityAST !== undefined) {
     copy.visibilityAST = compiled.visibilityAST;
   }
+  if (compiled.rawRuleDependencies !== undefined) {
+    copy.rawRuleDependencies = [...compiled.rawRuleDependencies];
+  }
+  if (compiled.rawVisibilityDependencies !== undefined) {
+    copy.rawVisibilityDependencies = [...compiled.rawVisibilityDependencies];
+  }
 
   return copy;
 }
@@ -195,7 +230,7 @@ export function cloneValueNode(node: ValueNode): ValueNode {
       value: Array.isArray(node.value) ? structuredClone(node.value) : node.value,
     };
   }
-  return { kind: 'error', error: { ...node.error } };
+  return { kind: 'error', error: cloneEvalError(node.error) };
 }
 
 export function createReadOnlyBlackboardView(
@@ -208,10 +243,16 @@ export function createReadOnlyBlackboardView(
       return node ? cloneNode(node) : undefined;
     },
     set: () => {
-      throw new Error('Blackboard is read-only through the public engine API');
+      throw new EavProtocolError(
+        ErrorCode.ReadOnlyBlackboard,
+        'Blackboard is read-only through the public engine API',
+      );
     },
     delete: () => {
-      throw new Error('Blackboard is read-only through the public engine API');
+      throw new EavProtocolError(
+        ErrorCode.ReadOnlyBlackboard,
+        'Blackboard is read-only through the public engine API',
+      );
     },
     snapshot: () => {
       const snapshot: Record<string, ValueNode> = {};

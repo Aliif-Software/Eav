@@ -1,12 +1,14 @@
 import type { FocusEventHandler, InputHTMLAttributes } from 'react';
 
-import { RequiredMark, fieldStyle } from './eav-field-parts';
+import { FieldHint, RequiredMark, fieldStyle } from './eav-field-parts';
 
 export interface EavCheckboxFieldProps {
   id: string;
   errorId: string;
+  hintId?: string | undefined;
   describedBy?: string | undefined;
   label: string;
+  hint?: string | undefined;
   required: boolean;
   hasError: boolean;
   error: string | undefined;
@@ -20,8 +22,10 @@ export interface EavCheckboxFieldProps {
 export function EavCheckboxField({
   id,
   errorId,
+  hintId,
   describedBy,
   label,
+  hint,
   required,
   hasError,
   error,
@@ -32,37 +36,41 @@ export function EavCheckboxField({
   rest,
 }: EavCheckboxFieldProps) {
   return (
-    <label
-      htmlFor={id}
-      style={{ ...fieldStyle, flexDirection: 'row', alignItems: 'center', gap: 8 }}
-    >
-      <input
-        id={id}
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => {
-          onInteract();
-          onValueChange(event.target.checked);
-        }}
-        onBlur={(event) => {
-          onInteract();
-          onBlur?.(event);
-        }}
-        required={required}
-        aria-required={required}
-        aria-invalid={hasError}
-        aria-describedby={describedBy}
-        {...rest}
-      />
-      <span>
-        {label}
-        {required ? <RequiredMark /> : null}
-      </span>
+    <div style={fieldStyle}>
+      <label
+        htmlFor={id}
+        style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 8 }}
+      >
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          onChange={(event) => {
+            onInteract();
+            onValueChange(event.target.checked);
+          }}
+          onBlur={(event) => {
+            onInteract();
+            onBlur?.(event);
+          }}
+          required={required}
+          aria-required={required}
+          aria-invalid={hasError}
+          aria-describedby={describedBy}
+          {...rest}
+        />
+        <span>
+          {label}
+          {required ? <RequiredMark /> : null}
+        </span>
+      </label>
       {hasError && error ? (
         <span id={errorId} role="alert" style={{ color: 'var(--eav-color-danger)', fontSize: 12 }}>
           {error}
         </span>
+      ) : hint && hintId ? (
+        <FieldHint id={hintId} message={hint} />
       ) : null}
-    </label>
+    </div>
   );
 }

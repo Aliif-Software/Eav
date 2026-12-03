@@ -7,6 +7,162 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from `0.1.0-rc.2`
+
+Validation now uses composition instead of subclassing `EavEngine`:
+
+- Replace `const engine = new EavEngineWithValidation(bb, reg, opts)` with `const engine = new EavEngine(bb, reg, opts); const validation = new EavValidation(engine);`.
+- Call validation methods (`registerValidator`, `validateField`, `validateAll`, `validatePaths`, `validateSubtree`, `getValidationResults`, `getValidationSummary`, `getFieldSlice`, `subscribeToValidations`) on `validation` instead of `engine`.
+- Pass `validation` to `new AsyncValidationService(validation, opts)`.
+- In `@aliifsoftware/eav-angular`, `EavEngineService.getEngine()` now returns `EavEngine | null`, and `EavEngineService.getValidation()` returns `EavValidation | null`.
+- In `@aliifsoftware/eav-react`, `useEavEngine()` and `EavEngineContext` now expose both `engine` (`EavEngine`) and `validation` (`EavValidation`). Call `api.validation.getValidationSummary()` instead of `api.engine.getValidationSummary()`.
+
+### Added
+
+- Composed `EavValidation(engine)` runtime replacing `EavEngineWithValidation`, backed by an internal lifecycle and read-only query seam (`ENGINE_INTERNAL_HOST`) with zero `protected` members on `EavEngine`.
+- Opt-in `EngineOptions.defaultPrecision?: PrecisionMode` so financial and currency engines can default every field to `PrecisionMode.Decimal` while allowing per-field overrides.
+- `EngineOptions` forwarding in both UI adapters: `EAV_ENGINE_OPTIONS`, `provideEavEngineOptions()`, and `EavCompileOptions.engineOptions` in `@aliifsoftware/eav-angular`, plus `UseEavEngineOptions.engineOptions` in `@aliifsoftware/eav-react`.
+- `SchemaLintCode.NonDecimalRound` (`NON_DECIMAL_ROUND`) lint warning in `lintSchema(schema, { defaultPrecision })` when `ROUND(...)` is called on a non-decimal rule.
+- Randomized `fast-check` property invariants for `exportState()` / `importState()` round-trip idempotence and `preview()` zero-mutation equivalence.
+- Public comparison guide (`docs/COMPARISON.md`), `ROADMAP.md`, Linux CI benchmark workflow (`.github/workflows/benchmarks.yml`), automated doc-version sync checks, and minified/gzipped bundle-size reporting in `scripts/verify-release.mjs`.
+
+### Changed
+
+- **BREAKING:** Removed `EavEngineWithValidation` in favor of composing `new EavValidation(engine)`. Updated `AsyncValidationService`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`, reference apps, and documentation.
+- Modularized `packages/core/src/core/engine.ts` by extracting `TransactionFrameManager` (`transaction.ts`), `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore` (`visibility-runtime.ts`), scoped context helpers, and state backup helpers (`engine-state-io.ts`).
+- Parser EOF errors (such as `a +`) now report `Unexpected end of expression` instead of `Unexpected character: \u0000`.
+- Updated `README.md` (fixed version line, added "What this is not", Money and Decimal Precision, Stability Tiers, and dual CJS/ESM packaging notes), `SECURITY.md` (parser depth and untrusted-schema limits), and npm discoverability keywords across all packages.
+
+### Fixed
+
+- Fixed lazy `decimalEvaluator` initialization so `PrecisionMode.Decimal` fields declared only inside collection `itemSchema` definitions or added via `AppendItem` / `PatchMetadata` always use `ScaledBigIntDecimalAdapter`.
+
+## [0.1.0-rc.2] - 2026-12-03
+
+### Added
+
+- Incremental `visibilityChanges: Record<string, boolean>` on `ChangeSet` backed by a committed `visibilityCache` and per-transaction `txVisibilityCache` in `@aliifsoftware/eav-core`, evaluating only affected visibility rules in `O(|affected|)` time and notifying subscribers when `HiddenValueBehavior.Preserve` fields toggle visibility without changing stored values.
+- Transactional dry-run `EavEngine.preview(commands)` (on `IEavEngine` and `EavEngine`) plus `TransactionConstant.PreviewId`, returning the full projected `ChangeSet` (including `deriveCommands`, `HiddenValueBehavior.Reset` cascades, structural collection commands, and `visibilityChanges`) and rolling back without side effects.
+- Scoped validation helpers `validatePaths(paths)` and `validateSubtree(prefix)` on `EavEngineWithValidation`.
+
+### Changed
+
+- Logical `&&` and `||` now short-circuit lazily in `Evaluator` while preserving strict boolean type checks and full static dependency tracking on both operands.
+- `EavEngine.applyHiddenResets()` now checks only affected or staged `HiddenValueBehavior.Reset` candidates instead of scanning all reset paths on every transaction.
+- `EavEngineWithValidation` now caches parsed validation rule dependencies at compile time and selects `decimalEvaluator` when validating fields or dependencies with `PrecisionMode.Decimal`.
+- `AsyncValidationService.invalidateForChangeSet()` cancels pending async checks when a field transitions to hidden in `ChangeSet.visibilityChanges`, and `@aliifsoftware/eav-react` treats non-empty `visibilityChanges` as a store update.
+
+### Fixed
+
+- Fixed `==` and `!=` with `null` in `Evaluator` so comparing `null` against any value returns `true` or `false` as documented instead of failing with `ErrorCode.EvalTypeMismatch`, while keeping non-null cross-type comparisons strict.
+
+## [0.1.0-rc.1] - 2026-12-02
+
+### Added
+
+- Injectable runtime determinism options on `EngineOptions` (`clock`, `timeZone`, `idGenerator`) in `@aliifsoftware/eav-core`, validated at construction with `ErrorCode.InvalidTimeZone` (`EAV_INVALID_TIME_ZONE`), plus exported `TimeZone` (`TimeZone.Utc`) and `DateConstant` constants.
+- Optional static purity metadata `pure?: boolean` on `FunctionDefinition`, `EavFunctionRegistration`, and `FunctionRegistrationOptions` (default `true`; built-in `TODAY` marked `pure: false`), wired through `EavEngine.registerFunction()`, `EavEngineService.registerFunction()`, and `useEavEngine()`.
+- Static purity inspection in `lintSchema(schema, options?: SchemaLintOptions)` emitting `SchemaLintCode.ImpureFunctionCall` (`IMPURE_FUNCTION_CALL`) warnings across rules, visibility expressions, validations, and nested `collection.itemSchema` definitions (including lazy branches), using `options.registry` or `FunctionRegistry.createWithBuiltins()`.
+- Required `IDependencyGraph.getDependents(path)` method backed by incremental static and ref-counted dynamic reverse edges in `DependencyGraph`, and `extractCalledFunctions(ast)` helper.
+- Reproducible scale benchmark suite (`packages/core/benchmarks/run-benchmarks.mjs`, `pnpm run benchmark:report`) and measured results in `docs/BENCHMARKS.md` covering 1k to 50k flat graphs, 100 to 5,000 deep chains, 100 to 10,000 collection rows, nested collections, batch vs individual dispatches, and `EngineHistory` checkpoints.
+- Structured evaluation diagnostics on `EvalError` (`EvalPhase`, `dependencyPath`, `rowKey`, `dependencyChain`) and zero-overhead opt-in `EngineOptions.onTrace` emitting `EvaluationTraceEvent` (including `visibilityErrors` and wall-clock `durationMs`).
+- Shared invoice schema `apps/shared/invoice-schema.ts` consumed by the Angular demo, React demo, and the new Cloudflare Workers + Hono stateless reference API (`apps/edge/rules-api`) with `POST /evaluate`, `POST /explain`, and automated neutral ESM bundle portability tests.
+- Non-DOM Angular SSR smoke test (`packages/angular/tests/ssr.spec.ts`) verifying `provideEavEngine()`, `provideEavHistory()`, visibility policies, and undo/redo without browser globals.
+
+### Changed
+
+- `DependencyGraph.getExecutionPlan()` traverses only affected nodes via incremental reverse edges and replaces `queue.shift()` with an index pointer (`O(|affected| + |affectedEdges|)`). `EavEngine.explain()` now queries `dependencyGraph.getDependents(path)` directly instead of scanning all `compiledFields`.
+- `EavEngine` pre-indexes `HiddenValueBehavior.Omit` and `HiddenValueBehavior.Reset` paths during `compile()` (kept current across `PatchMetadata`, `AppendItem`, `RemoveItem`), builds scoped dependency evaluation contexts instead of full-blackboard clones per recomputed field, and caches `Omit` visibility checks per evaluation pass.
+- Transaction rollback uses two-tier savepoints: touched blackboard value deltas for value-only commands (`SetValue`, `Delete`, `Reset`), lightweight LIFO structural undo deltas for `AppendItem` and `RemoveItem`, and lazy full structural backups for `PatchMetadata` and `restoreCollectionRows()`.
+- `extractDependencies()` now traverses `UnaryExpression` nodes cleanly.
+- Repositioned `@aliifsoftware/eav-core` documentation (`README.md`, `packages/core/README.md`, `packages/core/package.json`, `API.md`, `DESIGN.md`, `llms.txt`) as a framework-independent, deterministic computation and rules runtime with documented determinism guarantees, numeric precision boundaries, and runtime compatibility matrix.
+
+### Breaking
+
+- `TODAY()` now defaults to `TimeZone.Utc` (`UTC`) instead of the host local time zone so it aligns with `DATE_DIFF()` and never drifts across environments. Browser callers needing local calendar dates should pass `timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone` in `EngineOptions`.
+- `EvalError.path` now consistently holds the owning field path matching `ChangeSet.errors[path]`; failing identifier, property, index, or callee references produced by `Evaluator` moved to `EvalError.dependencyPath`.
+- `IDependencyGraph` now requires `getDependents(path: string): string[]`.
+
+## [0.1.0-beta.5] - 2026-12-01
+
+### Added
+
+- `provideEavHistory()` in `@aliifsoftware/eav-angular/runtime` for composing form-scoped `EavHistoryService` alongside `provideEavEngine()` and `provideEavFunctions()`.
+- Partial Ivy AOT compilation (`ngc` with `compilationMode: "partial"` and `strictTemplates: true`) for `@aliifsoftware/eav-angular` so `dist/runtime.{mjs,js}` emit standard `ɵɵngDeclare*` metadata and `.d.ts` files emit `ɵfac`, `ɵprov`, `ɵcmp`, and `ɵdir` declarations for external Angular 22 AOT consumers.
+- Version-agnostic release gate `scripts/verify-release.mjs` (replacing `scripts/verify-beta4-release.mjs`) with lockstep version and dist-tag validation, partial Ivy declaration and linker checks, and framework-light entrypoint checks.
+
+### Changed
+
+- `provideEavEngine()`, `provideEavForm()`, `provideEavHistory()`, and `provideEavFieldRenderers()` use `useFactory` providers so they work in both Angular 22 AOT apps and plain Vitest or Node environments without the Angular Linker plugin.
+- `EavFormService.compileSchemaIfChanged()` passes the authoring schema directly to `EavEngineService.compile()` so `engineService.getUiSchema()` and `engineService.resolveUiField()` are populated after `formService.createForm()` without running `SchemaTransform` twice.
+
+### Fixed
+
+- `cloneState()` and `renamePath()` in `@aliifsoftware/eav-core` now preserve and deep-clone `ExportedEngineState.rowKeys` across `applyMigrations()` and move the `rowKeys` bucket when renaming a collection root path.
+
+## [0.1.0-beta.4] - 2026-12-01
+
+### Added
+
+- Nested `batch()` savepoints in `TransactionCoordinator` and `EavEngine` so inner failures roll back only their own savepoint and only the outermost frame commits and emits one `ChangeSet`.
+- Core-owned transactional collection row identity (`getCollectionRows()`, `getCollectionRowKey()`, `resolveCollectionPath()`, `removeItemByKey()`) preserved in `EngineStateBackup` and `ExportedEngineState` across rollback, undo, redo, and `importState()`.
+- `EavEngine.isEmitting()` and unified `EavProtocolError` throws with canonical `ErrorCode` values across public core lifecycle, compile, transaction, registry, validator, schema transform, state I/O, and migration errors, plus re-entrant and mid-batch guards.
+- `roundFixed()` and `roundSignificant()` BigInt-backed decimal precision helpers in `@aliifsoftware/eav-core`.
+- Shared `EavFunctionRegistration` and `EavTextResolver` types in `@aliifsoftware/eav-core`, re-exported by `@aliifsoftware/eav-angular/runtime` and `@aliifsoftware/eav-react`.
+- Typed `EAV_SCHEMA` (`EavSchema | AuthoringSchema | null`), `EAV_COMPILE_OPTIONS`, and composable Angular DI multi-providers (`provideEavFunctions()`, `provideEavValidators()`, `provideEavPlugins()`, `EAV_FUNCTIONS`, `EAV_VALIDATORS`, `EAV_PLUGINS`) wired before compile in `EavEngineService` / `provideEavEngine()`, plus `registerFunction()`, retained `AuthoringSchema` UI metadata (`getUiSchema()`, `resolveUiField()`), `selectBoolean()`, `selectFieldSlice()`, `getValidationResults()`, `getValidationSummary()`, `collectionRowKeys()` (cached per path with structural equality), `rowKeyAt()`, `fieldPathForRowKey()`, `removeByKey()`, and reactive `EAV_TEXT_RESOLVER` / `provideEavTextResolver()` wired into built-in Angular field and control components.
+- `UseEavEngineOptions` (`functions`, `validators`, `plugins`) on React `useEavEngine()` and `<EavForm options={...}>`, `registerFunction()` on `UseEavEngineResult`, and optional `textResolver` (`EavTextResolverContext` / `useEavTextResolver()`) + `hint` rendering across React `<EavForm>`, `<EavField>`, `<EavNode>`, and built-in field primitives.
+- `useEavCollection()` hook (with `removeByKey()`), row-keyed `<EavCollection>` with atomic batched `clear()`, stable `EavEngineContext` / `useEavEngineContext()` split from volatile `EavFormContext` for O(1) sibling field isolation inside `<EavForm>`, and field-scoped `getFieldSlice()` subscriptions in `useEavField()`.
+- Release hygiene verification script `scripts/verify-beta4-release.mjs`.
+
+### Changed
+
+- `SetValue` and net-unchanged batches suppress no-op emissions and duplicate history checkpoints using structural equality.
+- `EngineHistory` clears stacks atomically on schema recompile and updates stacks before `importState()` with full restore on failure.
+- `AsyncValidationService` automatically registers with `EavEngineWithValidation`, tracks monotonic per-path epochs, cancels stale checks on commits, undo, redo, compile, and destroy, and notifies validation listeners without emitting state `ChangeSet`s or mutating history.
+- `tryInjectOptional()` checks specifically for Angular `NG0203` and rethrows unrelated provider errors.
+- `EavHistoryService` uses `computed()` signals, `@Optional()` DI compatibility for Angular AOT, and supports headless construction without an injection context.
+- React `useEavEngine()`, `useEavHistory()`, and `useEngineVersion()` remove render-time `ref.current` mutations and redundant detach effects for React 19, React Compiler, and `<StrictMode>` compliance.
+- Package manifests adopt `"sideEffects": false` (`["*.css"]` in React), `"publishConfig": { "access": "public", "tag": "beta" }`, `"workspace:^"` core dependency resolution, and Angular 22 `engines.node` alignment (`>=22.22.3`).
+
+### Removed
+
+- `AsyncValidationService.createRaceSafeDispatch()` (superseded by automatic epoch-based invalidation in `EavEngineWithValidation` and `AsyncValidationService`).
+
+## [0.1.0-beta.3] - 2026-11-29
+
+### Added
+
+- `EavEngineService.onCompile(listener)` for observing completed compiles. `EavHistoryService` uses it to reattach and refresh history signals after a recompile.
+- `precision/decimal.ts` with shared string and `BigInt` rounding helpers used by both numeric adapters and `ROUND`.
+- An `onHide: 'omit'` engine benchmark for measuring recomputation cost with masked fields.
+- Exported `MigrationPolicy` and `MigrationPolicyKind` so history migration policies use named constants in Core, React, Angular, and tests.
+- `getValidationResults()` for synchronous access to merged synchronous and resolved async validation results.
+- Optional `labels` prop on `<EavNode>` for localizing the collection add and remove buttons.
+- An isolated temporary directory install check for the packed core tarball in `verify-pack.mjs`.
+
+### Changed
+
+- Decimal arithmetic uses the full `BigInt` range up to `MAX_DECIMAL_MAGNITUDE` of `1e15`. `toScaled()` parses the decimal string instead of multiplying by a float scale, and `fromScaled()` formats before parsing to avoid double rounding.
+- `ROUND` uses exact half-away-from-zero string math. `SUM`, `AVG`, and `SUM_IF` accumulate through the active `NumericAdapter` in fixed decimal mode.
+- `MIN` and `MAX` accept collection wildcards, skip `null`, and return `null` for all-null sets. `CONTAINS` accepts string haystacks for substring checks.
+- Collection item dependencies resolve root scalars only when no sibling or nested item field shadows the name. Append inserts every sibling into the schema before compiling any field.
+- `TODAY()` builds the date from local parts instead of UTC.
+- Visibility rules use `decimalEvaluator` when the field or a rule dependency has `precision: DECIMAL`.
+- `AsyncValidationSource` requires `getResolvedResults()` so adapters can surface cached async failures synchronously.
+
+### Fixed
+
+- Editing a root scalar now recomputes collection item rules and visibility that reference it.
+- Decimal values above roughly nine billion no longer raise `EVAL_NUMERIC_OVERFLOW`.
+- `ROUND(1.005, 2)` returns `1.01` and `ROUND(35.855, 2)` returns `35.86`.
+- `EngineHistory.undo()` and `redo()` no longer corrupt their stacks when a snapshot version mismatch throws.
+- Deleting a hidden field with `onHide: 'reset'` inside a transaction no longer resurrects it as `null`.
+- Editing a path cancels its in-flight async validation so stale failures do not reach the submit summary.
+- `<EavForm>` ignores a second submit while validation or `onValidSubmit` is pending.
+- `roundDigits` no longer rounds values below half a scaled unit up, so `ROUND(5, -2)` returns `0`.
+- Decimal `SUM`, `AVG`, and `SUM_IF` accumulate in `BigInt` and convert once at the end, so many small values no longer drift on a large base.
+- Decimal `SUM_IF` error messages report `array` and `boolean` for non-array sources and non-boolean predicates.
+
 ## [0.1.0-beta.2] - 2026-11-29
 
 ### Changed

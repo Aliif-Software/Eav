@@ -59,7 +59,7 @@ export const docsPages: DocsPage[] = [
         bullets: [
           'Deterministic evaluation: the same schema and values always produce the same result.',
           'Rules are sandboxed expressions evaluated against the blackboard, not arbitrary JavaScript.',
-          'Every mutation returns a ChangeSet that can be logged, persisted, or replayed.',
+          'Every committed mutation returns a ChangeSet that can be logged, persisted, or replayed.',
           'Authoring schemas carry a version and UI metadata, so stored state can be migrated.',
         ],
       },
@@ -69,10 +69,10 @@ export const docsPages: DocsPage[] = [
           'Author a schema: each path declares a value, rule, validations, visibility, or collection.',
           'Compile it: the engine validates expressions, resolves dependencies, and seeds initial values.',
           'Render it: the adapter binds inputs to paths and reads errors and visibility from the engine.',
-          'Mutate it: setValue() or batch() dispatch commands; dependents recompute once per transaction.',
-          'Persist it: exportState() and importState() round-trip values together with the schema version.',
+          'Mutate it: dispatch() or batch() run commands atomically; dependents recompute once per transaction.',
+          'Persist it: exportState() and importState() round-trip values, row keys, and schema version.',
         ],
-        code: `import { EavEngine } from '@aliifsoftware/eav-core';
+        code: `import { CommandOrigin, CommandType, EavEngine } from '@aliifsoftware/eav-core';
 
 const engine = new EavEngine();
 
@@ -82,8 +82,13 @@ engine.compile({
   total: { rule: 'price * qty' },
 });
 
-engine.setValue('qty', 3);
-engine.getValue('total'); // 300`,
+engine.dispatch({
+  type: CommandType.SetValue,
+  path: 'qty',
+  payload: 3,
+  origin: CommandOrigin.User,
+});
+engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       },
       {
         title: 'Packages',
@@ -92,27 +97,47 @@ engine.getValue('total'); // 300`,
           {
             label: '@aliifsoftware/eav-core',
             href: npm('eav-core'),
-            description: 'Engine, parser, dependency graph, validation, history, and migrations.',
+            description:
+              'Engine, parser, dependency graph, BigInt precision, validation, history, and migrations.',
           },
           {
             label: '@aliifsoftware/eav-angular',
             href: npm('eav-angular'),
-            description: 'Angular 22 Signal Forms adapter, components, services, and field registry.',
+            description:
+              'Angular 22 Signal Forms adapter, components, services, history, and field registry.',
           },
           {
             label: '@aliifsoftware/eav-react',
             href: npm('eav-react'),
-            description: 'React hooks, form context, and headless field and collection primitives.',
+            description:
+              'React 19 hooks, form context, history, and headless field, node, and collection primitives.',
           },
         ],
       },
       {
         title: 'Where to go next',
         links: [
-          { label: 'Getting started', href: '/docs/getting-started', description: 'Install and compile your first schema.' },
-          { label: 'Core engine', href: '/docs/core', description: 'Schema format, rules, validation, collections, and history.' },
-          { label: 'Angular adapter', href: '/docs/angular', description: 'Signal Forms setup and components.' },
-          { label: 'React adapter', href: '/docs/react', description: 'Hooks, context, and headless primitives.' },
+          {
+            label: 'Getting started',
+            href: '/docs/getting-started',
+            description: 'Install and compile your first schema.',
+          },
+          {
+            label: 'Core engine',
+            href: '/docs/core',
+            description:
+              'Schema format, transactions, precision, validation, collections, and history.',
+          },
+          {
+            label: 'Angular adapter',
+            href: '/docs/angular',
+            description: 'Signal Forms setup, history service, and components.',
+          },
+          {
+            label: 'React adapter',
+            href: '/docs/react',
+            description: 'Hooks, context, history, and headless primitives.',
+          },
         ],
       },
     ],
@@ -126,7 +151,7 @@ engine.getValue('total'); // 300`,
       {
         title: 'Requirements',
         bullets: [
-          'Node.js 20.19 or newer (24 recommended).',
+          'Node.js 20 or newer for core and React; Node.js 22.22.3 or newer for the Angular 22 adapter.',
           'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
           'Angular 22.3+ for the Angular adapter, React 19+ for the React adapter.',
         ],
@@ -134,16 +159,16 @@ engine.getValue('total'); // 300`,
       {
         title: 'Install the core',
         paragraphs: [
-          'Preview releases are published under the next dist-tag. Install the engine first; the adapters depend on it.',
+          'Preview releases are published under the rc dist-tag. Install the engine first; the adapters depend on it.',
         ],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@next
+pnpm add @aliifsoftware/eav-core@rc
 
 # npm
-npm install @aliifsoftware/eav-core@next
+npm install @aliifsoftware/eav-core@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@next`,
+yarn add @aliifsoftware/eav-core@rc`,
       },
       {
         title: 'Add an adapter',
@@ -151,8 +176,16 @@ yarn add @aliifsoftware/eav-core@next`,
           'Pick the adapter that matches your UI framework. Each adapter page starts with its own install command and a complete setup example.',
         ],
         links: [
-          { label: 'Angular adapter', href: '/docs/angular', description: 'Signal Forms services, eav-form, eav-node, and collections.' },
-          { label: 'React adapter', href: '/docs/react', description: 'EavForm, EavField, EavCollection, and hooks.' },
+          {
+            label: 'Angular adapter',
+            href: '/docs/angular',
+            description: 'Signal Forms services, history, eav-form, eav-node, and collections.',
+          },
+          {
+            label: 'React adapter',
+            href: '/docs/react',
+            description: 'EavForm, EavField, EavCollection, EavNode, and hooks.',
+          },
         ],
       },
       {
@@ -173,24 +206,27 @@ yarn add @aliifsoftware/eav-core@next`,
       {
         title: 'Compile and mutate',
         paragraphs: [
-          'compile() resolves dependencies and evaluates the initial state. Use setValue() for one change or batch() to group several changes into one ChangeSet.',
+          'compile() resolves dependencies and evaluates the initial state. Use dispatch() for one change or batch() to group several changes into one ChangeSet.',
         ],
-        code: `import { EavEngineWithValidation } from '@aliifsoftware/eav-core';
+        code: `import { CommandOrigin, CommandType, EavEngine, EavValidation } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngineWithValidation();
+const engine = new EavEngine();
+const validation = new EavValidation(engine);
 engine.compile(schema);
 
 engine.batch((dispatch) => {
-  dispatch({ type: 'SET_VALUE', path: 'price', value: 120 });
-  dispatch({ type: 'SET_VALUE', path: 'qty', value: 4 });
+  dispatch({ type: CommandType.SetValue, path: 'price', payload: 120, origin: CommandOrigin.User });
+  dispatch({ type: CommandType.SetValue, path: 'qty', payload: 4, origin: CommandOrigin.User });
 });
 
-engine.getValue('total'); // 480
-engine.validateAll(); // one result per validation rule`,
+engine.getBlackboard().get('total'); // { kind: 'value', value: 480 }
+validation.validateAll(); // one result per validation rule`,
       },
       {
         title: 'Run the demos',
-        paragraphs: ['The repository contains an invoice demo for each adapter. Both read the same authoring schema.'],
+        paragraphs: [
+          'The repository contains an invoice demo for each adapter. Both read the same authoring schema.',
+        ],
         code: `pnpm install
 pnpm run demo:angular # http://localhost:4200
 pnpm run demo:react   # http://localhost:4201`,
@@ -200,7 +236,8 @@ pnpm run demo:react   # http://localhost:4201`,
   {
     slug: 'core',
     title: 'Core engine',
-    summary: 'Schema compilation, values, rules, validation, collections, history, and migrations.',
+    summary:
+      'Schema compilation, transactions, precision, rules, validation, collections, history, and migrations.',
     group: 'Core',
     sections: [
       {
@@ -230,7 +267,7 @@ pnpm run demo:react   # http://localhost:4201`,
       {
         title: 'Compiling',
         paragraphs: [
-          'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions and validators before compiling; they are resolved by name.',
+          'Compilation validates every expression, detects cycles, and builds the dependency graph. Register custom functions and validators before compiling; they are resolved by name. Calling compile() while a batch() transaction is open throws EavProtocolError with EAV_RECOMPILE_INSIDE_BATCH.',
         ],
         bullets: [
           'compile(schema, options?): build the graph; options can stamp schemaVersion.',
@@ -249,21 +286,34 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
       {
         title: 'Values and transactions',
         paragraphs: [
-          'Mutations go through commands. setValue() is shorthand for a SET_VALUE command; batch() groups commands so subscribers receive one ChangeSet. getValue() returns a value only for paths whose node kind is "value".',
+          'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
+          'SetValue suppresses no-op writes when the incoming value already matches the current value, and batches with no net state change emit nothing and record no history checkpoint. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws EavProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
-          'dispatch(command): send a single ActionCommand and receive a ChangeSet.',
-          'execute(commands): run several commands in one transaction.',
-          'subscribe(listener): observe ChangeSets; returns an unsubscribe function.',
-          'getBlackboard().snapshot(): inspect raw value and error nodes.',
-          'explain(path): report value, rule, dependencies, dependents, visibility, and validations.',
+          'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
+          'batch(fn) and execute(commands): run commands atomically with nested savepoint rollback support and incremental ChangeSet.visibilityChanges.',
+          'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
+          'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
+          'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
+          'getBlackboard().snapshot() and explain(path): inspect raw value and error nodes, dependencies, visibility, and validations.',
         ],
-        code: `const unsubscribe = engine.subscribe((changeSet) => {
+        code: `import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
+
+const unsubscribe = engine.subscribe((changeSet) => {
   console.log(changeSet.changes, changeSet.errors);
 });
 
-engine.setValue('qty', 5);
-engine.getValue('total');
+engine.batch((dispatch) => {
+  dispatch({ type: CommandType.SetValue, path: 'qty', payload: 5, origin: CommandOrigin.User });
+  try {
+    engine.batch((innerDispatch) => {
+      innerDispatch({ type: CommandType.SetValue, path: 'price', payload: 999, origin: CommandOrigin.User });
+      throw new Error('rollback inner savepoint only');
+    });
+  } catch {
+    // outer batch still commits qty = 5
+  }
+});
 
 unsubscribe();`,
       },
@@ -277,11 +327,27 @@ unsubscribe();`,
           rows: [
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum; supports collection wildcards'],
-            ['ROUND', '1–2', 'Round to a number of decimal places'],
+            ['ROUND', '2', 'Round to an integer digit count between -15 and 15'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
-            ['IF', '3', 'IF(condition, whenTrue, whenFalse)'],
-            ['SQRT / POWER / MOD / CEIL / FLOOR', '1–2', 'Standard math operations'],
-            ['CONCAT / CONTAINS', '1+ / 2', 'String concatenation and membership checks'],
+            ['IF', '3', 'Lazy conditional branch IF(condition, whenTrue, whenFalse)'],
+            ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],
+            [
+              'SUM_IF / COUNT_IF / ANY / ALL',
+              '2 or 3',
+              'Filtered aggregates binding $item over arrays',
+            ],
+            ['LEN / TRIM / MATCH', '1, 1, 2', 'String length, trimming, and regex match'],
+            [
+              'DATE_DIFF / TODAY',
+              '2, 0',
+              'ISO date day difference and ISO date for today from the configured clock and timeZone',
+            ],
+            ['SQRT / POWER / MOD / CEIL / FLOOR', '1 or 2', 'Standard math operations'],
+            [
+              'CONCAT / CONTAINS',
+              '1+ / 2',
+              'String concatenation and substring or array membership checks',
+            ],
           ],
         },
         code: `const schema = {
@@ -295,21 +361,39 @@ unsubscribe();`,
 };`,
       },
       {
-        title: 'Validation',
+        title: 'Precision and rounding',
         paragraphs: [
-          'EavEngineWithValidation evaluates validation rules and exposes the results. Built-in rules cover required and email; any other expression can reference value to validate the field itself. Custom named validators are registered before compilation.',
+          'Fields configured with decimal precision evaluate through ScaledBigIntDecimalAdapter with six decimal places of BigInt intermediate arithmetic. For deterministic UI formatting or application calculations outside rules, core exports exact BigInt rounding helpers that avoid IEEE-754 binary drift.',
         ],
         bullets: [
-          'validateAll(): every ValidationResult in one pass.',
-          'validateField(path) and validateFieldValue(path, value): check one field.',
-          'getValidationState(path): last result for a path.',
-          'subscribeToValidations(listener): react to validation changes.',
-          'AsyncValidationService: debounced async validators with AbortController cancellation.',
+          'roundFixed(value, fractionDigits, mode?): rounds a number or decimal string to exact fixed fractional places.',
+          'roundSignificant(value, sigFigs, mode?): rounds a number or decimal string to exact significant figures.',
+          'RoundingMode: named modes HalfUp (default), HalfEven, Floor, and Ceil.',
         ],
-        code: `import { EavEngineWithValidation } from '@aliifsoftware/eav-core';
+        code: `import { RoundingMode, roundFixed, roundSignificant } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngineWithValidation();
-engine.registerValidator('iban', (value) => /^[A-Z]{2}\\d{2}/.test(String(value)));
+roundFixed(1.005, 2); // '1.01'
+roundFixed(2.5, 0, RoundingMode.HalfEven); // '2'
+roundSignificant(1234.56, 3); // '1230'`,
+      },
+      {
+        title: 'Validation',
+        paragraphs: [
+          'EavValidation composes around any EavEngine to evaluate synchronous validation rules and merge resolved async validation results. Built-in rules cover required, requiredTrue, and email; any other expression can reference value to validate the field itself, and custom named validators are registered before compilation.',
+          'AsyncValidationService auto-registers with EavValidation when constructed. It cancels stale in-flight checks automatically using a monotonic per-path epoch on commit, undo, redo, compile, or destroy, and notifies validation listeners directly without emitting state ChangeSets or mutating history.',
+        ],
+        bullets: [
+          'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
+          'getValidationResults() and getValidationSummary(): inspect merged sync and async results, or await pending async validators before submit.',
+          'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
+          'subscribeToValidations(listener): react to sync and async validation changes.',
+          'AsyncValidationService: debounced async validators with AbortController cancellation and automatic epoch invalidation.',
+        ],
+        code: `import { AsyncValidationService, EavEngine, EavValidation } from '@aliifsoftware/eav-core';
+
+const engine = new EavEngine();
+const validation = new EavValidation(engine);
+validation.registerValidator('iban', (value) => /^[A-Z]{2}\\d{2}/.test(String(value)));
 engine.compile({
   iban: {
     value: '',
@@ -321,31 +405,41 @@ engine.compile({
   },
 });
 
-engine.validateAll();`,
+// Auto-registers with validation and invalidates stale async results by epoch
+const asyncValidation = new AsyncValidationService(validation);
+const summary = await validation.getValidationSummary();`,
       },
       {
         title: 'Collections',
         paragraphs: [
-          'A collection node owns an item schema. appendItem() and removeItem() create or delete indexed paths and keep the graph consistent. Rules can aggregate items with wildcards.',
+          'A collection node owns an item schema and maintains transactional row identity inside core. Appending assigns a monotonic index and a stable row key; removing leaves sparse indices intact and keeps surviving row keys stable across rollback, undo, redo, and importState(). Rules aggregate items with wildcards.',
+        ],
+        bullets: [
+          'appendItem(collectionPath, overrides?): append a row and assign a stable row key.',
+          'removeItem(collectionPath, index) and removeItemByKey(collectionPath, rowKey): delete a row by index or key.',
+          'getCollectionRows(collectionPath): return ordered { key, index } entries for all active rows.',
+          'getCollectionRowKey(collectionPath, index) and resolveCollectionPath(collectionPath, rowKey, fieldName): resolve stable keys to concrete paths.',
         ],
         code: `engine.appendItem('items', { description: 'Consulting', amount: 400 });
 engine.appendItem('items', { description: 'Design', amount: 250 });
 
-engine.getValue('items[0].description');
-engine.removeItem('items', 1);`,
+const rows = engine.getCollectionRows('items');
+const descPath = engine.resolveCollectionPath('items', rows[0].key, 'description');
+engine.getBlackboard().get(descPath);
+engine.removeItemByKey('items', rows[1].key);`,
       },
       {
         title: 'History',
         paragraphs: [
-          'EngineHistory snapshots exported state and restores it for undo and redo. Attach it once; every transaction is recorded until you clear the stack.',
+          'EngineHistory snapshots exported state, including collection row keys, and restores it for undo and redo. Attach it once or subscribe through an adapter; every committed transaction with net changes is recorded until you clear the stack. Calling undo() or redo() while a batch() is open throws EavProtocolError with EAV_UNDO_INSIDE_BATCH or EAV_REDO_INSIDE_BATCH.',
         ],
-        code: `import { EngineHistory } from '@aliifsoftware/eav-core';
+        code: `import { CommandOrigin, CommandType, EngineHistory } from '@aliifsoftware/eav-core';
 
 const history = new EngineHistory(engine);
 history.attach();
 
-engine.setValue('qty', 5);
-history.undo(); // restores the previous value
+engine.dispatch({ type: CommandType.SetValue, path: 'qty', payload: 5, origin: CommandOrigin.User });
+history.undo(); // restores previous value and exact collection row keys
 history.redo(); // reapplies the change
 history.clear();`,
       },
@@ -369,18 +463,60 @@ const result = applyMigrations(
 engine.importState(result.state);`,
       },
       {
-        title: 'Error codes',
+        title: 'Protocol errors and error codes',
+        paragraphs: [
+          'Protocol and lifecycle violations throw EavProtocolError carrying a documented ErrorCode from the exported ErrorCode constant. Evaluation errors are stored as error nodes on the blackboard and reported in ChangeSet.errors.',
+        ],
         table: {
           columns: ['Code', 'Meaning'],
           rows: [
             ['COMPILE_INVALID_SYNTAX', 'An expression could not be parsed'],
             ['COMPILE_CYCLE_DETECTED', 'Rules form a circular dependency'],
             ['COMPILE_UNDEFINED_IDENTIFIER', 'A rule references an unknown path'],
+            [
+              'COMPILE_INVALID_METADATA',
+              'Invalid collection metadata, schema reference, field key, or PATCH_METADATA payload',
+            ],
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'A referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'An operand or argument has the wrong type'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
             ['EVAL_UNKNOWN_FUNCTION', 'The function name is not registered'],
-            ['EVAL_INVALID_ARGUMENTS', 'Wrong argument count or value'],
+            ['EVAL_INVALID_ARGUMENTS', 'Wrong argument count passed to a function'],
+            ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
+            ['EVAL_NULL_OPERAND', 'Numeric operator or ordered comparison received null'],
+            ['EVAL_NUMERIC_OVERFLOW', 'Evaluation produced NaN or Infinity'],
+            ['PARSE_MAX_DEPTH_EXCEEDED', 'Expression nesting exceeded MAX_EXPRESSION_DEPTH'],
+            ['MAX_DERIVATION_PASSES_EXCEEDED', 'Plugin deriveCommands exceeded 10 passes'],
+            [
+              'REENTRANT_TRANSACTION',
+              'Forbidden mutation called during emit(), or re-entrant dispatch() exceeded max queue depth',
+            ],
+            [
+              'HISTORY_SCHEMA_VERSION_MISMATCH',
+              'Undo or redo hit a snapshot from another schema version',
+            ],
+            ['EAV_UNDO_INSIDE_BATCH', 'EngineHistory.undo() was called while a batch() was open'],
+            ['EAV_REDO_INSIDE_BATCH', 'EngineHistory.redo() was called while a batch() was open'],
+            [
+              'EAV_RECOMPILE_INSIDE_BATCH',
+              'EavEngine.compile() was called while a batch() was open',
+            ],
+            ['EAV_ENGINE_NOT_COMPILED', 'Engine or history operation called before compile()'],
+            [
+              'EAV_UNSUPPORTED_STATE_VERSION',
+              'importState() received an unsupported snapshot version',
+            ],
+            ['EAV_TRANSACTION_ALREADY_ACTIVE', 'Transaction begin() called while already active'],
+            [
+              'EAV_NO_ACTIVE_TRANSACTION',
+              'Transaction operation called without an active transaction',
+            ],
+            ['EAV_READONLY_BLACKBOARD', 'Direct mutation attempted on read-only public blackboard'],
+            ['EAV_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
+            ['EAV_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
+            ['EAV_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
+            ['EAV_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
+            ['EAV_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
           ],
         },
       },
@@ -389,37 +525,59 @@ engine.importState(result.state);`,
   {
     slug: 'angular',
     title: 'Angular adapter',
-    summary: 'Signal Forms services, form host, nodes, collections, and custom renderers.',
+    summary: 'Signal Forms services, history, form host, nodes, collections, and custom renderers.',
     group: 'Adapters',
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the Angular adapter from the next dist-tag.'],
+        paragraphs: ['Install the engine and the Angular adapter from the rc dist-tag.'],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@next @aliifsoftware/eav-angular@next
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc
 
 # npm
-npm install @aliifsoftware/eav-core@next @aliifsoftware/eav-angular@next
+npm install @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-angular@next`,
+yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc`,
       },
       {
         title: 'Provide the form',
         paragraphs: [
-          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, and field registry. Put it in the providers of the component that declares <eav-form> so each form gets its own engine.',
+          'provideEavForm() registers a form-scoped EavEngineService, EavFormService, and EavHistoryService. Put it in the providers of the component that declares <eav-form> so each form gets its own isolated engine and undo history. For headless or custom design-system UIs, provideEavEngine(schema, options) binds EAV_SCHEMA (accepting either EavSchema or AuthoringSchema) and EAV_COMPILE_OPTIONS so EavEngineService compiles automatically on construction, and provideEavHistory() adds form-scoped undo and redo. Forward EngineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace) through provideEavEngineOptions() or options.engineOptions.',
+          'Register domain functions, custom validators, and plugins declaratively with composable multi-providers (provideEavFunctions, provideEavValidators, provideEavPlugins). EavEngineService applies them before compile() freezes the function registry. Add provideEavTextResolver() with a plain object or signal-backed injectable service for reactive i18n in built-in components. The runtime entrypoint ships partial Ivy metadata for Angular 22 AOT builds, and provider helpers use factory providers so they also work in Vitest and Node test environments without the Angular Linker.',
         ],
         code: `import { Component } from '@angular/core';
-import { provideEavForm } from '@aliifsoftware/eav-angular/runtime';
+import {
+  provideEavEngine,
+  provideEavForm,
+  provideEavFunctions,
+  provideEavHistory,
+  provideEavPlugins,
+  provideEavTextResolver,
+  provideEavValidators,
+} from '@aliifsoftware/eav-angular/runtime';
 
 @Component({
   standalone: true,
-  providers: provideEavForm(),
+  providers: [
+    ...provideEavForm(),
+    provideEavFunctions(domainFunctions),
+    provideEavValidators(domainValidators),
+    provideEavPlugins(domainPlugins),
+    provideEavTextResolver(AppI18nService),
+  ],
   template: '<eav-form [schema]="schema" />',
 })
 export class OrderFormComponent {
   schema = orderSchema;
-}`,
+}
+
+// Headless provider alternative (auto-compiles EavSchema or AuthoringSchema):
+// providers: [
+//   ...provideEavEngine(orderSchema, { schemaVersion: '1.2.0' }),
+//   provideEavHistory(),
+//   provideEavFunctions(domainFunctions),
+// ]`,
       },
       {
         title: 'Form host and nodes',
@@ -430,7 +588,7 @@ export class OrderFormComponent {
           'eav-node handles nesting by level and respects engine visibility rules.',
           'eav-field renders one control and resolves the field from the schema by fieldName.',
           'eav-field-shell supplies labels, required indicators, hints, and error messages.',
-          'eav-collection renders a paginated table with add, remove, and clear actions.',
+          'eav-collection renders a paginated table keyed by stable core row keys with add, remove, and clear actions.',
           '[eavVisibility] hides projected content using a visibility rule.',
         ],
         code: `<eav-form [schema]="schema">
@@ -442,17 +600,46 @@ export class OrderFormComponent {
 <eav-collection collectionPath="items" />`,
       },
       {
-        title: 'Engine state in components',
+        title: 'Engine state and collections in components',
         paragraphs: [
-          'EavEngineService exposes signal selectors, so components never read blackboard nodes directly. onStateChange() registers an imperative callback and returns an unsubscribe function.',
+          'EavEngineService exposes signal selectors and core-backed collection row-key helpers, so components never read blackboard nodes directly. collectionRowKeys(collectionPath) returns a cached Signal per collection path using structural array equality so unrelated field edits do not recompute row lists.',
+        ],
+        bullets: [
+          'selectValue(), selectNumber(), selectString(), and selectBoolean(): reactive selectors bound to field paths.',
+          'selectFieldSlice(path): O(1) field-scoped Signal backed by core getFieldSlice() with Object.is equality.',
+          'getUiSchema(), resolveUiField(path), getValidationResults(), and getValidationSummary(): authoring UI metadata and merged validation access directly on EavEngineService.',
+          'collectionRowKeys(collectionPath): cached Signal of stable row keys for @for tracking.',
+          'rowKeyAt(collectionPath, index) and fieldPathForRowKey(collectionPath, rowKey, prop): map row keys to field paths.',
+          'removeByKey(collectionPath, rowKey) and clearCollection(collectionPath): transactional row mutations.',
+          'registerFunction(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), and provideEavTextResolver(): modular domain and i18n extension hooks.',
         ],
         code: `readonly subtotal = this.engine.selectNumber('subtotal');
 readonly customer = this.engine.selectString('customerName');
-readonly items = computed(() => this.engine.collectionIndices('items'));
+readonly itemKeys = this.engine.collectionRowKeys('items');
 
-constructor() {
-  this.unsub = this.engine.onStateChange(() => this.syncUi());
+itemDescPath(rowKey: string): string {
+  return this.engine.fieldPathForRowKey('items', rowKey, 'description');
+}
+
+removeRow(rowKey: string): void {
+  this.engine.removeByKey('items', rowKey);
 }`,
+      },
+      {
+        title: 'History',
+        paragraphs: [
+          'EavHistoryService wraps core EngineHistory with reactive computed() signals (canUndo, canRedo, depth) and automatic DestroyRef cleanup. It is registered by provideEavForm() or standalone provideEavHistory(), listens for compile and state events at construction time, and reattaches automatically when the schema recompiles.',
+          'Outside an Angular injection context, instantiate it headlessly with new EavHistoryService(engineService). Exact collection row keys are restored across undo, redo, applyMigrations(), and importState().',
+        ],
+        code: `import { inject } from '@angular/core';
+import { EavHistoryService } from '@aliifsoftware/eav-angular/runtime';
+
+// Inside a component under provideEavForm():
+protected readonly history = inject(EavHistoryService);
+// Template: [disabled]="!history.canUndo()" (click)="history.undo()"
+
+// Headless usage outside DI:
+const headlessHistory = new EavHistoryService(engineService);`,
       },
       {
         title: 'Validation',
@@ -483,8 +670,8 @@ export class OrderFormComponent {}`,
       {
         title: 'Entry points',
         bullets: [
-          '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports.',
-          '@aliifsoftware/eav-angular/runtime: services, components, directives, provideEavForm(), and provideEavFieldRenderers().',
+          '@aliifsoftware/eav-angular: schema transform types and SchemaTransform re-exports (zero @angular/* runtime imports).',
+          '@aliifsoftware/eav-angular/runtime: partial Ivy AOT compiled EavEngineService, EavFormService, EavHistoryService, EavFieldRegistryService, EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_ENGINE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavEngine(), provideEavEngineOptions(), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), provideEavForm(), provideEavFieldRenderers(), components, and directives.',
           '@aliifsoftware/eav-angular/schema-transform: the transform entry point on its own.',
         ],
       },
@@ -493,27 +680,27 @@ export class OrderFormComponent {}`,
   {
     slug: 'react',
     title: 'React adapter',
-    summary: 'Hooks, form context, and headless field and collection primitives.',
+    summary: 'Hooks, history, form context, and headless field, node, and collection primitives.',
     group: 'Adapters',
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the React adapter from the next dist-tag.'],
+        paragraphs: ['Install the engine and the React adapter from the rc dist-tag.'],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc
 
 # npm
-npm install @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next
+npm install @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next`,
+yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc`,
       },
       {
         title: 'Form setup',
         paragraphs: [
-          'EavForm compiles the schema, creates one engine, and shares it through context. It renders the form element and calls onValidSubmit only after validation succeeds. Use onInvalidSubmit to inspect field errors.',
+          'EavForm compiles the schema, creates one engine, and shares a stable EavEngineContext alongside EavTextResolverContext and EavFormContext so built-in EavField, EavCollection, EavNode, and useEavHistory consumers do not re-render when unrelated fields change. Pass an optional textResolver prop for reactive i18n of labels, hints, validation messages, and option labels. It renders the form element and calls onValidSubmit only after validation succeeds, including any pending async validators. Use onInvalidSubmit to inspect field errors, or render subtrees recursively with EavNode.',
         ],
-        code: `import { EavField, EavForm } from '@aliifsoftware/eav-react';
+        code: `import { EavField, EavForm, EavNode } from '@aliifsoftware/eav-react';
 
 <EavForm
   schema={invoiceSchema}
@@ -521,36 +708,40 @@ yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next`,
   onInvalidSubmit={(_eav, summary) => console.log(summary.errorsByPath)}
 >
   <EavField path="customerName" />
+  <EavNode path="billingAddress" />
   <button type="submit">Save</button>
 </EavForm>`,
       },
       {
-        title: 'Fields',
+        title: 'Fields and nodes',
         paragraphs: [
-          'EavField is a controlled input bound to one path. It reads the authoring field for type, label, options, required state, and error text, and accepts overrides for the common cases.',
+          'EavField is a controlled input bound to one path. It reads the authoring field for type, label, options, required state, and error text, and accepts overrides for common cases. EavNode renders any schema subtree recursively, handling nested object groups, collections, and leaf fields while respecting visibility rules.',
         ],
         bullets: [
-          'Props: path, type, label, options, rows, renderer, and showErrorsOnTouchOnly.',
+          'EavField props: path, type, label, options, rows, renderer, and showErrorsOnTouchOnly.',
+          'EavNode props: path and optional labels ({ add, remove }) for nested collections.',
           'Errors render under the input; showErrorsOnTouchOnly defers them until edit or blur.',
           'A custom renderer receives path, field, engine, uiField, label, type, and options.',
         ],
         code: `<EavField path="customerName" />
 <EavField path="invoiceDate" type="date" />
-<EavField path="notes" rows={4} />`,
+<EavField path="notes" rows={4} />
+<EavNode path="items" labels={{ add: 'Add item', remove: 'Delete' }} />`,
       },
       {
         title: 'Collections',
         paragraphs: [
-          'EavCollection is headless. It supplies indices and helpers without imposing markup, so you can render a table, cards, or any other layout.',
+          'EavCollection is headless and backed by core transactional row identity through useEavCollection(). Key rendered rows with row.key, resolve cell paths with resolveFieldPath(row.key, field), and remove rows with removeByKey(row.key). Calling clear() removes all rows in a single atomic batch.',
         ],
         code: `<EavCollection path="items">
-  {({ indices, itemPath, append, remove }) => (
+  {({ rows, resolveFieldPath, append, removeByKey, clear }) => (
     <>
       <button onClick={() => append({ description: 'New item' })}>Add</button>
-      {indices.map((index) => (
-        <div key={index}>
-          <EavField path={itemPath(index, 'description')} label="" />
-          <button onClick={() => remove(index)}>Remove</button>
+      <button onClick={clear}>Clear</button>
+      {rows.map((row) => (
+        <div key={row.key}>
+          <EavField path={resolveFieldPath(row.key, 'description')} label="" />
+          <button onClick={() => removeByKey(row.key)}>Remove</button>
         </div>
       ))}
     </>
@@ -560,36 +751,46 @@ yarn add @aliifsoftware/eav-core@next @aliifsoftware/eav-react@next`,
       {
         title: 'Hooks',
         paragraphs: [
-          'useEavEngine owns an engine instance and exposes mutations, snapshots, validations, and visibility. useEavField binds a single path. useEngineVersion and subscribeEngine() support fine-grained subscriptions outside React state.',
+          'useEavEngine owns an engine instance and exposes mutations, snapshots, validations, visibility, and registerFunction(). Pass engineOptions (defaultPrecision, clock, timeZone, idGenerator, onTrace), functions, validators, and plugins via UseEavEngineOptions (or <EavForm options={...}>) so options and custom extensions apply before compile() freezes the function registry. Pass the raw engine (eav.engine) to useEavField for field-scoped zero-extra-render subscriptions backed by getFieldSlice(). Use useEavCollection for stable row-key collection rendering and useEavHistory for StrictMode-safe undo and redo.',
         ],
-        code: `const engine = useEavEngine(invoiceSchema);
+        code: `import {
+  useEavCollection,
+  useEavEngine,
+  useEavField,
+  useEavHistory,
+} from '@aliifsoftware/eav-react';
 
-engine.setValue('qty', 3);
-engine.getValue('total');
-engine.validations;
+const eav = useEavEngine(invoiceSchema);
 
-const field = useEavField(engine, 'customerName');
+// Pass eav.engine for field-scoped subscriptions via getFieldSlice()
+const field = useEavField(eav.engine, 'customerName');
 field.value;
 field.error;
-field.setValue('Acme');`,
+field.setValue('Acme');
+
+const { rows, count, resolveFieldPath, append, removeAt, removeByKey } =
+  useEavCollection(eav.engine, 'items');
+
+const history = useEavHistory(eav.engine);
+// history.canUndo, history.canRedo, history.depth, history.undo(), history.redo()`,
       },
       {
         title: 'Validation',
         paragraphs: [
-          'engine.validations contains every ValidationResult; a result is valid when errors is empty. The demo checks all results before finalizing an invoice.',
+          'eav.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators, await eav.validation.getValidationSummary() to inspect { valid, results, errorsByPath }.',
         ],
         bullets: [
-          'visibility is a map of path to boolean from engine.visibility.',
-          'subscribeEngine() and getEngineSnapshot() power external subscriptions.',
-          'Custom validators are registered with engine.registerValidator() before compile.',
+          'visibility is a map of path to boolean from eav.visibility.',
+          'useEngineVersion(), subscribeEngine(), and getEngineSnapshot() power external subscriptions.',
+          'Custom validators are registered with eav.registerValidator() before compile.',
         ],
       },
       {
         title: 'Exports',
         bullets: [
-          'Hooks: useEavEngine, useEavField, useEngineVersion, subscribeEngine, getEngineSnapshot.',
-          'Components: EavForm, EavField, EavCollection, EavFormContext, useEavFormContext.',
-          'Types: UseEavEngineResult, UseEavFieldResult, EavFieldProps, EavCollectionProps, renderer types.',
+          'Hooks: useEavEngine, useEavField, useEavCollection, useEavHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
+          'Components and contexts: EavForm, EavField, EavCollection, EavNode, EavEngineContext, useEavEngineContext, EavTextResolverContext, useEavTextResolver, EavFormContext, useEavFormContext.',
+          'Types: EavFunctionRegistration, EavTextResolver, UseEavEngineOptions, EavEngineContextValue, UseEavEngineResult, UseEavFieldResult, UseEavCollectionResult, EavCollectionRow, UseEavHistoryResult, EavFieldProps, EavCollectionProps, EavCollectionRenderProps, EavNodeProps, EavNodeLabels, renderer types.',
         ],
       },
     ],
@@ -601,15 +802,32 @@ field.setValue('Acme');`,
     group: 'Reference',
     sections: [
       {
-        title: 'Core classes',
+        title: 'Core exports',
         table: {
           columns: ['Export', 'Responsibility'],
           rows: [
-            ['EavEngine', 'Compile schemas, dispatch commands, read values, and inspect the graph'],
-            ['EavEngineWithValidation', 'Engine plus synchronous validation and named validators'],
+            [
+              'EavEngine',
+              'Compile schemas, run transactional dispatch/batch/execute/preview with nested savepoints and incremental visibilityChanges, manage row-keyed collections, and inspect state',
+            ],
+            [
+              'EavValidation',
+              'Composed validation runtime for any EavEngine with sync/async merging, validatePaths(), validateSubtree(), getFieldSlice(), getValidationResults(), and getValidationSummary()',
+            ],
+            ['EavProtocolError', 'Typed protocol error thrown with a documented ErrorCode'],
+            [
+              'roundFixed / roundSignificant / RoundingMode',
+              'Deterministic BigInt decimal and significant-figure rounding helpers',
+            ],
             ['SchemaTransform', 'Convert an authoring schema into core and UI schemas'],
-            ['EngineHistory', 'Undo and redo over exported state snapshots'],
-            ['AsyncValidationService', 'Debounced async validators with cancellation'],
+            [
+              'EngineHistory',
+              'Undo and redo over exported state snapshots with exact collection row-key preservation',
+            ],
+            [
+              'AsyncValidationService',
+              'Auto-registered debounced async validators with AbortController cancellation and epoch invalidation',
+            ],
             ['lintSchema', 'Static schema analysis with a list of issues'],
             ['applyMigrations / renamePath / ensureDefault', 'State migration helpers'],
           ],
@@ -621,22 +839,26 @@ field.setValue('Acme');`,
           columns: ['Entry point', 'Contents'],
           rows: [
             ['@aliifsoftware/eav-angular', 'Schema transform types and re-exports'],
-            ['@aliifsoftware/eav-angular/runtime', 'Services, components, directives, providers'],
+            [
+              '@aliifsoftware/eav-angular/runtime',
+              'Services, history, components, directives, providers',
+            ],
             ['@aliifsoftware/eav-angular/schema-transform', 'SchemaTransform on its own'],
           ],
         },
         bullets: [
-          'Services: EavEngineService, EavFormService, EavFieldRegistryService.',
-          'Components: EavFormComponent, EavNodeComponent, EavFieldComponent, EavFieldShellComponent, EavCollectionComponent.',
-          'Providers: provideEavForm(), provideEavFieldRenderers().',
+          'Services: EavEngineService, EavFormService, EavHistoryService (supports headless new EavHistoryService(engineService)), EavFieldRegistryService.',
+          'Engine helpers: registerFunction(), getUiSchema(), resolveUiField(), selectBoolean(), selectFieldSlice(), getValidationResults(), getValidationSummary(), collectionRowKeys(), rowKeyAt(), fieldPathForRowKey(), removeByKey(), clearCollection().',
+          'Components and directives: EavFormComponent, EavNodeComponent, EavFieldComponent, EavFieldShellComponent, EavCollectionComponent, EavVisibilityDirective.',
+          'Providers and tokens: provideEavForm(), provideEavEngine(schema, options), provideEavEngineOptions(engineOptions), provideEavHistory(), provideEavFunctions(), provideEavValidators(), provideEavPlugins(), provideEavTextResolver(), EAV_SCHEMA, EAV_COMPILE_OPTIONS, EAV_ENGINE_OPTIONS, EAV_FUNCTIONS, EAV_VALIDATORS, EAV_PLUGINS, EAV_TEXT_RESOLVER, provideEavFieldRenderers().',
         ],
       },
       {
         title: 'React exports',
         bullets: [
-          'useEavEngine, useEavField, useEngineVersion, subscribeEngine, getEngineSnapshot.',
-          'EavForm, EavField, EavCollection, EavFormContext, useEavFormContext.',
-          'UseEavEngineResult, UseEavFieldResult, EavFieldProps, EavCollectionProps, EavCustomFieldRendererProps.',
+          'Hooks: useEavEngine, useEavField, useEavCollection, useEavHistory, useEngineVersion, subscribeEngine, getEngineSnapshot.',
+          'Components and contexts: EavForm, EavField, EavCollection, EavNode, EavEngineContext, useEavEngineContext, EavTextResolverContext, useEavTextResolver, EavFormContext, useEavFormContext.',
+          'Types: EavFunctionRegistration, EavTextResolver, UseEavEngineOptions, EavEngineContextValue, UseEavEngineResult, UseEavFieldResult, UseEavCollectionResult, EavCollectionRow, UseEavHistoryResult, EavFieldProps, EavCollectionProps, EavCollectionRenderProps, EavNodeProps, EavNodeLabels, EavCustomFieldRendererProps.',
         ],
       },
       {
@@ -646,11 +868,31 @@ field.setValue('Acme');`,
           rows: [
             ['ABS', '1', 'Absolute value'],
             ['MIN / MAX', '1+', 'Minimum or maximum, including collection wildcards'],
-            ['ROUND', '1–2', 'Round to a number of decimal places'],
+            ['ROUND', '2', 'Round to an integer digit count between -15 and 15'],
             ['SUM / COUNT / AVG', '1+', 'Aggregate arguments or a collection wildcard'],
-            ['IF', '3', 'Conditional branch'],
-            ['SQRT / POWER / MOD / CEIL / FLOOR', '1–2', 'Math operations'],
-            ['CONCAT / CONTAINS', '1+ / 2', 'String operations'],
+            ['IF', '3', 'Lazy conditional branch'],
+            ['COALESCE / IS_NULL', '1+ / 1', 'First non-null value and null check'],
+            [
+              'SUM_IF / COUNT_IF / ANY / ALL',
+              '2 or 3',
+              'Filtered aggregates binding $item over arrays',
+            ],
+            [
+              'LEN / TRIM / MATCH',
+              '1, 1, 2',
+              'String length, trimming, and regular expression match',
+            ],
+            [
+              'DATE_DIFF / TODAY',
+              '2, 0',
+              'Day difference between ISO dates and ISO date for today from the configured clock and timeZone',
+            ],
+            ['SQRT / POWER / MOD / CEIL / FLOOR', '1 or 2', 'Standard math operations'],
+            [
+              'CONCAT / CONTAINS',
+              '1+ / 2',
+              'String concatenation and substring or array membership',
+            ],
           ],
         },
       },
@@ -662,11 +904,47 @@ field.setValue('Acme');`,
             ['COMPILE_INVALID_SYNTAX', 'Expression syntax error during compilation'],
             ['COMPILE_CYCLE_DETECTED', 'Circular dependency between rules'],
             ['COMPILE_UNDEFINED_IDENTIFIER', 'Rule references an unknown field path'],
+            [
+              'COMPILE_INVALID_METADATA',
+              'Invalid collection metadata, schema reference, field key, or PATCH_METADATA payload',
+            ],
             ['EVAL_UNDEFINED_RUNTIME_VALUE', 'Referenced path has no value at evaluation time'],
             ['EVAL_TYPE_MISMATCH', 'Operand or argument type mismatch'],
             ['EVAL_DIVISION_BY_ZERO', 'Division or modulo by zero'],
             ['EVAL_UNKNOWN_FUNCTION', 'Function not found in the registry'],
-            ['EVAL_INVALID_ARGUMENTS', 'Invalid argument count or value'],
+            ['EVAL_INVALID_ARGUMENTS', 'Invalid argument count passed to a function'],
+            ['EVAL_INVALID_ARGUMENT', 'Built-in received a domain-invalid value'],
+            ['EVAL_NULL_OPERAND', 'Numeric operator or ordered comparison received null'],
+            ['EVAL_NUMERIC_OVERFLOW', 'Evaluation produced NaN or Infinity'],
+            ['PARSE_MAX_DEPTH_EXCEEDED', 'Expression nesting exceeded MAX_EXPRESSION_DEPTH'],
+            ['MAX_DERIVATION_PASSES_EXCEEDED', 'Plugin deriveCommands exceeded 10 passes'],
+            [
+              'REENTRANT_TRANSACTION',
+              'Forbidden mutation during emit(), or re-entrant dispatch() exceeded max queue depth',
+            ],
+            [
+              'HISTORY_SCHEMA_VERSION_MISMATCH',
+              'Undo or redo hit a snapshot from another schema version',
+            ],
+            ['EAV_UNDO_INSIDE_BATCH', 'EngineHistory.undo() called while a batch() was open'],
+            ['EAV_REDO_INSIDE_BATCH', 'EngineHistory.redo() called while a batch() was open'],
+            ['EAV_RECOMPILE_INSIDE_BATCH', 'EavEngine.compile() called while a batch() was open'],
+            ['EAV_ENGINE_NOT_COMPILED', 'Engine or history operation called before compile()'],
+            [
+              'EAV_UNSUPPORTED_STATE_VERSION',
+              'importState() received an unsupported snapshot version',
+            ],
+            ['EAV_TRANSACTION_ALREADY_ACTIVE', 'Transaction begin() called while already active'],
+            [
+              'EAV_NO_ACTIVE_TRANSACTION',
+              'Transaction operation called without an active transaction',
+            ],
+            ['EAV_READONLY_BLACKBOARD', 'Direct mutation attempted on read-only public blackboard'],
+            ['EAV_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
+            ['EAV_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
+            ['EAV_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
+            ['EAV_MIGRATION_ERROR', 'State migration path could not be inferred or completed'],
+            ['EAV_INVALID_SCHEMA_VERSION', 'Authoring schema version is missing or blank'],
           ],
         },
       },
@@ -699,19 +977,47 @@ field.setValue('Acme');`,
       {
         title: 'Documentation',
         links: [
-          { label: 'README', href: `${GITHUB_URL}#readme`, description: 'Project overview, quick start, and workspace scripts.' },
-          { label: 'API reference', href: repo('API.md'), description: 'Every public signature and type.' },
-          { label: 'Known limitations', href: repo('docs/LIMITATIONS.md'), description: 'Constraints and unsupported cases.' },
-          { label: 'Changelog', href: repo('CHANGELOG.md'), description: 'Released changes by version.' },
-          { label: 'Release guide', href: repo('docs/RELEASING.md'), description: 'Versioning, tags, and dist-tags.' },
-          { label: 'Style guide', href: repo('STYLE_GUIDE.md'), description: 'Repository conventions and formatting rules.' },
+          {
+            label: 'README',
+            href: `${GITHUB_URL}#readme`,
+            description: 'Project overview, quick start, and workspace scripts.',
+          },
+          {
+            label: 'API reference',
+            href: repo('API.md'),
+            description: 'Every public signature and type.',
+          },
+          {
+            label: 'Known limitations',
+            href: repo('docs/LIMITATIONS.md'),
+            description: 'Constraints and unsupported cases.',
+          },
+          {
+            label: 'Changelog',
+            href: repo('CHANGELOG.md'),
+            description: 'Released changes by version.',
+          },
+          {
+            label: 'Release guide',
+            href: repo('docs/RELEASING.md'),
+            description: 'Versioning, tags, and dist-tags.',
+          },
+          {
+            label: 'Style guide',
+            href: repo('STYLE_GUIDE.md'),
+            description: 'Repository conventions and formatting rules.',
+          },
         ],
       },
       {
         title: 'Project',
         links: [
           { label: 'Source code', href: GITHUB_URL, description: 'The full monorepo on GitHub.' },
-          { label: 'Issues', href: `${GITHUB_URL}/issues`, description: 'Report a bug or request a feature.' },
+          {
+            label: 'Issues',
+            href: `${GITHUB_URL}/issues`,
+            description: 'Report a bug or request a feature.',
+          },
           { label: 'License', href: repo('LICENSE'), description: 'MIT license text.' },
         ],
       },

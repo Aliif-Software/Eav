@@ -7,6 +7,7 @@ export {
 export type {
   AuthoringSchema,
   AuthoringField,
+  EavTextResolver,
   UiMetadata,
   CollectionMetadata,
   VisibilityRule,

@@ -1,6 +1,7 @@
-import { CommandType } from '../constants';
-import { ActionCommand, EngineValue } from '../core/model';
-import { EavEngineWithValidation, ValidationResult } from './engine-with-validation';
+import { EngineLimit, ValidationRuleName } from '../constants';
+import type { EavEngine } from '../core/engine';
+import { ChangeSet, EngineValue } from '../core/model';
+import type { EavValidation, ValidationResult } from './eav-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -18,34 +19,40 @@ export type AsyncValidator = (request: AsyncValidationRequest) => Promise<AsyncV
 
 interface PendingValidation {
   abortController: AbortController;
-  requestId: number;
+  epoch: number;
   timer: ReturnType<typeof setTimeout>;
   resolve: (result: ValidationResult) => void;
   reject: (error: unknown) => void;
   promise: Promise<ValidationResult>;
 }
 
+interface ValidationRunOutcome {
+  readonly combined: ValidationResult;
+  readonly asyncOnly: ValidationResult;
+}
+
 export class AsyncValidationService {
-  private engine: EavEngineWithValidation;
+  private validation: EavValidation;
+  private engine: EavEngine;
   private asyncValidators: Map<string, AsyncValidator[]> = new Map();
   private pendingValidations: Map<string, PendingValidation> = new Map();
   private resolvedResults: Map<string, ValidationResult> = new Map();
-  private latestRequestByPath: Map<string, number> = new Map();
+  private epochByPath: Map<string, number> = new Map();
+  private lastInvalidatedChangeSet: ChangeSet | null = null;
   private unsubEngine: (() => void) | null = null;
+  private unsubCompile: (() => void) | null = null;
   private debounceMs: number;
-  private requestCounter = 0;
+  private destroyed = false;
 
-  constructor(engine: EavEngineWithValidation, options: { debounceMs?: number } = {}) {
-    this.engine = engine;
-    this.debounceMs = options.debounceMs ?? 300;
-    this.unsubEngine = engine.subscribe((changeSet) => {
-      for (const path of Object.keys(changeSet.changes)) {
-        this.resolvedResults.delete(path);
-      }
-      for (const path of changeSet.deletedPaths) {
-        this.resolvedResults.delete(path);
-      }
+  constructor(validation: EavValidation, options: { debounceMs?: number } = {}) {
+    this.validation = validation;
+    this.engine = validation.engine;
+    this.debounceMs = options.debounceMs ?? EngineLimit.AsyncValidationDebounceMs;
+    this.validation.setAsyncValidationSource(this);
+    this.unsubEngine = this.engine.subscribe((changeSet) => {
+      this.invalidateForChangeSet(changeSet);
     });
+    this.unsubCompile = this.engine.subscribeToCompiles(() => this.cancelAllPending());
   }
 
   registerAsyncValidator(path: string, validator: AsyncValidator): void {
@@ -54,15 +61,40 @@ export class AsyncValidationService {
     this.asyncValidators.set(path, existing);
   }
 
-  async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
-    // Cancel any pending validation for this path (clears timer + aborts)
-    this.cancelPendingValidation(path);
-    this.resolvedResults.delete(path);
+  /** Monotonic per-path epoch used to discard superseded or stale async completions (I4). */
+  getPathEpoch(path: string): number {
+    return this.epochByPath.get(path) ?? 0;
+  }
 
-    // Create new abort controller
+  invalidateForChangeSet(changeSet: ChangeSet): void {
+    if (this.lastInvalidatedChangeSet === changeSet) return;
+    this.lastInvalidatedChangeSet = changeSet;
+    for (const path of Object.keys(changeSet.changes)) {
+      this.cancelPendingValidation(path);
+    }
+    for (const path of changeSet.deletedPaths) {
+      this.cancelPendingValidation(path);
+    }
+    for (const path of Object.keys(changeSet.errors)) {
+      this.cancelPendingValidation(path);
+    }
+    for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
+      if (!visible) {
+        this.cancelPendingValidation(path);
+      }
+    }
+  }
+
+  async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {
+    if (this.destroyed) {
+      return this.createNeutralResult(path);
+    }
+
+    // Cancel any pending validation for this path (clears timer + aborts + bumps epoch)
+    this.cancelPendingValidation(path);
+
     const abortController = new AbortController();
-    const requestId = ++this.requestCounter;
-    this.latestRequestByPath.set(path, requestId);
+    const epoch = this.bumpEpoch(path);
 
     const pendingState: {
       timer?: ReturnType<typeof setTimeout>;
@@ -74,29 +106,36 @@ export class AsyncValidationService {
       pendingState.resolve = resolve;
       pendingState.reject = reject;
       pendingState.timer = setTimeout(() => {
-        this.runValidation(path, value, abortController, requestId)
-          .then((result) => {
-            if (this.latestRequestByPath.get(path) === requestId) {
-              this.resolvedResults.set(path, result);
+        this.runValidation(path, value, abortController, epoch)
+          .then((outcome) => {
+            if (!outcome || !this.isCurrentEpoch(path, epoch) || abortController.signal.aborted) {
+              resolve(this.createNeutralResult(path));
+              return;
             }
-            resolve(result);
+            this.resolvedResults.set(path, outcome.asyncOnly);
+            // I5: notify validation consumers only; never emit a state ChangeSet or touch history.
+            this.validation.notifyValidationListeners();
+            resolve(outcome.combined);
           })
           .catch((error) => {
-            if (this.isCancellationError(error)) {
+            if (this.isCancellationError(error) || abortController.signal.aborted) {
               resolve(this.createNeutralResult(path));
-            } else {
-              const message = error instanceof Error ? error.message : String(error);
-              const result: ValidationResult = {
-                path,
-                valid: false,
-                errors: [{ message: `Async validation error: ${message}`, rule: 'async' }],
-                warnings: [],
-              };
-              if (this.latestRequestByPath.get(path) === requestId) {
-                this.resolvedResults.set(path, result);
-              }
-              resolve(result);
+              return;
             }
+            const message = error instanceof Error ? error.message : String(error);
+            const result: ValidationResult = {
+              path,
+              valid: false,
+              errors: [
+                { message: `Async validation error: ${message}`, rule: ValidationRuleName.Async },
+              ],
+              warnings: [],
+            };
+            if (this.isCurrentEpoch(path, epoch)) {
+              this.resolvedResults.set(path, result);
+              this.validation.notifyValidationListeners();
+            }
+            resolve(result);
           });
       }, this.debounceMs);
     });
@@ -110,7 +149,7 @@ export class AsyncValidationService {
 
     this.pendingValidations.set(path, {
       abortController,
-      requestId,
+      epoch,
       timer,
       resolve,
       reject,
@@ -120,8 +159,14 @@ export class AsyncValidationService {
   }
 
   async waitForPending(): Promise<ValidationResult[]> {
-    const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
-    await Promise.all(pending);
+    while (this.pendingValidations.size > 0) {
+      const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
+      await Promise.all(pending);
+    }
+    return this.getResolvedResults();
+  }
+
+  getResolvedResults(): ValidationResult[] {
     return [...this.resolvedResults.values()];
   }
 
@@ -129,28 +174,20 @@ export class AsyncValidationService {
     path: string,
     value: EngineValue,
     abortController: AbortController,
-    requestId: number,
-  ): Promise<ValidationResult> {
+    epoch: number,
+  ): Promise<ValidationRunOutcome | null> {
     try {
-      // Check if still valid (not superseded by newer validation)
-      const pending = this.pendingValidations.get(path);
-      if (!pending || pending.requestId !== requestId) {
-        return this.createNeutralResult(path);
+      if (!this.isCurrentRequest(path, epoch) || abortController.signal.aborted) {
+        return null;
       }
 
-      // Check abort signal
-      if (abortController.signal.aborted) {
-        return this.createNeutralResult(path);
-      }
-
-      // Run async validators
       const validators = this.asyncValidators.get(path) || [];
       const errors: Array<{ message: string; rule: string }> = [];
       const warnings: Array<{ message: string; rule: string }> = [];
 
       for (const validator of validators) {
-        if (!this.isCurrentRequest(path, requestId) || abortController.signal.aborted) {
-          return this.createNeutralResult(path);
+        if (!this.isCurrentRequest(path, epoch) || abortController.signal.aborted) {
+          return null;
         }
 
         try {
@@ -160,44 +197,48 @@ export class AsyncValidationService {
             signal: abortController.signal,
           });
 
-          if (!this.isCurrentRequest(path, requestId) || abortController.signal.aborted) {
-            return this.createNeutralResult(path);
+          if (!this.isCurrentRequest(path, epoch) || abortController.signal.aborted) {
+            return null;
           }
 
           if (!result.valid) {
             errors.push({
               message: result.message ?? 'Async validation failed',
-              rule: 'async',
+              rule: ValidationRuleName.Async,
             });
           }
         } catch (error) {
           if (this.isCancellationError(error) || abortController.signal.aborted) {
-            return this.createNeutralResult(path);
+            return null;
           }
           errors.push({
             message: `Async validation error: ${error}`,
-            rule: 'async',
+            rule: ValidationRuleName.Async,
           });
         }
       }
 
-      if (!this.isCurrentRequest(path, requestId) || abortController.signal.aborted) {
-        return this.createNeutralResult(path);
+      if (!this.isCurrentRequest(path, epoch) || abortController.signal.aborted) {
+        return null;
       }
 
-      // Run synchronous engine validation against the same candidate value
-      const syncResult = this.engine.validateFieldValue(path, value);
-
-      return {
+      const syncResult = this.validation.validateFieldValue(path, value);
+      const asyncOnly: ValidationResult = {
+        path,
+        valid: errors.length === 0,
+        errors,
+        warnings,
+      };
+      const combined: ValidationResult = {
         path,
         valid: errors.length === 0 && syncResult.valid,
         errors: [...syncResult.errors, ...errors],
         warnings: [...syncResult.warnings, ...warnings],
       };
+      return { combined, asyncOnly };
     } finally {
-      // Clean up if this is still the current pending validation
       const current = this.pendingValidations.get(path);
-      if (current && current.requestId === requestId) {
+      if (current && current.epoch === epoch) {
         this.pendingValidations.delete(path);
       }
     }
@@ -205,39 +246,43 @@ export class AsyncValidationService {
 
   cancelPendingValidation(path: string): void {
     this.resolvedResults.delete(path);
-    this.latestRequestByPath.delete(path);
+    this.bumpEpoch(path);
     const pending = this.pendingValidations.get(path);
     if (pending) {
-      // Clear the debounce timer so validation never fires
       clearTimeout(pending.timer);
       pending.abortController.abort();
-      // Resolve the pending promise with neutral result
-      pending.resolve(this.createNeutralResult(path));
       this.pendingValidations.delete(path);
+      pending.resolve(this.createNeutralResult(path));
     }
   }
 
   cancelAllPending(): void {
-    for (const [path, pending] of this.pendingValidations) {
+    const paths = new Set<string>([
+      ...this.pendingValidations.keys(),
+      ...this.resolvedResults.keys(),
+      ...this.epochByPath.keys(),
+    ]);
+    for (const path of paths) {
+      this.bumpEpoch(path);
+    }
+    this.resolvedResults.clear();
+    const pendingEntries = Array.from(this.pendingValidations.entries());
+    this.pendingValidations.clear();
+    for (const [path, pending] of pendingEntries) {
       clearTimeout(pending.timer);
       pending.abortController.abort();
       pending.resolve(this.createNeutralResult(path));
-      this.latestRequestByPath.delete(path);
     }
-    this.pendingValidations.clear();
   }
 
-  createRaceSafeDispatch(
-    originalDispatch: (command: ActionCommand) => ReturnType<EavEngineWithValidation['dispatch']>,
-  ): (command: ActionCommand) => Promise<ReturnType<EavEngineWithValidation['dispatch']>> {
-    return async (command: ActionCommand) => {
-      // Cancel any async validation for this path before dispatch
-      if (command.type === CommandType.SetValue) {
-        this.cancelPendingValidation(command.path);
-      }
+  private bumpEpoch(path: string): number {
+    const next = (this.epochByPath.get(path) ?? 0) + 1;
+    this.epochByPath.set(path, next);
+    return next;
+  }
 
-      return originalDispatch(command);
-    };
+  private isCurrentEpoch(path: string, epoch: number): boolean {
+    return !this.destroyed && this.epochByPath.get(path) === epoch;
   }
 
   private createNeutralResult(path: string): ValidationResult {
@@ -260,18 +305,23 @@ export class AsyncValidationService {
     );
   }
 
-  private isCurrentRequest(path: string, requestId: number): boolean {
+  private isCurrentRequest(path: string, epoch: number): boolean {
     const current = this.pendingValidations.get(path);
-    return Boolean(current && current.requestId === requestId);
+    return Boolean(
+      !this.destroyed && current && current.epoch === epoch && this.epochByPath.get(path) === epoch,
+    );
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.cancelAllPending();
     this.resolvedResults.clear();
-    this.latestRequestByPath.clear();
     this.asyncValidators.clear();
     this.unsubEngine?.();
     this.unsubEngine = null;
+    this.unsubCompile?.();
+    this.unsubCompile = null;
+    this.validation.clearAsyncValidationSource(this);
   }
 }
 
@@ -280,7 +330,7 @@ export const createRemoteValidator = (
   apiUrl: string,
   options: { timeoutMs?: number } = {},
 ): AsyncValidator => {
-  const timeoutMs = options.timeoutMs ?? 5000;
+  const timeoutMs = options.timeoutMs ?? EngineLimit.AsyncValidationTimeoutMs;
 
   return async ({ path, value, signal }) => {
     const controller = new AbortController();

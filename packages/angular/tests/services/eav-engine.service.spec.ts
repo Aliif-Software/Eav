@@ -1,15 +1,34 @@
 import '@angular/compiler';
-import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
 import {
+  ArityKind,
+  AsyncValidationService,
+  AuthoringSchema,
   ChangeSet,
+  CommandOrigin,
+  CommandType,
+  EavPlugin,
+  EavProtocolError,
   EavSchema,
+  ErrorCode,
   ExportedEngineState,
+  HiddenValueBehavior,
+  PrecisionMode,
+  TimeZone,
   ValidationResult,
 } from '@aliifsoftware/eav-core';
-import { signal } from '@angular/core';
+import { computed, createEnvironmentInjector, signal } from '@angular/core';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
-import { EavEngineService, provideEavEngine } from '../../src/services/eav-engine.service';
+import {
+  EAV_SCHEMA,
+  EavEngineService,
+  provideEavEngine,
+  provideEavEngineOptions,
+  provideEavFunctions,
+  provideEavPlugins,
+  provideEavValidators,
+} from '../../src/services/eav-engine.service';
+import { EavHistoryService, provideEavHistory } from '../../src/services/eav-history.service';
 
 describe('EavEngineService', () => {
   let service: EavEngineService;
@@ -266,6 +285,65 @@ describe('EavEngineService', () => {
     expect(service.getValue('items[0].name')).toBeUndefined();
   });
 
+  it('should keep sparse-index-safe collection row keys across removal and export/import', () => {
+    service.compile({
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    });
+
+    service.appendItem('items', { name: 'first' });
+    service.appendItem('items', { name: 'second' });
+    service.appendItem('items', { name: 'third' });
+    const [first, second, third] = service.collectionRowKeys('items')();
+
+    expect(service.rowKeyAt('items', 0)).toBe(first);
+    expect(service.rowKeyAt('items', 2)).toBe(third);
+    expect(service.fieldPathForRowKey('items', third as string, 'name')).toBe('items[2].name');
+
+    // Removing index 1 leaves concrete indices 0 and 2 (sparse!)
+    service.removeItem('items', 1);
+    expect(service.collectionRowKeys('items')()).toEqual([first, third]);
+    expect(service.rowKeyAt('items', 0)).toBe(first);
+    expect(service.rowKeyAt('items', 1)).toBeUndefined();
+    expect(service.rowKeyAt('items', 2)).toBe(third);
+    expect(service.fieldPathForRowKey('items', second as string, 'name')).toBe('');
+    expect(service.fieldPathForRowKey('items', third as string, 'name')).toBe('items[2].name');
+
+    // Removing index 0 leaves only concrete index 2; path still resolves to items[2].name
+    service.removeItem('items', 0);
+    expect(service.collectionRowKeys('items')()).toEqual([third]);
+    expect(service.rowKeyAt('items', 2)).toBe(third);
+    expect(service.fieldPathForRowKey('items', third as string, 'name')).toBe('items[2].name');
+
+    const exported = service.exportState()!;
+    service.appendItem('items', { name: 'fourth' });
+    service.importState(exported);
+    expect(service.collectionRowKeys('items')()).toEqual([third]);
+    expect(service.fieldPathForRowKey('items', third as string, 'name')).toBe('items[2].name');
+  });
+
+  it('should update validations signal when async validation settles without emitting changes$', async () => {
+    service.compile({ username: { value: 'taken' } });
+    const validation = service.getValidation()!;
+    const asyncValidation = new AsyncValidationService(validation, { debounceMs: 1 });
+    asyncValidation.registerAsyncValidator('username', async () => ({
+      path: 'username',
+      valid: false,
+      message: 'Already taken',
+    }));
+
+    const changes: ChangeSet[] = [];
+    const sub = service.changes$.subscribe((cs) => changes.push(cs));
+
+    await asyncValidation.validateAsync('username', 'taken');
+    expect(changes).toHaveLength(0);
+    const usernameResult = service.validations().find((r) => r.path === 'username');
+    expect(usernameResult?.valid).toBe(false);
+    expect(usernameResult?.errors[0]?.message).toBe('Already taken');
+
+    sub.unsubscribe();
+    asyncValidation.destroy();
+  });
+
   it('should notify state-change callbacks and support unsubscribe', () => {
     let calls = 0;
     const unsubscribe = service.onStateChange(() => calls++);
@@ -279,10 +357,348 @@ describe('EavEngineService', () => {
     expect(calls).toBe(2);
   });
 
-  it('should return provider definitions from provideEavEngine', () => {
-    const schema: EavSchema = { x: { value: 1 } };
+  it('should return factory provider definitions from provideEavEngine and auto-compile via EAV_SCHEMA', () => {
+    const schema: EavSchema = { x: { value: 42 }, doubled: { rule: 'x * 2' } };
     const providers = provideEavEngine(schema);
-    expect(providers).toContain(EavEngineService);
-    expect(providers).toContainEqual({ provide: 'EAV_SCHEMA', useValue: schema });
+    expect(providers).toContainEqual({
+      provide: EavEngineService,
+      useFactory: expect.any(Function),
+    });
+    expect(providers).toContainEqual({ provide: EAV_SCHEMA, useValue: schema });
+
+    const injector = createEnvironmentInjector(providers, null as never);
+    try {
+      const provided = injector.get(EavEngineService);
+      expect(provided.isCompiled()).toBe(true);
+      expect(provided.getValue('x')).toBe(42);
+      expect(provided.getValue('doubled')).toBe(84);
+    } finally {
+      injector.destroy();
+    }
+  });
+
+  it('should compose provideEavHistory() with provideEavEngine() and provideEavFunctions()', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0.0',
+      fields: {
+        base: { type: 'number', value: 100 },
+        zakat: { type: 'computed', rule: 'DOMAIN_RATE(base)' },
+      },
+    };
+
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(schema),
+        provideEavFunctions([
+          {
+            name: 'DOMAIN_RATE',
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([amount]) => Number(amount) * 0.025,
+          },
+        ]),
+        provideEavHistory(),
+      ],
+      null as never,
+    );
+
+    try {
+      const engine = injector.get(EavEngineService);
+      const history = injector.get(EavHistoryService);
+
+      expect(engine.getValue('zakat')).toBe(2.5);
+      expect(history.canUndo()).toBe(false);
+
+      engine.setValue('base', 400);
+      expect(engine.getValue('zakat')).toBe(10);
+      expect(history.canUndo()).toBe(true);
+      expect(history.canRedo()).toBe(false);
+
+      expect(history.undo()).toBe(true);
+      expect(engine.getValue('base')).toBe(100);
+      expect(engine.getValue('zakat')).toBe(2.5);
+      expect(history.canRedo()).toBe(true);
+
+      expect(history.redo()).toBe(true);
+      expect(engine.getValue('base')).toBe(400);
+      expect(engine.getValue('zakat')).toBe(10);
+    } finally {
+      injector.destroy();
+    }
+  });
+
+  it('should avoid downstream recomputation of collectionRowKeys on unrelated edits and support removeByKey', () => {
+    service.compile({
+      title: { value: 'Draft' },
+      items: { collection: { itemSchema: { name: { value: '' } } } },
+    });
+
+    service.appendItem('items', { name: 'first' });
+    service.appendItem('items', { name: 'second' });
+
+    const rowKeys = service.collectionRowKeys('items');
+    expect(service.collectionRowKeys('items')).toBe(rowKeys);
+    let recomputations = 0;
+    const summary = computed(() => {
+      recomputations += 1;
+      return rowKeys().join(',');
+    });
+
+    const initial = summary();
+    expect(recomputations).toBe(1);
+    const [firstKey, secondKey] = rowKeys();
+
+    // Unrelated scalar edit must not trigger downstream recomputation
+    service.setValue('title', 'Final');
+    expect(summary()).toBe(initial);
+    expect(recomputations).toBe(1);
+
+    // Removing by stable key removes the exact row and recomputes once
+    service.removeByKey('items', firstKey as string);
+    expect(summary()).toBe(secondKey);
+    expect(recomputations).toBe(2);
+    expect(service.fieldPathForRowKey('items', secondKey as string, 'name')).toBe('items[1].name');
+    expect(service.collectionIndices('items')).toEqual([1]);
+
+    // Importing identical values with different rowKeys still updates cached signal
+    const snapshot = service.exportState()!;
+    service.importState({
+      ...snapshot,
+      rowKeys: { items: [{ key: 'items#42', index: 1 }] },
+    });
+    expect(summary()).toBe('items#42');
+    expect(recomputations).toBe(3);
+  });
+
+  it('should compose declarative DI providers for AuthoringSchema, functions, validators, and plugins', async () => {
+    const authoringSchema: AuthoringSchema = {
+      version: '1.0.0',
+      fields: {
+        policy: { type: 'text', value: 'standard', ui: { label: 'Policy' } },
+        amount: {
+          type: 'number',
+          value: 400,
+          ui: { label: 'Amount' },
+          validations: [{ rule: 'evenAmount', message: 'Amount must be even' }],
+        },
+        due: {
+          type: 'computed',
+          rule: 'CALC_TAX(amount, RATE_FOR(policy))',
+          ui: { label: 'Tax Due' },
+        },
+        auditCount: { type: 'number', value: 0 },
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '1.0.0',
+              fields: {
+                amount: { type: 'number', value: 0, ui: { label: 'Item Amount' } },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const auditPlugin: EavPlugin = {
+      name: 'audit-counter',
+      init() {},
+      deriveCommands(cmd, view) {
+        if (cmd.type === CommandType.SetValue && cmd.path === 'amount') {
+          const prev = view.getValue('auditCount');
+          const nextCount = prev?.kind === 'value' ? Number(prev.value) + 1 : 1;
+          return [
+            {
+              type: CommandType.SetValue,
+              path: 'auditCount',
+              payload: nextCount,
+              origin: CommandOrigin.System,
+            },
+          ];
+        }
+        return [];
+      },
+      onDestroy() {},
+    };
+
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(authoringSchema, { schemaVersion: '1.2.0' }),
+        provideEavFunctions([
+          {
+            name: 'CALC_TAX',
+            arity: { kind: ArityKind.Exact, count: 2 },
+            evaluate: ([base, rate]) => Number(base) * Number(rate),
+          },
+        ]),
+        // Second multi-provider registration must compose without clobbering the first
+        provideEavFunctions([
+          {
+            name: 'RATE_FOR',
+            arity: { kind: ArityKind.Exact, count: 1 },
+            evaluate: ([policy]) => (policy === 'reduced' ? 0.025 : 0.05),
+          },
+        ]),
+        provideEavValidators({
+          evenAmount: (val) => typeof val === 'number' && val % 2 === 0,
+        }),
+        provideEavPlugins([auditPlugin]),
+      ],
+      null as never,
+    );
+
+    try {
+      const provided = injector.get(EavEngineService);
+      expect(provided.isCompiled()).toBe(true);
+      expect(provided.getSchemaVersion()).toBe('1.2.0');
+      expect(provided.getValue('due')).toBe(20);
+      expect(provided.getUiSchema()?.version).toBe('1.0.0');
+      expect(provided.resolveUiField('due')?.ui?.label).toBe('Tax Due');
+      expect(provided.resolveUiField('items[0].amount')?.ui?.label).toBe('Item Amount');
+
+      provided.setValue('policy', 'reduced');
+      expect(provided.getValue('due')).toBe(10);
+
+      provided.setValue('amount', 401);
+      expect(provided.getValue('auditCount')).toBe(1);
+      expect(provided.getValidationResults().find((r) => r.path === 'amount')?.valid).toBe(false);
+      const summary = await provided.getValidationSummary();
+      expect(summary?.valid).toBe(false);
+      expect(summary?.errorsByPath['amount']).toEqual(['Amount must be even']);
+    } finally {
+      injector.destroy();
+    }
+  });
+
+  it('should allow registerFunction() before compile() and throw RegistryFrozen after compile()', () => {
+    service.registerFunction('TRIPLE', { kind: ArityKind.Exact, count: 1 }, ([v]) => Number(v) * 3);
+    service.compile({ x: { value: 4 }, y: { rule: 'TRIPLE(x)' } });
+    expect(service.getValue('y')).toBe(12);
+
+    let caught: unknown;
+    try {
+      service.registerFunction('LATE', { kind: ArityKind.Exact, count: 1 }, ([v]) => v ?? null);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(EavProtocolError);
+    expect((caught as EavProtocolError).code).toBe(ErrorCode.RegistryFrozen);
+  });
+
+  it('should support selectBoolean() and O(1) selectFieldSlice() with zero unrelated recomputations', async () => {
+    service.compile({
+      flag: { value: true },
+      other: { value: 'a' },
+      target: { value: 10 },
+    });
+
+    const flag = service.selectBoolean('flag', false);
+    const missingFlag = service.selectBoolean('absent', true);
+    expect(flag()).toBe(true);
+    expect(missingFlag()).toBe(true);
+
+    service.setValue('flag', false);
+    expect(flag()).toBe(false);
+
+    const targetSlice = service.selectFieldSlice('target');
+    let downstreamRuns = 0;
+    const derived = computed(() => {
+      downstreamRuns += 1;
+      const slice = targetSlice();
+      return `${String(slice.value)}:${String(slice.isValid)}:${slice.error ?? ''}`;
+    });
+
+    expect(derived()).toBe('10:true:');
+    expect(downstreamRuns).toBe(1);
+
+    // Editing unrelated fields must trigger zero downstream recomputations
+    service.setValue('other', 'b');
+    service.setValue('flag', true);
+    expect(derived()).toBe('10:true:');
+    expect(downstreamRuns).toBe(1);
+
+    // Editing the target field updates once
+    service.setValue('target', 25);
+    expect(derived()).toBe('25:true:');
+    expect(downstreamRuns).toBe(2);
+
+    // Async validation settlement on target updates selectFieldSlice reactively
+    const asyncValidation = new AsyncValidationService(service.getValidation()!, { debounceMs: 1 });
+    asyncValidation.registerAsyncValidator('target', async () => ({
+      path: 'target',
+      valid: false,
+      message: 'Too high',
+    }));
+    await asyncValidation.validateAsync('target', 25);
+    expect(derived()).toBe('25:false:Too high');
+    expect(downstreamRuns).toBe(3);
+    asyncValidation.destroy();
+  });
+
+  it('should forward EngineOptions via provideEavEngine(), provideEavEngineOptions(), and compile()', () => {
+    const traces: string[] = [];
+    let nextId = 1;
+    const fixedClock = () => Date.parse('2026-06-15T12:00:00Z');
+    const schema: EavSchema = {
+      a: { value: 0.1 },
+      b: { value: 0.2 },
+      sum: { rule: 'a + b' },
+      asOf: { rule: 'TODAY()' },
+    };
+
+    const injector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(schema, {
+          engineOptions: {
+            defaultPrecision: PrecisionMode.Decimal,
+            clock: fixedClock,
+            timeZone: TimeZone.Utc,
+            idGenerator: () => `tx-${nextId++}`,
+            onTrace: (event) => traces.push(event.transactionId),
+          },
+        }),
+      ],
+      null as never,
+    );
+
+    try {
+      const provided = injector.get(EavEngineService);
+      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+
+      provided.setValue('a', 0.2);
+      expect(provided.getValue('sum')).toBe(0.4);
+      expect(traces).toContain('tx-1');
+    } finally {
+      injector.destroy();
+    }
+
+    const defaultOptionsInjector = createEnvironmentInjector(
+      [
+        ...provideEavEngine(),
+        provideEavEngineOptions({
+          defaultPrecision: PrecisionMode.Decimal,
+          clock: fixedClock,
+          timeZone: TimeZone.Utc,
+        }),
+      ],
+      null as never,
+    );
+
+    try {
+      const provided = defaultOptionsInjector.get(EavEngineService);
+      provided.compile(schema);
+      expect(provided.getValue('sum')).toBe(0.3);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+
+      // Per-call engineOptions override DI defaults while preserving unspecified keys
+      provided.compile(schema, {
+        engineOptions: { defaultPrecision: PrecisionMode.Standard },
+      });
+      expect(provided.getValue('sum')).toBe(0.1 + 0.2);
+      expect(provided.getValue('asOf')).toBe('2026-06-15');
+    } finally {
+      defaultOptionsInjector.destroy();
+    }
   });
 });

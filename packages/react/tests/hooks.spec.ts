@@ -1,5 +1,11 @@
 import type { AuthoringSchema, EavSchema } from '@aliifsoftware/eav-core';
-import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
+import {
+  CommandOrigin,
+  CommandType,
+  HiddenValueBehavior,
+  PrecisionMode,
+  TimeZone,
+} from '@aliifsoftware/eav-core';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -727,6 +733,45 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     harness.result.history.undo();
     harness.rerender();
     expect(harness.result.eav.getValue('a')).toBe(1);
+
+    harness.unmount();
+  });
+
+  it('forwards EngineOptions through useEavEngine()', () => {
+    const traces: string[] = [];
+    let nextId = 1;
+    const harness = mountHook(() =>
+      useEavEngine(
+        {
+          a: { value: 0.1 },
+          b: { value: 0.2 },
+          sum: { rule: 'a + b' },
+          asOf: { rule: 'TODAY()' },
+        },
+        {
+          engineOptions: {
+            defaultPrecision: PrecisionMode.Decimal,
+            clock: () => Date.parse('2026-06-15T12:00:00Z'),
+            timeZone: TimeZone.Utc,
+            idGenerator: () => `react-tx-${nextId++}`,
+            onTrace: (event) => traces.push(event.transactionId),
+          },
+        },
+      ),
+    );
+
+    expect(harness.result.getValue('sum')).toBe(0.3);
+    expect(harness.result.getValue('asOf')).toBe('2026-06-15');
+
+    const cs = harness.result.dispatch({
+      type: CommandType.SetValue,
+      path: 'a',
+      payload: 0.2,
+      origin: CommandOrigin.User,
+    });
+    expect(cs.transactionId).toBe('react-tx-1');
+    expect(traces).toContain('react-tx-1');
+    expect(harness.result.getValue('sum')).toBe(0.4);
 
     harness.unmount();
   });

@@ -1,5 +1,13 @@
-import { ErrorCode } from '../constants';
+import { EngineLimit, ErrorCode, MigrationPolicyKind } from '../constants';
+import { EavProtocolError } from './errors';
 import type { ChangeSet, ExportedEngineState, IEavEngine } from './model';
+
+export type MigrationPolicy =
+  | { readonly kind: typeof MigrationPolicyKind.Clear }
+  | {
+      readonly kind: typeof MigrationPolicyKind.Transform;
+      readonly transform: (state: ExportedEngineState) => ExportedEngineState;
+    };
 
 export interface HistorySnapshot {
   readonly version: number;
@@ -35,7 +43,7 @@ export class EngineHistory {
     canRedo: false,
     depth: { undo: 0, redo: 0 },
   };
-  private applying = false;
+  private suppressNextEmit = false;
   private manuallyAttached = false;
   private readonly maxDepth: number;
   private readonly autoCheckpoint: boolean;
@@ -44,14 +52,17 @@ export class EngineHistory {
     private readonly engine: IEavEngine,
     options: EngineHistoryOptions = {},
   ) {
-    this.maxDepth = options.maxDepth ?? 50;
+    this.maxDepth = options.maxDepth ?? EngineLimit.MaxEngineHistoryDepth;
     this.autoCheckpoint = options.autoCheckpoint !== false;
   }
 
   /** Start recording. Captures initial baseline snapshot. */
   attach(): void {
     if (!this.engine.isCompiled()) {
-      throw new Error('Engine not compiled. Call compile() first.');
+      throw new EavProtocolError(
+        ErrorCode.EngineNotCompiled,
+        'Engine not compiled. Call compile() first.',
+      );
     }
     this.detach();
     this.resetBaseline();
@@ -94,14 +105,19 @@ export class EngineHistory {
   }
 
   private ensureEngineSubscription(): void {
+    if (!this.unsubCompile) {
+      this.unsubCompile = this.engine.subscribeToCompiles(() => {
+        if (!this.engine.isCompiled()) return;
+        // beta.4: a new schema invalidates every stored snapshot, so clear both stacks atomically.
+        this.clear();
+      });
+    }
     if (!this.autoCheckpoint || this.unsub) return;
-    this.unsubCompile = this.engine.subscribeToCompiles(() => {
-      if (!this.engine.isCompiled() || this.undoStack.length > 0) return;
-      this.resetBaseline();
-      this.refresh();
-    });
     this.unsub = this.engine.subscribe((cs: ChangeSet) => {
-      if (this.applying) return;
+      if (this.suppressNextEmit) {
+        this.suppressNextEmit = false;
+        return;
+      }
       if (
         Object.keys(cs.changes).length === 0 &&
         cs.deletedPaths.length === 0 &&
@@ -146,30 +162,56 @@ export class EngineHistory {
   }
 
   undo(): boolean {
+    this.assertNotInTransaction('undo');
+    this.assertNotEmitting('undo');
     if (!this.canUndo()) return false;
-    const current = this.undoStack.pop()!;
-    this.redoStack.push(current);
-    const previous = this.undoStack[this.undoStack.length - 1]!;
-    this.apply(previous);
+    const current = this.undoStack[this.undoStack.length - 1];
+    const previous = this.undoStack[this.undoStack.length - 2];
+    if (!current || !previous) return false;
+    this.assertVersion(previous);
+
+    const priorUndo = this.undoStack;
+    const priorRedo = this.redoStack;
+    this.undoStack = this.undoStack.slice(0, -1);
+    this.redoStack = [...this.redoStack, current];
     this.refresh();
+    try {
+      this.apply(previous);
+    } catch (error) {
+      this.undoStack = priorUndo;
+      this.redoStack = priorRedo;
+      this.refresh();
+      throw error;
+    }
     return true;
   }
 
   redo(): boolean {
+    this.assertNotInTransaction('redo');
+    this.assertNotEmitting('redo');
     if (!this.canRedo()) return false;
-    const next = this.redoStack.pop()!;
-    this.undoStack.push(next);
-    this.apply(next);
+    const next = this.redoStack[this.redoStack.length - 1];
+    if (!next) return false;
+    this.assertVersion(next);
+
+    const priorUndo = this.undoStack;
+    const priorRedo = this.redoStack;
+    this.redoStack = this.redoStack.slice(0, -1);
+    this.undoStack = [...this.undoStack, next];
     this.refresh();
+    try {
+      this.apply(next);
+    } catch (error) {
+      this.undoStack = priorUndo;
+      this.redoStack = priorRedo;
+      this.refresh();
+      throw error;
+    }
     return true;
   }
 
-  migrate(
-    policy:
-      | { kind: 'clear' }
-      | { kind: 'transform'; transform: (state: ExportedEngineState) => ExportedEngineState },
-  ): void {
-    if (policy.kind === 'clear') {
+  migrate(policy: MigrationPolicy): void {
+    if (policy.kind === MigrationPolicyKind.Clear) {
       this.clear();
       return;
     }
@@ -201,20 +243,41 @@ export class EngineHistory {
     this.redoStack = [];
   }
 
+  private assertNotInTransaction(operation: 'undo' | 'redo'): void {
+    if (this.engine.isInTransaction()) {
+      throw new EavProtocolError(
+        operation === 'undo' ? ErrorCode.UndoInsideBatch : ErrorCode.RedoInsideBatch,
+        `Cannot ${operation}() while inside an active batch.`,
+      );
+    }
+  }
+
+  private assertNotEmitting(operation: 'undo' | 'redo'): void {
+    if (this.engine.isEmitting()) {
+      throw new EavProtocolError(
+        ErrorCode.ReentrantTransaction,
+        `Cannot ${operation}() while commit listeners are emitting.`,
+      );
+    }
+  }
+
   private assertVersion(state: ExportedEngineState): void {
     const current = this.engine.getSchemaVersion();
     if (current !== state.schemaVersion) {
-      throw new Error(ErrorCode.HistorySchemaVersionMismatch);
+      throw new EavProtocolError(
+        ErrorCode.HistorySchemaVersionMismatch,
+        ErrorCode.HistorySchemaVersionMismatch,
+      );
     }
   }
 
   private apply(state: ExportedEngineState): void {
     this.assertVersion(state);
-    this.applying = true;
+    this.suppressNextEmit = true;
     try {
       this.engine.importState(state);
     } finally {
-      this.applying = false;
+      this.suppressNextEmit = false;
     }
   }
 }

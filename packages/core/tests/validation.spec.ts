@@ -1,18 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { ValidationRuleName } from '../src/constants';
-import { EavSchema, HiddenValueBehavior, SetValueCommand } from '../src/core/model';
+import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
+import { EavEngine } from '../src/core/engine';
+import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
-import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
+import { EavValidation } from '../src/validation/eav-validation';
 
-describe('EavEngineWithValidation', () => {
-  let engine: EavEngineWithValidation;
+describe('EavValidation', () => {
+  let engine: EavEngine;
+  let validation: EavValidation;
 
   beforeEach(() => {
-    engine = new EavEngineWithValidation();
+    engine = new EavEngine();
+    validation = new EavValidation(engine);
   });
 
   afterEach(() => {
+    validation.destroy();
     engine.destroy();
   });
 
@@ -32,10 +36,31 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Price');
+      const result = validation.validateField('Price');
 
       expect(result.valid).toBe(true);
       expect(result.errors).toHaveLength(0);
+    });
+
+    it('should attach cleanly to an already-compiled engine', () => {
+      const precompiledEngine = new EavEngine();
+      precompiledEngine.compile({
+        Price: {
+          value: -5,
+          validations: [{ rule: 'Price > 0', message: 'Price must be positive' }],
+        },
+      });
+      const attached = new EavValidation(precompiledEngine);
+      expect(attached.validateField('Price').valid).toBe(false);
+      precompiledEngine.dispatch({
+        type: CommandType.SetValue,
+        path: 'Price',
+        payload: 10,
+        origin: CommandOrigin.User,
+      });
+      expect(attached.validateField('Price').valid).toBe(true);
+      attached.destroy();
+      precompiledEngine.destroy();
     });
 
     it('should support value alias in validation rules', () => {
@@ -47,34 +72,39 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      expect(engine.validateField('quantity').valid).toBe(false);
+      expect(validation.validateField('quantity').valid).toBe(false);
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'quantity', payload: 1, origin: 'USER' });
-      expect(engine.validateField('quantity').valid).toBe(true);
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'quantity',
+        payload: 1,
+        origin: CommandOrigin.User,
+      });
+      expect(validation.validateField('quantity').valid).toBe(true);
     });
 
     it('should support email validation rule', () => {
       const schema: EavSchema = {
         email: {
           value: 'not-an-email',
-          validations: [{ rule: 'email', message: 'Invalid email' }],
+          validations: [{ rule: ValidationRuleName.Email, message: 'Invalid email' }],
         },
       };
 
       engine.compile(schema);
-      expect(engine.validateField('email').valid).toBe(false);
+      expect(validation.validateField('email').valid).toBe(false);
 
       engine.dispatch({
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         path: 'email',
         payload: 'a@b.co',
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
-      expect(engine.validateField('email').valid).toBe(true);
+      expect(validation.validateField('email').valid).toBe(true);
     });
 
     it('should support pluggable custom validators via registerValidator', () => {
-      engine.registerValidator('iban', (value) => {
+      validation.registerValidator('iban', (value) => {
         return typeof value === 'string' && /^DE\d{4}$/.test(value);
       });
 
@@ -85,12 +115,17 @@ describe('EavEngineWithValidation', () => {
         },
       });
 
-      expect(engine.hasValidator('iban')).toBe(true);
-      expect(engine.validateField('account').valid).toBe(false);
-      expect(engine.validateField('account').errors[0]?.message).toBe('Invalid IBAN');
+      expect(validation.hasValidator('iban')).toBe(true);
+      expect(validation.validateField('account').valid).toBe(false);
+      expect(validation.validateField('account').errors[0]?.message).toBe('Invalid IBAN');
 
-      engine.dispatch({ type: 'SET_VALUE', path: 'account', payload: 'DE1234', origin: 'USER' });
-      expect(engine.validateField('account').valid).toBe(true);
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'account',
+        payload: 'DE1234',
+        origin: CommandOrigin.User,
+      });
+      expect(validation.validateField('account').valid).toBe(true);
     });
 
     it('should fail validation when rule evaluates to false', () => {
@@ -108,7 +143,7 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Price');
+      const result = validation.validateField('Price');
 
       expect(result.valid).toBe(false);
       expect(result.errors).toHaveLength(1);
@@ -135,7 +170,7 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Price');
+      const result = validation.validateField('Price');
 
       expect(result.valid).toBe(false);
       expect(result.errors).toHaveLength(1);
@@ -157,7 +192,7 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Price');
+      const result = validation.validateField('Price');
 
       expect(result.valid).toBe(true);
       expect(result.warnings).toHaveLength(1);
@@ -181,11 +216,11 @@ describe('EavEngineWithValidation', () => {
       engine.compile(schema);
 
       const validationListener = vi.fn();
-      engine.subscribeToValidations(validationListener);
+      validation.subscribeToValidations(validationListener);
 
       engine.dispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 50,
       } as SetValueCommand);
 
@@ -214,7 +249,7 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Discount');
+      const result = validation.validateField('Discount');
 
       expect(result.valid).toBe(true);
     });
@@ -235,7 +270,7 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      const result = engine.validateField('Discount');
+      const result = validation.validateField('Discount');
 
       expect(result.valid).toBe(false);
       expect(result.errors[0]!.message).toBe('Discount must be less than price');
@@ -256,11 +291,11 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      expect(engine.validateField('Price').valid).toBe(true);
+      expect(validation.validateField('Price').valid).toBe(true);
 
       engine.dispatch({
         path: 'Price',
-        type: 'PATCH_METADATA',
+        type: CommandType.PatchMetadata,
         payload: {
           validations: [
             {
@@ -272,7 +307,7 @@ describe('EavEngineWithValidation', () => {
         },
       });
 
-      const result = engine.validateField('Price');
+      const result = validation.validateField('Price');
       expect(result.valid).toBe(false);
       expect(result.errors[0]!.message).toBe('Price must be under 5');
     });
@@ -292,13 +327,13 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      expect(engine.validateField('Price').valid).toBe(true);
+      expect(validation.validateField('Price').valid).toBe(true);
 
       expect(() => {
         engine.batch((dispatch) => {
           dispatch({
             path: 'Price',
-            type: 'PATCH_METADATA',
+            type: CommandType.PatchMetadata,
             payload: {
               validations: [
                 {
@@ -313,7 +348,7 @@ describe('EavEngineWithValidation', () => {
         });
       }).toThrow('rollback');
 
-      const afterRollback = engine.validateField('Price');
+      const afterRollback = validation.validateField('Price');
       expect(afterRollback.valid).toBe(true);
       expect(afterRollback.errors).toHaveLength(0);
     });
@@ -335,9 +370,9 @@ describe('EavEngineWithValidation', () => {
       };
 
       engine.compile(schema);
-      expect(engine.validateField('Amount').valid).toBe(false);
-      expect(engine.validateField('NullAmount').valid).toBe(false);
-      expect(engine.validateField('BrokenRule').valid).toBe(false);
+      expect(validation.validateField('Amount').valid).toBe(false);
+      expect(validation.validateField('NullAmount').valid).toBe(false);
+      expect(validation.validateField('BrokenRule').valid).toBe(false);
     });
 
     it('should resolve collection item sibling short names and clean up rules on removeItem', () => {
@@ -364,29 +399,144 @@ describe('EavEngineWithValidation', () => {
       engine.appendItem('items', { unitPrice: 100, discount: 20 });
       engine.appendItem('items', { unitPrice: 50, discount: 80 });
 
-      expect(engine.validateField('items[0].discount').valid).toBe(true);
-      expect(engine.validateField('items[1].discount').valid).toBe(false);
-      expect(engine.validateFieldValue('items[0].discount', 120).valid).toBe(false);
+      expect(validation.validateField('items[0].discount').valid).toBe(true);
+      expect(validation.validateField('items[1].discount').valid).toBe(false);
+      expect(validation.validateFieldValue('items[0].discount', 120).valid).toBe(false);
 
       engine.removeItem('items', 1);
-      const allResults = engine.validateAll();
+      const allResults = validation.validateAll();
       expect(allResults.map((r) => r.path)).toEqual(['items[0].discount']);
       expect(allResults.every((r) => r.valid)).toBe(true);
+    });
+
+    it('should pass optional guarded validations using short-circuit || and null equality', () => {
+      const schema: EavSchema = {
+        minLimit: { value: 10 },
+        optionalAmount: {
+          value: null,
+          validations: [
+            {
+              rule: 'IS_NULL(value) || value >= minLimit',
+              message: 'Amount must be at least minLimit',
+            },
+            {
+              rule: 'value == null || value <= 100',
+              message: 'Amount cannot exceed 100',
+            },
+          ],
+        },
+        flag: { value: false },
+        guarded: { rule: 'flag && !IS_NULL(optionalAmount) && optionalAmount >= minLimit' },
+      };
+
+      engine.compile(schema);
+      expect(validation.validateField('optionalAmount').valid).toBe(true);
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: false });
+
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'optionalAmount',
+        payload: 5,
+        origin: CommandOrigin.User,
+      });
+      expect(validation.validateField('optionalAmount').valid).toBe(false);
+
+      // Right-hand side dependencies of short-circuit && remain tracked in the DAG
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: true,
+        origin: CommandOrigin.User,
+      });
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: false });
+
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'optionalAmount',
+        payload: 25,
+        origin: CommandOrigin.User,
+      });
+      expect(validation.validateField('optionalAmount').valid).toBe(true);
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: true });
+    });
+
+    it('should evaluate decimal-precision validation expressions without IEEE-754 drift', () => {
+      engine.compile({
+        amount: {
+          value: 0.3,
+          precision: PrecisionMode.Decimal,
+          validations: [
+            {
+              rule: 'value >= 0.1 + 0.2',
+              message: 'Amount must be at least 0.30',
+            },
+          ],
+        },
+      });
+
+      expect(validation.validateField('amount').valid).toBe(true);
+      expect(validation.validateFieldValue('amount', 0.29).valid).toBe(false);
+    });
+
+    it('should support validatePaths and validateSubtree scoped validation', () => {
+      engine.compile({
+        showExtra: { value: false },
+        'user.name': {
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Name required' }],
+        },
+        'user.extra': {
+          value: '',
+          visibility: { rule: 'showExtra == true', onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule: ValidationRuleName.Required, message: 'Extra required' }],
+        },
+        'userProfile.bio': {
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Bio required' }],
+        },
+        items: {
+          collection: {
+            itemSchema: {
+              qty: {
+                value: 0,
+                validations: [{ rule: 'value > 0', message: 'Qty must be positive' }],
+              },
+            },
+          },
+        },
+      });
+      engine.appendItem('items', { qty: 0 });
+
+      const byPaths = validation.validatePaths(['user.name', 'user.name', 'user.extra']);
+      expect(byPaths.map((r) => r.path)).toEqual(['user.name', 'user.extra']);
+      expect(byPaths[0]?.valid).toBe(false);
+      expect(byPaths[1]?.valid).toBe(true); // hidden
+
+      const userSubtree = validation.validateSubtree('user');
+      expect(userSubtree.map((r) => r.path)).toEqual(['user.name', 'user.extra']);
+      expect(userSubtree.map((r) => r.path)).not.toContain('userProfile.bio');
+
+      const itemsSubtree = validation.validateSubtree('items');
+      expect(itemsSubtree.map((r) => r.path)).toEqual(['items[0].qty']);
+      expect(itemsSubtree[0]?.valid).toBe(false);
     });
   });
 });
 
 describe('AsyncValidationService', () => {
-  let engine: EavEngineWithValidation;
+  let engine: EavEngine;
+  let validation: EavValidation;
   let asyncService: AsyncValidationService;
 
   beforeEach(() => {
-    engine = new EavEngineWithValidation();
-    asyncService = new AsyncValidationService(engine, { debounceMs: 10 });
+    engine = new EavEngine();
+    validation = new EavValidation(engine);
+    asyncService = new AsyncValidationService(validation, { debounceMs: 10 });
   });
 
   afterEach(() => {
     asyncService.destroy();
+    validation.destroy();
     engine.destroy();
   });
 
@@ -534,9 +684,8 @@ describe('AsyncValidationService', () => {
     });
   });
 
-  describe('race-safe dispatch', () => {
-    it('should cancel validation on dispatch', async () => {
-      // Setup engine with a simple schema
+  describe('automatic race safety on dispatch', () => {
+    it('should automatically cancel in-flight validation on direct dispatch', async () => {
       engine.compile({
         Price: { value: 100 },
       });
@@ -557,16 +706,13 @@ describe('AsyncValidationService', () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(validationStarted).toBe(true);
 
-      // Dispatch should cancel validation
-      const raceSafeDispatch = asyncService.createRaceSafeDispatch((cmd) => engine.dispatch(cmd));
-
-      await raceSafeDispatch({
+      // Direct engine.dispatch automatically invalidates and cancels the in-flight check
+      engine.dispatch({
         path: 'Price',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 50,
       } as SetValueCommand);
 
-      // Validation should have been cancelled
       expect(asyncService['pendingValidations'].has('Price')).toBe(false);
     });
   });
@@ -574,7 +720,8 @@ describe('AsyncValidationService', () => {
 
 describe('validation and hidden fields', () => {
   it('skips hidden fields during validation', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({
       flag: { value: false },
       hiddenRequired: {
@@ -585,34 +732,38 @@ describe('validation and hidden fields', () => {
     });
 
     expect(engine.isFieldVisible('hiddenRequired')).toBe(false);
-    const results = engine.validateAll();
+    const results = validation.validateAll();
     expect(results.find((result) => result.path === 'hiddenRequired')?.valid).toBe(true);
+    validation.destroy();
     engine.destroy();
   });
 
   it('does not duplicate errors when submitting during an in-flight check', async () => {
-    const engine = new EavEngineWithValidation();
-    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'bad' } });
     service.registerAsyncValidator('name', async () => ({
       path: 'name',
       valid: false,
       message: 'Taken',
     }));
-    engine.setAsyncValidationSource(service);
+    validation.setAsyncValidationSource(service);
 
     const pending = service.validateAsync('name', 'bad');
-    const summary = await engine.getValidationSummary();
+    const summary = await validation.getValidationSummary();
     expect(summary.errorsByPath['name']).toEqual(['Taken']);
     await pending;
 
     service.destroy();
+    validation.destroy();
     engine.destroy();
   });
 
   it('ignores a late stale async response after a newer failure', async () => {
-    const engine = new EavEngineWithValidation();
-    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'slow' } });
     service.registerAsyncValidator('name', async ({ value }) => {
       if (value === 'slow') {
@@ -621,40 +772,98 @@ describe('validation and hidden fields', () => {
       }
       return { path: 'name', valid: false, message: 'Taken' };
     });
-    engine.setAsyncValidationSource(service);
+    validation.setAsyncValidationSource(service);
 
     const first = service.validateAsync('name', 'slow');
     const second = service.validateAsync('name', 'fast');
     await Promise.all([first, second]);
-    const summary = await engine.getValidationSummary();
+    const summary = await validation.getValidationSummary();
     expect(summary.errorsByPath['name']).toContain('Taken');
 
     service.destroy();
+    validation.destroy();
     engine.destroy();
   });
 
-  it('keeps resolved async failures in the submit summary', async () => {
-    const engine = new EavEngineWithValidation();
-    const service = new AsyncValidationService(engine, { debounceMs: 1 });
+  it('cancels an in-flight async check when the path is edited', async () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 1 });
+    engine.compile({ name: { value: 'taken' } });
+    service.registerAsyncValidator('name', async ({ value }) => {
+      if (value === 'taken') {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { path: 'name', valid: false, message: 'Taken' };
+      }
+      return { path: 'name', valid: true };
+    });
+    validation.setAsyncValidationSource(service);
+
+    const pending = service.validateAsync('name', 'taken');
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'name',
+      payload: 'available',
+      origin: CommandOrigin.User,
+    });
+    const summary = await validation.getValidationSummary();
+    expect(summary.errorsByPath['name']).toBeUndefined();
+    await pending;
+
+    service.destroy();
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('includes resolved async failures in synchronous validation results', async () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 1 });
     engine.compile({ name: { value: 'bad' } });
     service.registerAsyncValidator('name', async () => ({
       path: 'name',
       valid: false,
       message: 'Taken',
     }));
-    engine.setAsyncValidationSource(service);
+    validation.setAsyncValidationSource(service);
+
+    const hasFailure = () =>
+      validation.getValidationResults().some((result) => result.path === 'name' && !result.valid);
+    expect(hasFailure()).toBe(false);
 
     await service.validateAsync('name', 'bad');
-    const summary = await engine.getValidationSummary();
+    expect(hasFailure()).toBe(true);
+
+    service.destroy();
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('keeps resolved async failures in the submit summary', async () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const service = new AsyncValidationService(validation, { debounceMs: 1 });
+    engine.compile({ name: { value: 'bad' } });
+    service.registerAsyncValidator('name', async () => ({
+      path: 'name',
+      valid: false,
+      message: 'Taken',
+    }));
+    validation.setAsyncValidationSource(service);
+
+    await service.validateAsync('name', 'bad');
+    const summary = await validation.getValidationSummary();
     expect(summary.valid).toBe(false);
     expect(summary.errorsByPath['name']).toContain('Taken');
 
     service.destroy();
+    validation.destroy();
     engine.destroy();
   });
 
   it('aligns required and requiredTrue with explicit semantics', () => {
-    const engine = new EavEngineWithValidation();
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
     engine.compile({
       zero: { value: 0, validations: [{ rule: ValidationRuleName.Required, message: 'required' }] },
       falsy: {
@@ -667,11 +876,48 @@ describe('validation and hidden fields', () => {
       },
     });
 
-    expect(engine.validateField('zero').valid).toBe(true);
-    expect(engine.validateField('falsy').valid).toBe(true);
-    expect(engine.validateField('consent').valid).toBe(false);
-    engine.dispatch({ type: 'SET_VALUE', path: 'consent', payload: true, origin: 'USER' });
-    expect(engine.validateField('consent').valid).toBe(true);
+    expect(validation.validateField('zero').valid).toBe(true);
+    expect(validation.validateField('falsy').valid).toBe(true);
+    expect(validation.validateField('consent').valid).toBe(false);
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'consent',
+      payload: true,
+      origin: CommandOrigin.User,
+    });
+    expect(validation.validateField('consent').valid).toBe(true);
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('clones array values before passing them to custom validators', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    validation.registerValidator('mutatingListCheck', (value) => {
+      if (Array.isArray(value)) {
+        value.push('mutated');
+        return value.length === 3;
+      }
+      return false;
+    });
+    validation.registerValidator('cleanListCheck', (value) => {
+      return Array.isArray(value) && value.length === 2;
+    });
+    engine.compile({
+      tags: {
+        value: ['a', 'b'],
+        validations: [
+          { rule: 'mutatingListCheck', message: 'first failed' },
+          { rule: 'cleanListCheck', message: 'second saw mutation' },
+        ],
+      },
+    });
+
+    const result = validation.validateField('tags');
+    expect(result.valid).toBe(true);
+    expect(engine.getBlackboard().get('tags')).toEqual({ kind: 'value', value: ['a', 'b'] });
+
+    validation.destroy();
     engine.destroy();
   });
 });

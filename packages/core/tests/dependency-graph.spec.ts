@@ -187,6 +187,64 @@ describe('DependencyGraph', () => {
       expect(graph.hasPath('A')).toBe(true);
     });
   });
+
+  describe('incremental reverse edges and getDependents', () => {
+    it('maintains reverse edges across register, re-register, unregister, and clone', () => {
+      graph.register('B', ['A']);
+      graph.register('C', ['A', 'B']);
+
+      expect(graph.getDependents('A').sort()).toEqual(['B', 'C']);
+      expect(graph.getDependents('B')).toEqual(['C']);
+      expect(graph.getDependents('C')).toEqual([]);
+
+      // Re-registering B to depend on D removes A -> B reverse edge
+      graph.register('B', ['D']);
+      expect(graph.getDependents('A')).toEqual(['C']);
+      expect(graph.getDependents('D')).toEqual(['B']);
+
+      // Clone isolates subsequent mutations
+      const cloned = graph.clone();
+      graph.unregister('C');
+      expect(graph.getDependents('A')).toEqual([]);
+      expect(graph.getDependents('B')).toEqual([]);
+      expect(cloned.getDependents('A')).toEqual(['C']);
+      expect(cloned.getDependents('B')).toEqual(['C']);
+    });
+
+    it('tracks dynamic wildcard reverse edges across replace, add, remove, clearPrefix, and resetDynamic', () => {
+      graph.register('Total', ['Items[*].Price']);
+      graph.register('DiscountTotal', ['Items[*].Price', 'Items[0].Price']);
+
+      graph.replaceWildcardEdges('Items[*].Price', ['Items[0].Price', 'Items[1].Price']);
+      expect(graph.getDependents('Items[0].Price').sort()).toEqual(['DiscountTotal', 'Total']);
+      expect(graph.getDependents('Items[1].Price').sort()).toEqual(['DiscountTotal', 'Total']);
+
+      // Incremental add/remove preserves overlapping static edge Items[0].Price -> DiscountTotal
+      graph.addWildcardEdge('Items[*].Price', 'Items[2].Price');
+      expect(graph.getExecutionPlan(['Items[2].Price'])).toContain('Total');
+
+      graph.removeWildcardEdge('Items[*].Price', 'Items[0].Price');
+      expect(graph.getExecutionPlan(['Items[0].Price'])).toContain('DiscountTotal');
+      expect(graph.getExecutionPlan(['Items[0].Price'])).not.toContain('Total');
+
+      // Clearing prefix removes dynamic buckets without losing static edges
+      graph.clearDynamicEdgesForPrefix('Items[');
+      expect(graph.getExecutionPlan(['Items[1].Price'])).toEqual(['Items[1].Price']);
+      expect(graph.getExecutionPlan(['Items[0].Price'])).toEqual([
+        'Items[0].Price',
+        'DiscountTotal',
+      ]);
+    });
+
+    it('plans single-branch updates incrementally on large graphs', () => {
+      for (let i = 0; i < 5000; i += 1) {
+        graph.register(`Out${i}`, [`In${i}`]);
+      }
+
+      const plan = graph.getExecutionPlan(['In42']);
+      expect(plan).toEqual(['In42', 'Out42']);
+    });
+  });
 });
 
 describe('extractDependencies', () => {

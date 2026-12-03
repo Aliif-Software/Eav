@@ -1,3 +1,5 @@
+import { AstNodeType, ErrorCode } from '../constants';
+import { EavProtocolError } from '../core/errors';
 import { ASTNode } from '../parser/ast';
 
 export interface IDependencyGraph {
@@ -7,89 +9,126 @@ export interface IDependencyGraph {
   resetDynamic(): void;
   hasPath(path: string): boolean;
   getDependencies(path: string): string[];
+  getDependents(path: string): string[];
+}
+
+/**
+ * Compile a wildcard path pattern (including concrete indices such as `groups[0].items[*].total`)
+ * into an exact matcher.
+ */
+export function wildcardPatternToRegex(wildcardPath: string): RegExp {
+  const escaped = wildcardPath
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\\\[\\\*\\\]/g, '\\[\\d+\\]');
+  return new RegExp(`^${escaped}$`);
 }
 
 export class DependencyGraph implements IDependencyGraph {
-  // Static dependencies (known at compile time)
+  // Static dependencies (known at compile time): target -> static deps
   private staticEdges = new Map<string, Set<string>>();
 
-  // Dynamic dependencies (runtime-expanded wildcards)
+  // Incremental reverse index for static edges: dep -> targets
+  private staticReverseEdges = new Map<string, Set<string>>();
+
+  // Dynamic dependencies (runtime-expanded wildcards): target -> wildcardPath -> concretePaths
   private dynamicEdges = new Map<string, Map<string, Set<string>>>();
 
-  // Track which paths have wildcards
+  // Incremental reverse index for dynamic edges: concreteDep -> (target -> refCount across buckets)
+  private dynamicReverseEdges = new Map<string, Map<string, number>>();
+
+  // Track which targets have wildcard dependencies
   private wildcardPaths = new Set<string>();
 
-  register(target: string, dependencies: string[]): void {
-    // Replace previous static dependencies for target
-    this.staticEdges.delete(target);
-    this.dynamicEdges.delete(target);
+  // Map fully-normalized wildcard keys (e.g. `groups[*].items[*].total`) to registered partially-concrete keys (e.g. `groups[0].items[*].total`)
+  private partialWildcardKeys = new Map<string, Set<string>>();
 
-    // Track wildcard usage for target
-    const hasWildcard = dependencies.some((dep) => dep.includes('[*]'));
-    if (hasWildcard) {
-      this.wildcardPaths.add(target);
-    } else {
-      this.wildcardPaths.delete(target);
+  register(target: string, dependencies: string[]): void {
+    this.unregister(target);
+
+    const depSet = new Set(dependencies);
+    this.staticEdges.set(target, depSet);
+
+    let hasWildcard = false;
+    for (const dep of depSet) {
+      this.addStaticReverseEdge(dep, target);
+      if (dep.includes('[*]')) {
+        hasWildcard = true;
+      }
     }
 
-    this.staticEdges.set(target, new Set(dependencies));
+    if (hasWildcard) {
+      this.wildcardPaths.add(target);
+    }
   }
 
   unregister(target: string): void {
-    this.staticEdges.delete(target);
-    this.dynamicEdges.delete(target);
+    const prevStatic = this.staticEdges.get(target);
+    if (prevStatic) {
+      for (const dep of prevStatic) {
+        this.removeStaticReverseEdge(dep, target);
+      }
+      this.staticEdges.delete(target);
+    }
+
+    this.clearDynamicForTarget(target);
     this.wildcardPaths.delete(target);
   }
 
   getExecutionPlan(changedPaths: string[]): string[] {
-    // Combine all edges
-    const allEdges = new Map<string, Set<string>>();
+    // Traverse only the affected subgraph using incremental reverse indexes.
+    const affected = new Set<string>();
+    const stack: string[] = [];
 
-    // Add static edges
-    for (const [target, deps] of this.staticEdges) {
-      allEdges.set(target, new Set(deps));
-    }
-
-    // Add dynamic edges
-    for (const [target, buckets] of this.dynamicEdges) {
-      if (!allEdges.has(target)) {
-        allEdges.set(target, new Set());
-      }
-      for (const dep of this.flattenDynamic(buckets)) {
-        allEdges.get(target)!.add(dep);
+    for (const path of changedPaths) {
+      if (!affected.has(path)) {
+        affected.add(path);
+        stack.push(path);
       }
     }
 
-    const reverseEdges = this.buildReverseEdges(allEdges);
-
-    // Find all affected nodes
-    const affected = new Set<string>(changedPaths);
-    const toProcess = [...changedPaths];
-
-    while (toProcess.length > 0) {
-      const current = toProcess.pop();
+    while (stack.length > 0) {
+      const current = stack.pop();
       if (current === undefined) break;
 
-      for (const target of reverseEdges.get(current) ?? []) {
-        if (!affected.has(target)) {
-          affected.add(target);
-          toProcess.push(target);
+      const staticTargets = this.staticReverseEdges.get(current);
+      if (staticTargets) {
+        for (const target of staticTargets) {
+          if (!affected.has(target)) {
+            affected.add(target);
+            stack.push(target);
+          }
+        }
+      }
+
+      const dynamicTargets = this.dynamicReverseEdges.get(current);
+      if (dynamicTargets) {
+        for (const target of dynamicTargets.keys()) {
+          if (!affected.has(target)) {
+            affected.add(target);
+            stack.push(target);
+          }
         }
       }
     }
 
-    // Topologically sort affected nodes
-    return this.topologicalSort(Array.from(affected), allEdges, reverseEdges);
+    return this.topologicalSort(affected);
   }
 
   resetDynamic(): void {
     this.dynamicEdges.clear();
+    this.dynamicReverseEdges.clear();
   }
 
   clearDynamicEdgesForPrefix(prefix: string): void {
     for (const [target, buckets] of this.dynamicEdges) {
-      for (const wildcardPath of [...buckets.keys()]) {
-        if (wildcardPath.startsWith(prefix)) {
+      for (const [wildcardPath, concretePaths] of buckets) {
+        if (
+          wildcardPath.startsWith(prefix) ||
+          wildcardPath.replace(/\[\d+\]/g, '[*]').startsWith(prefix)
+        ) {
+          for (const concretePath of concretePaths) {
+            this.removeDynamicReverseEdge(concretePath, target);
+          }
           buckets.delete(wildcardPath);
         }
       }
@@ -99,16 +138,6 @@ export class DependencyGraph implements IDependencyGraph {
     }
   }
 
-  private flattenDynamic(buckets: Map<string, Set<string>>): Set<string> {
-    const all = new Set<string>();
-    for (const concretePaths of buckets.values()) {
-      for (const path of concretePaths) {
-        all.add(path);
-      }
-    }
-    return all;
-  }
-
   clone(): DependencyGraph {
     const copy = new DependencyGraph();
 
@@ -116,16 +145,28 @@ export class DependencyGraph implements IDependencyGraph {
       copy.staticEdges.set(target, new Set(deps));
     }
 
-    for (const [target, buckets] of this.dynamicEdges) {
-      const copied = new Map<string, Set<string>>();
-      for (const [wildcardPath, concretePaths] of buckets) {
-        copied.set(wildcardPath, new Set(concretePaths));
-      }
-      copy.dynamicEdges.set(target, copied);
+    for (const [dep, targets] of this.staticReverseEdges) {
+      copy.staticReverseEdges.set(dep, new Set(targets));
     }
 
-    for (const wildcardPath of this.wildcardPaths) {
-      copy.wildcardPaths.add(wildcardPath);
+    for (const [target, buckets] of this.dynamicEdges) {
+      const copiedBuckets = new Map<string, Set<string>>();
+      for (const [wildcardPath, concretePaths] of buckets) {
+        copiedBuckets.set(wildcardPath, new Set(concretePaths));
+      }
+      copy.dynamicEdges.set(target, copiedBuckets);
+    }
+
+    for (const [dep, targetCounts] of this.dynamicReverseEdges) {
+      copy.dynamicReverseEdges.set(dep, new Map(targetCounts));
+    }
+
+    for (const wildcardTarget of this.wildcardPaths) {
+      copy.wildcardPaths.add(wildcardTarget);
+    }
+
+    for (const [normalized, partials] of this.partialWildcardKeys) {
+      copy.partialWildcardKeys.set(normalized, new Set(partials));
     }
 
     return copy;
@@ -144,24 +185,167 @@ export class DependencyGraph implements IDependencyGraph {
       for (const dep of staticDeps) all.add(dep);
     }
     if (dynamicBuckets) {
-      for (const dep of this.flattenDynamic(dynamicBuckets)) all.add(dep);
+      for (const concretePaths of dynamicBuckets.values()) {
+        for (const dep of concretePaths) all.add(dep);
+      }
     }
 
     return Array.from(all);
   }
 
-  // Dynamic expansion for wildcards
+  getDependents(path: string): string[] {
+    const dependents = new Set<string>();
+
+    const staticTargets = this.staticReverseEdges.get(path);
+    if (staticTargets) {
+      for (const target of staticTargets) dependents.add(target);
+    }
+
+    const dynamicTargets = this.dynamicReverseEdges.get(path);
+    if (dynamicTargets) {
+      for (const target of dynamicTargets.keys()) dependents.add(target);
+    }
+
+    if (path.includes('[')) {
+      const normalized = path.replace(/\[\d+\]/g, '[*]');
+      if (normalized !== path) {
+        const wildcardTargets = this.staticReverseEdges.get(normalized);
+        if (wildcardTargets) {
+          for (const target of wildcardTargets) dependents.add(target);
+        }
+        if (this.partialWildcardKeys.size > 0) {
+          const partials = this.partialWildcardKeys.get(normalized);
+          if (partials) {
+            for (const partialKey of partials) {
+              if (!wildcardPatternToRegex(partialKey).test(path)) continue;
+              const partialTargets = this.staticReverseEdges.get(partialKey);
+              if (partialTargets) {
+                for (const target of partialTargets) dependents.add(target);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return Array.from(dependents);
+  }
+
+  // Dynamic expansion for wildcards: replace full concrete bucket for all subscribers.
   replaceWildcardEdges(wildcardPath: string, concretePaths: string[]): void {
-    // wildcardPath is like "Items[*].Price"
-    // concretePaths are like ["Items[0].Price", "Items[1].Price"]
-    for (const [target, deps] of this.staticEdges) {
-      if (!deps.has(wildcardPath)) continue;
+    this.replaceWildcardBucket(wildcardPath, concretePaths);
+    if (this.partialWildcardKeys.size === 0) return;
+    const partials = this.partialWildcardKeys.get(wildcardPath);
+    if (!partials) return;
+    for (const partialKey of partials) {
+      const matcher = wildcardPatternToRegex(partialKey);
+      this.replaceWildcardBucket(
+        partialKey,
+        concretePaths.filter((concretePath) => matcher.test(concretePath)),
+      );
+    }
+  }
+
+  // Incrementally add a single concrete wildcard edge in O(|subscribers|).
+  addWildcardEdge(wildcardPath: string, concretePath: string): void {
+    this.addWildcardEdgeForKey(wildcardPath, concretePath);
+    if (this.partialWildcardKeys.size === 0) return;
+    const partials = this.partialWildcardKeys.get(wildcardPath);
+    if (!partials) return;
+    for (const partialKey of partials) {
+      if (wildcardPatternToRegex(partialKey).test(concretePath)) {
+        this.addWildcardEdgeForKey(partialKey, concretePath);
+      }
+    }
+  }
+
+  // Incrementally remove a single concrete wildcard edge in O(|subscribers|).
+  removeWildcardEdge(wildcardPath: string, concretePath: string): void {
+    this.removeWildcardEdgeForKey(wildcardPath, concretePath);
+    if (this.partialWildcardKeys.size === 0) return;
+    const partials = this.partialWildcardKeys.get(wildcardPath);
+    if (!partials) return;
+    for (const partialKey of partials) {
+      if (wildcardPatternToRegex(partialKey).test(concretePath)) {
+        this.removeWildcardEdgeForKey(partialKey, concretePath);
+      }
+    }
+  }
+
+  private replaceWildcardBucket(wildcardKey: string, concretePaths: string[]): void {
+    const targets = this.staticReverseEdges.get(wildcardKey);
+    if (!targets || targets.size === 0) return;
+
+    const nextConcrete = new Set(concretePaths);
+    for (const target of targets) {
+      let buckets = this.dynamicEdges.get(target);
+      const prevBucket = buckets?.get(wildcardKey);
+      if (prevBucket) {
+        for (const oldDep of prevBucket) {
+          this.removeDynamicReverseEdge(oldDep, target);
+        }
+      }
+
+      if (nextConcrete.size === 0) {
+        if (buckets) {
+          buckets.delete(wildcardKey);
+          if (buckets.size === 0) {
+            this.dynamicEdges.delete(target);
+          }
+        }
+        continue;
+      }
+
+      if (!buckets) {
+        buckets = new Map<string, Set<string>>();
+        this.dynamicEdges.set(target, buckets);
+      }
+      const copied = new Set(nextConcrete);
+      buckets.set(wildcardKey, copied);
+      for (const dep of copied) {
+        this.addDynamicReverseEdge(dep, target);
+      }
+    }
+  }
+
+  private addWildcardEdgeForKey(wildcardKey: string, concretePath: string): void {
+    const targets = this.staticReverseEdges.get(wildcardKey);
+    if (!targets || targets.size === 0) return;
+
+    for (const target of targets) {
       let buckets = this.dynamicEdges.get(target);
       if (!buckets) {
         buckets = new Map<string, Set<string>>();
         this.dynamicEdges.set(target, buckets);
       }
-      buckets.set(wildcardPath, new Set(concretePaths));
+      let bucket = buckets.get(wildcardKey);
+      if (!bucket) {
+        bucket = new Set<string>();
+        buckets.set(wildcardKey, bucket);
+      }
+      if (!bucket.has(concretePath)) {
+        bucket.add(concretePath);
+        this.addDynamicReverseEdge(concretePath, target);
+      }
+    }
+  }
+
+  private removeWildcardEdgeForKey(wildcardKey: string, concretePath: string): void {
+    const targets = this.staticReverseEdges.get(wildcardKey);
+    if (!targets || targets.size === 0) return;
+
+    for (const target of targets) {
+      const buckets = this.dynamicEdges.get(target);
+      const bucket = buckets?.get(wildcardKey);
+      if (!bucket || !bucket.delete(concretePath)) continue;
+
+      this.removeDynamicReverseEdge(concretePath, target);
+      if (bucket.size === 0 && buckets) {
+        buckets.delete(wildcardKey);
+        if (buckets.size === 0) {
+          this.dynamicEdges.delete(target);
+        }
+      }
     }
   }
 
@@ -183,7 +367,7 @@ export class DependencyGraph implements IDependencyGraph {
     const strongconnect = (node: string): void => {
       index.set(node, currentIndex);
       lowlink.set(node, currentIndex);
-      currentIndex++;
+      currentIndex += 1;
       stack.push(node);
       onStack.add(node);
 
@@ -192,30 +376,37 @@ export class DependencyGraph implements IDependencyGraph {
         for (const dep of deps) {
           if (!index.has(dep)) {
             strongconnect(dep);
-            lowlink.set(node, Math.min(lowlink.get(node)!, lowlink.get(dep)!));
+            const nodeLow = lowlink.get(node);
+            const depLow = lowlink.get(dep);
+            if (nodeLow !== undefined && depLow !== undefined && depLow < nodeLow) {
+              lowlink.set(node, depLow);
+            }
           } else if (onStack.has(dep)) {
-            lowlink.set(node, Math.min(lowlink.get(node)!, index.get(dep)!));
+            const nodeLow = lowlink.get(node);
+            const depIdx = index.get(dep);
+            if (nodeLow !== undefined && depIdx !== undefined && depIdx < nodeLow) {
+              lowlink.set(node, depIdx);
+            }
           }
         }
       }
 
       if (lowlink.get(node) === index.get(node)) {
         const scc: string[] = [];
-        let w: string;
-        do {
-          w = stack.pop()!;
-          onStack.delete(w);
-          scc.push(w);
-        } while (w !== node);
+        while (stack.length > 0) {
+          const popped = stack.pop();
+          if (popped === undefined) break;
+          onStack.delete(popped);
+          scc.push(popped);
+          if (popped === node) break;
+        }
 
         // Detect cycles: SCC with > 1 node, or self-reference
         if (scc.length > 1) {
           cycles.push(scc);
         } else if (scc.length === 1) {
-          // Check for self-reference (A -> A)
-          const singleNode = scc[0]!;
-          const deps = this.staticEdges.get(singleNode);
-          if (deps?.has(singleNode)) {
+          const singleNode = scc[0];
+          if (singleNode !== undefined && this.staticEdges.get(singleNode)?.has(singleNode)) {
             cycles.push(scc);
           }
         }
@@ -231,61 +422,168 @@ export class DependencyGraph implements IDependencyGraph {
     return cycles;
   }
 
-  private buildReverseEdges(edges: Map<string, Set<string>>): Map<string, string[]> {
-    const reverse = new Map<string, string[]>();
-    for (const [target, deps] of edges) {
-      for (const dep of deps) {
-        const targets = reverse.get(dep);
-        if (targets) {
-          targets.push(target);
-        } else {
-          reverse.set(dep, [target]);
+  private addStaticReverseEdge(dep: string, target: string): void {
+    let targets = this.staticReverseEdges.get(dep);
+    if (!targets) {
+      targets = new Set<string>();
+      this.staticReverseEdges.set(dep, targets);
+      if (dep.includes('[*]')) {
+        const normalized = dep.replace(/\[\d+\]/g, '[*]');
+        if (normalized !== dep) {
+          let partials = this.partialWildcardKeys.get(normalized);
+          if (!partials) {
+            partials = new Set<string>();
+            this.partialWildcardKeys.set(normalized, partials);
+          }
+          partials.add(dep);
         }
       }
     }
-    return reverse;
+    targets.add(target);
   }
 
-  private topologicalSort(
-    nodes: string[],
-    edges: Map<string, Set<string>>,
-    reverseEdges: Map<string, string[]> = this.buildReverseEdges(edges),
-  ): string[] {
-    const nodeSet = new Set(nodes);
-    const inDegree = new Map<string, number>();
-
-    for (const node of nodes) {
-      inDegree.set(node, 0);
-    }
-
-    for (const node of nodes) {
-      for (const dep of edges.get(node) ?? []) {
-        if (nodeSet.has(dep)) {
-          inDegree.set(node, (inDegree.get(node) ?? 0) + 1);
+  private removeStaticReverseEdge(dep: string, target: string): void {
+    const targets = this.staticReverseEdges.get(dep);
+    if (!targets) return;
+    targets.delete(target);
+    if (targets.size === 0) {
+      this.staticReverseEdges.delete(dep);
+      if (dep.includes('[*]')) {
+        const normalized = dep.replace(/\[\d+\]/g, '[*]');
+        if (normalized !== dep) {
+          const partials = this.partialWildcardKeys.get(normalized);
+          if (partials) {
+            partials.delete(dep);
+            if (partials.size === 0) {
+              this.partialWildcardKeys.delete(normalized);
+            }
+          }
         }
       }
     }
+  }
 
-    const queue = nodes.filter((node) => inDegree.get(node) === 0);
+  private addDynamicReverseEdge(dep: string, target: string): void {
+    let targetCounts = this.dynamicReverseEdges.get(dep);
+    if (!targetCounts) {
+      targetCounts = new Map<string, number>();
+      this.dynamicReverseEdges.set(dep, targetCounts);
+    }
+    targetCounts.set(target, (targetCounts.get(target) ?? 0) + 1);
+  }
+
+  private removeDynamicReverseEdge(dep: string, target: string): void {
+    const targetCounts = this.dynamicReverseEdges.get(dep);
+    if (!targetCounts) return;
+    const count = targetCounts.get(target);
+    if (count === undefined) return;
+    if (count <= 1) {
+      targetCounts.delete(target);
+      if (targetCounts.size === 0) {
+        this.dynamicReverseEdges.delete(dep);
+      }
+    } else {
+      targetCounts.set(target, count - 1);
+    }
+  }
+
+  private clearDynamicForTarget(target: string): void {
+    const buckets = this.dynamicEdges.get(target);
+    if (!buckets) return;
+    for (const concretePaths of buckets.values()) {
+      for (const dep of concretePaths) {
+        this.removeDynamicReverseEdge(dep, target);
+      }
+    }
+    this.dynamicEdges.delete(target);
+  }
+
+  private topologicalSort(affected: ReadonlySet<string>): string[] {
+    const inDegree = new Map<string, number>();
+
+    for (const node of affected) {
+      const staticDeps = this.staticEdges.get(node);
+      const dynamicBuckets = this.dynamicEdges.get(node);
+      let degree = 0;
+
+      if (!dynamicBuckets) {
+        if (staticDeps) {
+          for (const dep of staticDeps) {
+            if (affected.has(dep)) degree += 1;
+          }
+        }
+      } else {
+        const seen = new Set<string>();
+        if (staticDeps) {
+          for (const dep of staticDeps) {
+            if (affected.has(dep)) {
+              seen.add(dep);
+              degree += 1;
+            }
+          }
+        }
+        for (const concretePaths of dynamicBuckets.values()) {
+          for (const dep of concretePaths) {
+            if (affected.has(dep) && !seen.has(dep)) {
+              seen.add(dep);
+              degree += 1;
+            }
+          }
+        }
+      }
+
+      inDegree.set(node, degree);
+    }
+
+    const queue: string[] = [];
+    for (const [node, degree] of inDegree) {
+      if (degree === 0) {
+        queue.push(node);
+      }
+    }
+
     const result: string[] = [];
+    let head = 0;
 
-    while (queue.length > 0) {
-      const current = queue.shift();
+    while (head < queue.length) {
+      const current = queue[head];
+      head += 1;
       if (current === undefined) break;
       result.push(current);
 
-      for (const target of reverseEdges.get(current) ?? []) {
-        if (!nodeSet.has(target)) continue;
-        const newDegree = (inDegree.get(target) ?? 0) - 1;
-        inDegree.set(target, newDegree);
-        if (newDegree === 0) {
-          queue.push(target);
+      const staticTargets = this.staticReverseEdges.get(current);
+      if (staticTargets) {
+        for (const target of staticTargets) {
+          const prev = inDegree.get(target);
+          if (prev === undefined) continue;
+          const next = prev - 1;
+          inDegree.set(target, next);
+          if (next === 0) {
+            queue.push(target);
+          }
+        }
+      }
+
+      const dynamicTargets = this.dynamicReverseEdges.get(current);
+      if (dynamicTargets) {
+        for (const target of dynamicTargets.keys()) {
+          if (staticTargets?.has(target)) continue;
+          const prev = inDegree.get(target);
+          if (prev === undefined) continue;
+          const next = prev - 1;
+          inDegree.set(target, next);
+          if (next === 0) {
+            queue.push(target);
+          }
         }
       }
     }
 
-    if (result.length !== nodes.length) {
-      throw new Error('Cycle detected in dependency graph');
+    if (result.length !== affected.size) {
+      throw new EavProtocolError(
+        ErrorCode.CompileCycleDetected,
+        'Cycle detected in dependency graph',
+      );
     }
 
     return result;
@@ -296,62 +594,65 @@ export class DependencyGraph implements IDependencyGraph {
 export function extractDependencies(ast: ASTNode): string[] {
   const deps = new Set<string>();
 
-  const extract = (node: ASTNode, _currentPath: string = ''): void => {
+  const extract = (node: ASTNode): void => {
     switch (node.type) {
-      case 'Identifier':
+      case AstNodeType.Identifier:
         deps.add(node.name);
         break;
 
-      case 'MemberExpression':
-        // Build path: Address.City
+      case AstNodeType.UnaryExpression:
+        extract(node.argument);
+        break;
+
+      case AstNodeType.MemberExpression: {
         const parentPath = getPathFromNode(node.object);
         deps.add(`${parentPath}.${node.property}`);
         break;
+      }
 
-      case 'IndexExpression':
-        // Build path: Items[0]
+      case AstNodeType.IndexExpression: {
         const objPath = getPathFromNode(node.object);
         deps.add(`${objPath}[${node.index}]`);
         break;
+      }
 
-      case 'WildcardExpression':
-        // Build path: Items[*]
+      case AstNodeType.WildcardExpression: {
         const wildcardObjPath = getPathFromNode(node.object);
         deps.add(`${wildcardObjPath}[*]`);
         break;
+      }
 
-      case 'BinaryExpression':
+      case AstNodeType.BinaryExpression:
         extract(node.left);
         extract(node.right);
         break;
 
-      case 'ConditionalExpression':
+      case AstNodeType.ConditionalExpression:
         extract(node.test);
         extract(node.consequent);
         extract(node.alternate);
         break;
 
-      case 'CallExpression':
+      case AstNodeType.CallExpression:
         for (const arg of node.args) {
           extract(arg);
         }
         break;
 
-      case 'Literal':
-        // Literals have no dependencies
+      case AstNodeType.Literal:
         break;
     }
   };
 
   const getPathFromNode = (node: ASTNode): string => {
     switch (node.type) {
-      case 'Identifier':
+      case AstNodeType.Identifier:
         return node.name;
-      case 'MemberExpression':
+      case AstNodeType.MemberExpression:
         return `${getPathFromNode(node.object)}.${node.property}`;
-      case 'IndexExpression':
+      case AstNodeType.IndexExpression:
         return `${getPathFromNode(node.object)}[${node.index}]`;
-      case 'WildcardExpression':
+      case AstNodeType.WildcardExpression:
         return `${getPathFromNode(node.object)}[*]`;
       default:
         return '';
@@ -360,4 +661,42 @@ export function extractDependencies(ast: ASTNode): string[] {
 
   extract(ast);
   return Array.from(deps);
+}
+
+export function extractCalledFunctions(ast: ASTNode): string[] {
+  const callees = new Set<string>();
+
+  const visit = (node: ASTNode): void => {
+    switch (node.type) {
+      case AstNodeType.Literal:
+      case AstNodeType.Identifier:
+        break;
+      case AstNodeType.UnaryExpression:
+        visit(node.argument);
+        break;
+      case AstNodeType.BinaryExpression:
+        visit(node.left);
+        visit(node.right);
+        break;
+      case AstNodeType.ConditionalExpression:
+        visit(node.test);
+        visit(node.consequent);
+        visit(node.alternate);
+        break;
+      case AstNodeType.MemberExpression:
+      case AstNodeType.IndexExpression:
+      case AstNodeType.WildcardExpression:
+        visit(node.object);
+        break;
+      case AstNodeType.CallExpression:
+        callees.add(node.callee);
+        for (const arg of node.args) {
+          visit(arg);
+        }
+        break;
+    }
+  };
+
+  visit(ast);
+  return Array.from(callees);
 }

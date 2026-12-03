@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { EavEngine } from '../src/core/engine';
 import { EavSchema } from '../src/core/model';
 import { AsyncValidationService } from '../src/validation/async-validation';
-import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
+import { EavValidation } from '../src/validation/eav-validation';
 
 /**
  * E2E Integration Tests
@@ -203,11 +203,12 @@ describe('E2E Integration', () => {
         email: { value: '' },
       };
 
-      const engine = new EavEngineWithValidation();
+      const engine = new EavEngine();
+      const validation = new EavValidation(engine);
       engine.compile(schema);
 
       // Create async validation service with short debounce
-      const asyncValidator = new AsyncValidationService(engine, {
+      const asyncValidator = new AsyncValidationService(validation, {
         debounceMs: 50,
       });
 
@@ -245,10 +246,11 @@ describe('E2E Integration', () => {
         email: { value: '' },
       };
 
-      const engine = new EavEngineWithValidation();
+      const engine = new EavEngine();
+      const validation = new EavValidation(engine);
       engine.compile(schema);
 
-      const asyncValidator = new AsyncValidationService(engine, {
+      const asyncValidator = new AsyncValidationService(validation, {
         debounceMs: 0, // No debounce for faster test
       });
 

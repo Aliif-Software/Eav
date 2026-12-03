@@ -1,13 +1,15 @@
 import type { EngineValue } from '@aliifsoftware/eav-core';
 import type { FocusEventHandler, InputHTMLAttributes } from 'react';
 
-import { FieldError, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
+import { FieldError, FieldHint, FieldLabel, fieldStyle, inputStyle } from './eav-field-parts';
 
 export interface EavInputFieldProps {
   id: string;
   errorId: string;
+  hintId?: string | undefined;
   describedBy?: string | undefined;
   label?: string | undefined;
+  hint?: string | undefined;
   type: string;
   required: boolean;
   hasError: boolean;
@@ -25,8 +27,10 @@ export interface EavInputFieldProps {
 export function EavInputField({
   id,
   errorId,
+  hintId,
   describedBy,
   label,
+  hint,
   type,
   required,
   hasError,
@@ -53,8 +57,12 @@ export function EavInputField({
   }
 
   return (
-    <label htmlFor={id} style={fieldStyle}>
-      <FieldLabel label={label} required={required} />
+    <div style={fieldStyle}>
+      {label ? (
+        <label htmlFor={id}>
+          <FieldLabel label={label} required={required} />
+        </label>
+      ) : null}
       <input
         id={id}
         style={inputStyle}
@@ -86,7 +94,11 @@ export function EavInputField({
         aria-describedby={describedBy}
         {...rest}
       />
-      {hasError && error ? <FieldError id={errorId} message={error} /> : null}
-    </label>
+      {hasError && error ? (
+        <FieldError id={errorId} message={error} />
+      ) : hint && hintId ? (
+        <FieldHint id={hintId} message={hint} />
+      ) : null}
+    </div>
   );
 }

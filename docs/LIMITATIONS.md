@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-beta.2` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.2` packages.
 
 ## Expression Language
 
@@ -9,8 +9,9 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
 - **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
-- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
+- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality (`==`, `!=`) works with `null` against any value, and logical `&&` and `||` short-circuit lazily.
 - **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
+- **Clock-Dependent `TODAY()`:** `TODAY()` defaults to `TimeZone.Utc` (`UTC`) and reads the configured `EngineOptions.clock` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock ticks or midnight rollovers. Callers that need reactive date updates should bind an explicit date input field such as `effectiveDate`. Use `lintSchema()` to detect `TODAY()` or custom `pure: false` function calls during schema review.
 
 ## State Export, Import, and History
 
@@ -21,11 +22,12 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`.
+- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
+- The decimal adapter accepts magnitudes up to `1e15` and rejects larger inputs. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep values that need more exactness as strings or scaled integers in application storage.
 
 ## Plugins
 
-- `afterTransaction` receives a read-only view and is skipped on no-op commits. Dispatch during `emit()` throws `REENTRANT_TRANSACTION`.
+- `afterTransaction` receives a read-only view and is skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64) and drains after the current emit finishes. Exceeding the queue bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
 - `deriveCommands` runs inside the transaction and stops after 10 passes with `MAX_DERIVATION_PASSES_EXCEEDED`.
 
 ## Angular Adapter (`@aliifsoftware/eav-angular`)

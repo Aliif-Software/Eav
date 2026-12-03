@@ -1,5 +1,6 @@
-import { ErrorCode } from '../constants';
+import { DateConstant, EngineLimit, ErrorCode } from '../constants';
 import type { ASTNode } from '../parser/ast';
+import { roundDecimal } from '../precision/decimal';
 import {
   ArityKind,
   FunctionMode,
@@ -9,6 +10,7 @@ import {
   type FunctionDefinition,
   type LazyEvalContext,
 } from './model';
+import { formatUtcIsoDate } from './runtime-clock';
 
 function valueAt(args: readonly EngineValue[], index: number): EngineValue {
   const value = args[index];
@@ -23,7 +25,7 @@ function nodeAt(args: readonly ASTNode[], index: number): ASTNode {
   return node;
 }
 
-function numericResult(value: number): EvalResult<EngineValue> {
+function numericResult(value: EngineValue): EvalResult<EngineValue> {
   return { ok: true, value };
 }
 
@@ -39,6 +41,30 @@ function typeMismatch(
       message: `${operation} expected ${expected}, got ${typeof value}`,
     },
   };
+}
+
+type NumberCollection =
+  | { readonly kind: 'values'; readonly values: number[] }
+  | { readonly kind: 'error'; readonly error: EvalResult<EngineValue> };
+
+function collectNumbers(args: readonly EngineValue[], operation: string): NumberCollection {
+  const values: number[] = [];
+  const add = (value: EngineValue): boolean => {
+    if (value === null) return true;
+    if (typeof value !== 'number') return false;
+    values.push(value);
+    return true;
+  };
+  for (const arg of args) {
+    if (Array.isArray(arg)) {
+      for (const item of arg) {
+        if (!add(item)) return { kind: 'error', error: typeMismatch(operation, item, 'number') };
+      }
+      continue;
+    }
+    if (!add(arg)) return { kind: 'error', error: typeMismatch(operation, arg, 'number') };
+  }
+  return { kind: 'values', values };
 }
 
 export const absDefinition: FunctionDefinition = {
@@ -57,10 +83,12 @@ export const minDefinition: FunctionDefinition = {
   mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Variadic, min: 1 },
   evaluate: (args) => {
+    const collected = collectNumbers(args, FunctionName.Min);
+    if (collected.kind === 'error') return collected.error;
+    if (collected.values.length === 0) return numericResult(null);
     let min = Infinity;
-    for (const arg of args) {
-      if (typeof arg !== 'number') return typeMismatch('MIN', arg, 'number');
-      if (arg < min) min = arg;
+    for (const value of collected.values) {
+      if (value < min) min = value;
     }
     return numericResult(min);
   },
@@ -71,10 +99,12 @@ export const maxDefinition: FunctionDefinition = {
   mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Variadic, min: 1 },
   evaluate: (args) => {
+    const collected = collectNumbers(args, FunctionName.Max);
+    if (collected.kind === 'error') return collected.error;
+    if (collected.values.length === 0) return numericResult(null);
     let max = -Infinity;
-    for (const arg of args) {
-      if (typeof arg !== 'number') return typeMismatch('MAX', arg, 'number');
-      if (arg > max) max = arg;
+    for (const value of collected.values) {
+      if (value > max) max = value;
     }
     return numericResult(max);
   },
@@ -93,19 +123,16 @@ export const roundDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'ROUND expected two numbers' },
       };
     }
-    if (!Number.isInteger(digits) || Math.abs(digits) > 15) {
+    if (!Number.isInteger(digits) || Math.abs(digits) > EngineLimit.MaxRoundDigits) {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalInvalidArgument,
-          message: `ROUND digits must be an integer between -15 and 15, got ${digits}`,
+          message: `ROUND digits must be an integer between -${EngineLimit.MaxRoundDigits} and ${EngineLimit.MaxRoundDigits}, got ${digits}`,
         },
       };
     }
-    const factor = Math.pow(10, digits);
-    const scaled = Math.sign(x) * Math.round(Math.abs(x) * factor);
-    const result = scaled / factor;
-    return numericResult(result === 0 ? 0 : result);
+    return numericResult(roundDecimal(x, digits));
   },
 };
 
@@ -356,6 +383,10 @@ export const containsDefinition: FunctionDefinition = {
   evaluate: (args) => {
     const haystack = valueAt(args, 0);
     const needle = valueAt(args, 1);
+    if (typeof haystack === 'string') {
+      if (typeof needle !== 'string') return typeMismatch(FunctionName.Contains, needle, 'string');
+      return { ok: true, value: haystack.includes(needle) };
+    }
     if (!Array.isArray(haystack)) {
       return {
         ok: false,
@@ -551,7 +582,7 @@ export const dateDiffDefinition: FunctionDefinition = {
     }
     const leftTime = Date.parse(`${left}T00:00:00Z`);
     const rightTime = Date.parse(`${right}T00:00:00Z`);
-    return numericResult((leftTime - rightTime) / 86_400_000);
+    return numericResult((leftTime - rightTime) / DateConstant.MsPerDay);
   },
 };
 
@@ -559,7 +590,21 @@ export const todayDefinition: FunctionDefinition = {
   name: FunctionName.Today,
   mode: FunctionMode.Eager,
   arity: { kind: ArityKind.Exact, count: 0 },
-  evaluate: () => ({ ok: true, value: new Date().toISOString().slice(0, 10) }),
+  pure: false,
+  evaluate: (_args, runtime) => {
+    const nowMs = runtime ? runtime.clock() : Date.now();
+    if (!Number.isFinite(nowMs) || Number.isNaN(new Date(nowMs).getTime())) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: 'TODAY received an invalid timestamp from clock',
+        },
+      };
+    }
+    const formatted = runtime ? runtime.formatDate(nowMs) : formatUtcIsoDate(nowMs);
+    return { ok: true, value: formatted };
+  },
 };
 
 export const allBuiltins: readonly FunctionDefinition[] = [

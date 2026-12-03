@@ -1,3 +1,5 @@
+import { ErrorCode } from '../constants';
+import { EavProtocolError } from './errors';
 import type { EavSchema, EngineValue, ExportedEngineState } from './model';
 
 export interface SchemaMigration {
@@ -49,7 +51,8 @@ export function applyMigrations(
   const migrations = isFourArg ? toVersionOrMigrations : (maybeMigrations ?? []);
 
   if (!fromVersion) {
-    throw new Error(
+    throw new EavProtocolError(
+      ErrorCode.MigrationError,
       'Cannot infer migration source version: state.schemaVersion is undefined and fromVersion was not provided',
     );
   }
@@ -63,7 +66,10 @@ export function applyMigrations(
   const byFrom = new Map<string, SchemaMigration>();
   for (const m of migrations) {
     if (byFrom.has(m.from)) {
-      throw new Error(`Duplicate migration from version "${m.from}"`);
+      throw new EavProtocolError(
+        ErrorCode.MigrationError,
+        `Duplicate migration from version "${m.from}"`,
+      );
     }
     byFrom.set(m.from, m);
   }
@@ -76,7 +82,8 @@ export function applyMigrations(
   for (let i = 0; i < guard && current !== toVersion; i++) {
     const step = byFrom.get(current);
     if (!step) {
-      throw new Error(
+      throw new EavProtocolError(
+        ErrorCode.MigrationError,
         `No migration path from "${current}" toward "${toVersion}" (missing from="${current}")`,
       );
     }
@@ -87,26 +94,45 @@ export function applyMigrations(
   }
 
   if (current !== toVersion) {
-    throw new Error(`Migration did not reach "${toVersion}" (stopped at "${current}")`);
+    throw new EavProtocolError(
+      ErrorCode.MigrationError,
+      `Migration did not reach "${toVersion}" (stopped at "${current}")`,
+    );
   }
 
   return { from: fromVersion, to: toVersion, steps, state: currentState };
 }
 
-/** Rename a field path in exported values/errors. */
+/** Rename a field path in exported values, errors, and collection rowKeys. */
 export function renamePath(
   state: ExportedEngineState,
   fromPath: string,
   toPath: string,
 ): ExportedEngineState {
   const next = cloneState(state);
+  if (fromPath === toPath) {
+    return next;
+  }
   if (fromPath in next.values) {
-    next.values[toPath] = next.values[fromPath]!;
+    const val = next.values[fromPath];
+    if (val !== undefined) {
+      next.values[toPath] = val;
+    }
     delete next.values[fromPath];
   }
   if (fromPath in next.errors) {
-    next.errors[toPath] = next.errors[fromPath]!;
+    const err = next.errors[fromPath];
+    if (err !== undefined) {
+      next.errors[toPath] = err;
+    }
     delete next.errors[fromPath];
+  }
+  if (next.rowKeys && fromPath in next.rowKeys) {
+    const entries = next.rowKeys[fromPath];
+    if (entries !== undefined) {
+      next.rowKeys[toPath] = entries;
+    }
+    delete next.rowKeys[fromPath];
   }
   return next;
 }
@@ -140,6 +166,14 @@ function cloneState(state: ExportedEngineState): ExportedEngineState {
   };
   if (state.schemaVersion !== undefined) {
     cloned.schemaVersion = state.schemaVersion;
+  }
+  if (state.rowKeys && Object.keys(state.rowKeys).length > 0) {
+    cloned.rowKeys = Object.fromEntries(
+      Object.entries(state.rowKeys).map(([collectionPath, entries]) => [
+        collectionPath,
+        entries.map((entry) => ({ key: entry.key, index: entry.index })),
+      ]),
+    );
   }
   return cloned;
 }

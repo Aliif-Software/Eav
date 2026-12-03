@@ -4,11 +4,14 @@ import {
   FunctionMode,
   FunctionName,
   type EvalResult,
+  type EvalRuntimeContext,
   type EngineValue,
   type ValueNode,
 } from '../core/model';
 import type { PrecisionMode } from '../core/model';
 import type { IFunctionRegistry } from '../core/registry';
+import { createEvalRuntimeContext } from '../core/runtime-clock';
+import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
 import type { IPrecisionPolicy } from '../precision/precision-policy';
 import type {
@@ -46,17 +49,30 @@ const DECIMAL_AGGREGATES = new Set<string>([
   FunctionName.SumIf,
 ]);
 
+function argumentAt(args: readonly ASTNode[], index: number): ASTNode {
+  const node = args[index];
+  if (!node) {
+    throw new Error('Missing function argument after arity check');
+  }
+  return node;
+}
+
 export interface NumericPrecisionContext {
   readonly policy: IPrecisionPolicy;
   getPrecision(path: string): PrecisionMode | undefined;
 }
 
 export class Evaluator implements IEvaluator {
+  private readonly runtime: EvalRuntimeContext;
+
   constructor(
     private functionRegistry: IFunctionRegistry,
     private numericAdapter: NumericAdapter = new Ieee754Adapter(),
     private precisionContext?: NumericPrecisionContext,
-  ) {}
+    runtime?: EvalRuntimeContext,
+  ) {
+    this.runtime = runtime ?? createEvalRuntimeContext();
+  }
 
   evaluate(ast: ASTNode, context: EvalContext): EvalResult<EngineValue> {
     return this.evaluateChecked(ast, context);
@@ -132,7 +148,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Identifier "${node.name}" is not defined`,
-          path: node.name,
+          dependencyPath: node.name,
         },
       };
     }
@@ -144,7 +160,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Identifier "${node.name}" is not defined`,
-          path: node.name,
+          dependencyPath: node.name,
         },
       };
     }
@@ -152,7 +168,13 @@ export class Evaluator implements IEvaluator {
     if (valueNode.kind === 'error') {
       return {
         ok: false,
-        error: valueNode.error,
+        error: {
+          ...valueNode.error,
+          dependencyPath: valueNode.error.path ?? node.name,
+          ...(valueNode.error.dependencyChain !== undefined
+            ? { dependencyChain: [...valueNode.error.dependencyChain] }
+            : {}),
+        },
       };
     }
 
@@ -237,6 +259,10 @@ export class Evaluator implements IEvaluator {
     node: BinaryExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
+    if (node.operator === '&&' || node.operator === '||') {
+      return this.evaluateLogicalBinary(node, context);
+    }
+
     const leftResult = this.evaluateChecked(node.left, context);
     if (!leftResult.ok) return leftResult;
 
@@ -258,10 +284,6 @@ export class Evaluator implements IEvaluator {
         return this.evaluateEquality(left, right);
       case '!=':
         return this.evaluateInequality(left, right);
-      case '&&':
-        return this.evaluateLogicalAnd(left, right);
-      case '||':
-        return this.evaluateLogicalOr(left, right);
       default:
         return {
           ok: false,
@@ -313,6 +335,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateEquality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (left === null || right === null) {
+      return { ok: true, value: left === right };
+    }
     if (typeof left !== typeof right) {
       return {
         ok: false,
@@ -326,6 +351,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateInequality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (left === null || right === null) {
+      return { ok: true, value: left !== right };
+    }
     if (typeof left !== typeof right) {
       return {
         ok: false,
@@ -338,30 +366,49 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: left !== right };
   }
 
-  private evaluateLogicalAnd(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
-    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `Logical AND requires booleans, got ${typeof left} and ${typeof right}`,
-        },
-      };
-    }
-    return { ok: true, value: left && right };
-  }
+  private evaluateLogicalBinary(
+    node: BinaryExpressionNode,
+    context: EvalContext,
+  ): EvalResult<EngineValue> {
+    const isAnd = node.operator === '&&';
+    const label = isAnd ? 'Logical AND' : 'Logical OR';
 
-  private evaluateLogicalOr(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
-    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
+    const leftResult = this.evaluateChecked(node.left, context);
+    if (!leftResult.ok) return leftResult;
+
+    const left = leftResult.value;
+    if (typeof left !== 'boolean') {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalTypeMismatch,
-          message: `Logical OR requires booleans, got ${typeof left} and ${typeof right}`,
+          message: `${label} requires booleans, got ${typeof left}`,
         },
       };
     }
-    return { ok: true, value: left || right };
+
+    if (isAnd && left === false) {
+      return { ok: true, value: false };
+    }
+    if (!isAnd && left === true) {
+      return { ok: true, value: true };
+    }
+
+    const rightResult = this.evaluateChecked(node.right, context);
+    if (!rightResult.ok) return rightResult;
+
+    const right = rightResult.value;
+    if (typeof right !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `${label} requires booleans, got ${typeof left} and ${typeof right}`,
+        },
+      };
+    }
+
+    return { ok: true, value: right };
   }
 
   private evaluateMemberExpression(
@@ -383,11 +430,22 @@ export class Evaluator implements IEvaluator {
           error: {
             code: ErrorCode.EvalUndefinedRuntimeValue,
             message: `Property "${scopedPath}" is undefined`,
-            path: scopedPath,
+            dependencyPath: scopedPath,
           },
         };
       }
-      if (valueNode.kind === 'error') return { ok: false, error: valueNode.error };
+      if (valueNode.kind === 'error') {
+        return {
+          ok: false,
+          error: {
+            ...valueNode.error,
+            dependencyPath: valueNode.error.path ?? scopedPath,
+            ...(valueNode.error.dependencyChain !== undefined
+              ? { dependencyChain: [...valueNode.error.dependencyChain] }
+              : {}),
+          },
+        };
+      }
       return { ok: true, value: valueNode.value };
     }
 
@@ -402,6 +460,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalNullAccess,
           message: `Cannot access property "${node.property}" on ${typeof obj}`,
+          dependencyPath: node.property,
         },
       };
     }
@@ -413,7 +472,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Property "${node.property}" is undefined`,
-          path: node.property,
+          dependencyPath: node.property,
         },
       };
     }
@@ -425,7 +484,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Property "${node.property}" is undefined`,
-          path: node.property,
+          dependencyPath: node.property,
         },
       };
     }
@@ -437,8 +496,7 @@ export class Evaluator implements IEvaluator {
     wildcardPath: string,
     context: EvalContext,
   ): EvalResult<EngineValue> {
-    const regexPattern = wildcardPath.replace(/\./g, '\\.').replace(/\[\*\]/g, '\\[\\d+\\]');
-    const regex = new RegExp(`^${regexPattern}$`);
+    const regex = wildcardPatternToRegex(wildcardPath);
 
     const values: EngineValue[] = [];
     for (const [path, valueNode] of Object.entries(context)) {
@@ -477,7 +535,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalOutOfBounds,
           message: `Index ${node.index} is out of bounds for array of length ${obj.length}`,
-          path: `[${node.index}]`,
+          dependencyPath: `[${node.index}]`,
         },
       };
     }
@@ -489,7 +547,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUndefinedRuntimeValue,
           message: `Value at index ${node.index} is undefined`,
-          path: `[${node.index}]`,
+          dependencyPath: `[${node.index}]`,
         },
       };
     }
@@ -545,7 +603,7 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalUnknownFunction,
           message: `Unknown function: ${node.callee}`,
-          path: node.callee,
+          dependencyPath: node.callee,
         },
       };
     }
@@ -564,33 +622,110 @@ export class Evaluator implements IEvaluator {
         error: {
           code: ErrorCode.EvalInvalidArguments,
           message: `Function ${node.callee} received ${count} arguments, which does not match its arity`,
-          path: node.callee,
+          dependencyPath: node.callee,
         },
       };
     }
+
+    const decimalResult = this.evaluateDecimalAggregate(node, context);
+    if (decimalResult !== null) return decimalResult;
 
     let result: EvalResult<EngineValue>;
     if (func.mode === FunctionMode.Lazy) {
       result = func.evaluate(node.args, {
         scope: context,
+        runtime: this.runtime,
         evaluate: (arg) => this.evaluateChecked(arg, context),
         evaluateIn: (arg, scope) => this.evaluateChecked(arg, scope),
       });
     } else {
       const argsResult = this.evaluateArgumentList(node.args, context);
       if (!argsResult.ok) return argsResult;
-      result = func.evaluate(argsResult.value);
+      result = func.evaluate(argsResult.value, this.runtime);
     }
 
-    if (
-      result.ok &&
-      typeof result.value === 'number' &&
-      DECIMAL_AGGREGATES.has(node.callee) &&
-      this.numericAdapter.mode === NumericMode.FixedDecimal
-    ) {
-      return { ok: true, value: this.numericAdapter.round(result.value, 6) };
-    }
     return result;
+  }
+
+  private evaluateDecimalAggregate(
+    node: CallExpressionNode,
+    context: EvalContext,
+  ): EvalResult<EngineValue> | null {
+    if (this.numericAdapter.mode !== NumericMode.FixedDecimal) return null;
+    if (!DECIMAL_AGGREGATES.has(node.callee)) return null;
+    if (node.callee === FunctionName.SumIf) {
+      return this.evaluateDecimalSumIf(node.args, context);
+    }
+
+    const argsResult = this.evaluateArgumentList(node.args, context);
+    if (!argsResult.ok) return argsResult;
+    const numbers: number[] = [];
+    const add = (value: EngineValue): boolean => {
+      if (value === null) return true;
+      if (typeof value !== 'number') return false;
+      numbers.push(value);
+      return true;
+    };
+    for (const arg of argsResult.value) {
+      if (Array.isArray(arg)) {
+        for (const item of arg) {
+          if (!add(item)) return this.aggregateTypeError(node.callee, item, 'numbers');
+        }
+        continue;
+      }
+      if (!add(arg)) return this.aggregateTypeError(node.callee, arg, 'numbers');
+    }
+
+    if (node.callee === FunctionName.Avg) {
+      return { ok: true, value: this.numericAdapter.avg(numbers) };
+    }
+    return { ok: true, value: this.numericAdapter.sum(numbers) };
+  }
+
+  private evaluateDecimalSumIf(
+    args: readonly ASTNode[],
+    context: EvalContext,
+  ): EvalResult<EngineValue> {
+    const source = this.evaluateChecked(argumentAt(args, 0), context);
+    if (!source.ok) return source;
+    if (!Array.isArray(source.value)) {
+      return this.aggregateTypeError(FunctionName.SumIf, source.value, 'array');
+    }
+
+    const selectedValues: number[] = [];
+    for (const item of source.value) {
+      const scope = { ...context, $item: { kind: 'value' as const, value: item } };
+      const predicate = this.evaluateChecked(argumentAt(args, 1), scope);
+      if (!predicate.ok) return predicate;
+      if (typeof predicate.value !== 'boolean') {
+        return this.aggregateTypeError(FunctionName.SumIf, predicate.value, 'boolean');
+      }
+      if (predicate.value !== true) continue;
+      const selected =
+        args.length === 3
+          ? this.evaluateChecked(argumentAt(args, 2), scope)
+          : ({ ok: true, value: item } as EvalResult<EngineValue>);
+      if (!selected.ok) return selected;
+      if (typeof selected.value !== 'number') {
+        return this.aggregateTypeError(FunctionName.SumIf, selected.value, 'number');
+      }
+      selectedValues.push(selected.value);
+    }
+    return { ok: true, value: this.numericAdapter.sum(selectedValues) };
+  }
+
+  private aggregateTypeError(
+    operation: string,
+    value: EngineValue,
+    expected: string,
+  ): EvalResult<EngineValue> {
+    return {
+      ok: false,
+      error: {
+        code: ErrorCode.EvalTypeMismatch,
+        message: `${operation} expected ${expected}, got ${typeof value}`,
+      },
+    };
   }
 
   private evaluateArgumentList(

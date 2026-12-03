@@ -22,7 +22,7 @@ import { EavControlBase } from './eav-control-base';
           [attr.aria-describedby]="describedBy()"
         />
         <span>
-          {{ field().ui?.label || fieldName() }}
+          {{ resolvedLabel() }}
           @if (isRequired()) {
             <span class="text-danger" aria-hidden="true">*</span>
           }

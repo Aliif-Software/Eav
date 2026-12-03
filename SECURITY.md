@@ -6,7 +6,28 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-beta.2` packages. Fixes are released as a new beta
+Supported versions are the current published `0.1.0-rc.2` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
+
+## Parser Limits and Untrusted Schemas
+
+`@aliifsoftware/eav-core` parses expressions into an AST without `eval` or the `Function`
+constructor, and evaluates only registered built-in or user-supplied functions against blackboard
+values.
+
+When accepting expressions or schemas from untrusted or partially trusted authors, keep the default
+runtime guards enabled:
+
+- **Expression nesting depth:** `Parser` enforces `EngineLimit.MaxExpressionDepth` (`100` by
+  default) and fails with `ErrorCode.ParseMaxDepthExceeded` when exceeded. Raise
+  `ParserOptions.maxDepth` only for trusted schemas.
+- **Expression size and schema size:** Validate maximum expression byte length and field count at
+  your application boundary before passing untrusted schemas to `compile()` or `lintSchema()`.
+- **Bounded loops and re-entrancy:** `EavEngine` caps plugin derivation passes
+  (`maxDerivationPasses`, default `10`), hidden reset cascades (`maxHiddenResetPasses`, default
+  `10`), and re-entrant queued dispatches during `emit()` (`maxReentrantQueueDepth`, default `64`).
+- **Regular expressions (`MATCH`):** `MATCH(text, pattern)` compiles JavaScript regular expressions
+  from rule patterns. Audit or restrict `MATCH` patterns in untrusted schemas to avoid catastrophic
+  backtracking.
 
 General bugs that are not security issues belong in the public issue tracker.

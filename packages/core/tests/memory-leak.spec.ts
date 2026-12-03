@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 
+import { CommandOrigin, CommandType } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { EavEngine } from '../src/core/engine';
 
@@ -264,18 +265,18 @@ describe('memory leak tests', () => {
       engine.compile({ Field: { value: 1 } });
 
       // Before transaction
-      expect((engine as any).pendingContext).toEqual({});
+      expect((engine as any).frameManager.pendingValuePaths()).toEqual([]);
 
       // Dispatch
       engine.dispatch({
         path: 'Field',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 2,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       // After transaction, pending context cleared
-      expect((engine as any).pendingContext).toEqual({});
+      expect((engine as any).frameManager.pendingValuePaths()).toEqual([]);
 
       engine.destroy();
     });

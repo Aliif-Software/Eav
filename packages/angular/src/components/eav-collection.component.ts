@@ -9,6 +9,7 @@ import { EavFieldComponent } from './eav-field.component';
 
 interface CollectionItem {
   engineIndex: number;
+  key: string;
 }
 
 @Component({
@@ -57,7 +58,7 @@ interface CollectionItem {
                 </tr>
               </thead>
               <tbody>
-                @for (item of paginatedItems(); track item.engineIndex) {
+                @for (item of paginatedItems(); track item.key) {
                   <tr
                     class="border-b border-page last:border-0 hover:bg-surface-hover transition-colors"
                   >
@@ -67,7 +68,7 @@ interface CollectionItem {
                     @for (key of itemFieldKeys(); track key) {
                       <td class="px-3 py-2 align-middle min-w-[140px]">
                         <eav-field
-                          [fieldName]="getItemFieldPath(item.engineIndex, key)"
+                          [fieldName]="getRowFieldPath(item.key, key)"
                           [hideLabel]="true"
                         />
                       </td>
@@ -75,7 +76,7 @@ interface CollectionItem {
                     <td class="px-3 py-2.5 text-center align-middle">
                       <button
                         type="button"
-                        (click)="removeItem(item.engineIndex)"
+                        (click)="removeByKey(item.key)"
                         class="text-muted hover:text-danger transition-colors"
                         title="Remove"
                       >
@@ -174,11 +175,22 @@ export class EavCollectionComponent {
     () => this.field() ?? this.formService.resolveField(this.collectionPath()),
   );
 
-  readonly items = computed<CollectionItem[]>(() =>
-    this.engineService
-      .collectionIndices(this.collectionPath())
-      .map((engineIndex) => ({ engineIndex })),
-  );
+  readonly items = computed<CollectionItem[]>(() => {
+    const path = this.collectionPath();
+    this.engineService.version();
+    const rows = this.engineService.getEngine()?.getCollectionRows(path);
+    if (rows) {
+      return rows.map((row) => ({ engineIndex: row.index, key: row.key }));
+    }
+    return this.engineService
+      .collectionIndices(path)
+      .slice()
+      .sort((a, b) => a - b)
+      .map((engineIndex) => ({
+        engineIndex,
+        key: this.engineService.rowKeyAt(path, engineIndex) ?? `${path}#${engineIndex}`,
+      }));
+  });
 
   readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
 
@@ -233,6 +245,11 @@ export class EavCollectionComponent {
     this.clampCurrentPage();
   }
 
+  removeByKey(rowKey: string): void {
+    this.engineService.removeByKey(this.collectionPath(), rowKey);
+    this.clampCurrentPage();
+  }
+
   clearAll(): void {
     this.engineService.clearCollection(this.collectionPath());
     this.clampCurrentPage();
@@ -263,5 +280,10 @@ export class EavCollectionComponent {
 
   getItemFieldPath(index: number, key: string): string {
     return `${this.collectionPath()}[${index}].${key}`;
+  }
+
+  /** Field path for a stable row key. Returns '' once the row key has been deleted. */
+  getRowFieldPath(rowKey: string, key: string): string {
+    return this.engineService.fieldPathForRowKey(this.collectionPath(), rowKey, key);
   }
 }
