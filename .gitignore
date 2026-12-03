@@ -201,6 +201,7 @@ NOTES.md
 packages/*/dist/
 packages/*/build/
 packages/*/coverage/
+packages/*/CHANGELOG.md
 
 # Adapter build outputs
 packages/angular-adapter/dist/

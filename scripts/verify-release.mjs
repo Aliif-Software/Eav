@@ -158,6 +158,28 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
     const tarballPath = path.isAbsolute(tarballName)
       ? tarballName
       : path.join(tempDir, path.basename(tarballName));
+    const packedEntries = execFileSync('tar', ['-tf', tarballPath], {
+      encoding: 'utf8',
+    })
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    for (const requiredEntry of ['package/README.md', 'package/CHANGELOG.md']) {
+      if (!packedEntries.includes(requiredEntry)) {
+        errors.push(`${pkgName}: packed tarball is missing "${requiredEntry}"`);
+      }
+    }
+    if (packedEntries.includes('package/CHANGELOG.md')) {
+      const packedChangelog = execFileSync('tar', ['-xOf', tarballPath, 'package/CHANGELOG.md'], {
+        encoding: 'utf8',
+      });
+      if (!packedChangelog.includes(targetVersion)) {
+        errors.push(
+          `${pkgName}: packed CHANGELOG.md does not mention version "${targetVersion}"`,
+        );
+      }
+    }
+
     const packedManifestRaw = execFileSync('tar', ['-xOf', tarballPath, 'package/package.json'], {
       encoding: 'utf8',
     });
@@ -350,6 +372,9 @@ for (const pkg of PACKAGES) {
   if (!manifest.exports) {
     errors.push(`${manifest.name}: missing "exports" map`);
   } else {
+    if (manifest.exports['./package.json'] !== './package.json') {
+      errors.push(`${manifest.name}: exports["./package.json"] must be "./package.json"`);
+    }
     for (const { label, relPath } of collectExportTargets(manifest.exports)) {
       const fullPath = path.resolve(pkgDir, relPath);
       if (!fs.existsSync(fullPath)) {

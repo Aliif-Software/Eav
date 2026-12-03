@@ -14,15 +14,17 @@
 			"import": "./dist/index.mjs",
 			"require": "./dist/index.js"
 		},
-		"./styles.css": "./styles.css"
+		"./styles.css": "./styles.css",
+		"./package.json": "./package.json"
 	},
 	"files": [
 		"dist",
 		"styles.css",
-		"README.md"
+		"README.md",
+		"CHANGELOG.md"
 	],
 	"scripts": {
-		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json",
+		"build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && rolldown -c rolldown.config.cjs -m && tsc --emitDeclarationOnly -p tsconfig.build.json && node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\"",
 		"build:types": "tsc --emitDeclarationOnly -p tsconfig.build.json",
 		"test": "vitest run --config vitest.config.mts",
 		"typecheck": "tsc -p tsconfig.json --noEmit",
@@ -30,7 +32,8 @@
 		"lint:fix": "oxlint src tests --import-plugin --node-plugin --fix",
 		"format": "oxfmt --write src tests",
 		"format:check": "oxfmt --check src tests",
-		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build"
+		"check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build",
+		"prepack": "node -e \"require('node:fs').copyFileSync('../../CHANGELOG.md','CHANGELOG.md')\""
 	},
 	"keywords": [
 		"eav",

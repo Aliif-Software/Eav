@@ -14,13 +14,18 @@ const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
 const consumerTempPrefix = 'eav-consumer-';
 const consumerSmokeOk = 'PASS';
 const consumerSmokeScript = [
+  "const fs = require('node:fs');",
+  "const path = require('node:path');",
   "const { EavEngine, EavValidation } = require('@aliifsoftware/eav-core');",
+  "const pkg = require('@aliifsoftware/eav-core/package.json');",
+  "const changelogPath = path.join(path.dirname(require.resolve('@aliifsoftware/eav-core/package.json')), 'CHANGELOG.md');",
+  'const hasChangelog = fs.existsSync(changelogPath) && fs.readFileSync(changelogPath, "utf8").includes(pkg.version);',
   'const engine = new EavEngine();',
   'const validation = new EavValidation(engine);',
   "engine.compile({ a: { value: 2 }, sum: { rule: 'a + 3', validations: [{ rule: 'value > 0', message: 'positive' }] } });",
   "const node = engine.getBlackboard().get('sum');",
   "const valid = validation.validateField('sum').valid;",
-  "console.log(node?.value === 5 && valid ? 'PASS' : 'FAIL');",
+  "console.log(pkg.name === '@aliifsoftware/eav-core' && hasChangelog && node?.value === 5 && valid ? 'PASS' : 'FAIL');",
 ].join(' ');
 
 function assertFileExists(pkgName, label, relPath, pkgDir) {
@@ -78,6 +83,12 @@ async function main() {
     if (pkg.main) assertFileExists(pkg.name, 'main', pkg.main, pkgDir);
     if (pkg.module) assertFileExists(pkg.name, 'module', pkg.module, pkgDir);
     if (pkg.types) assertFileExists(pkg.name, 'types', pkg.types, pkgDir);
+
+    if (pkg.exports?.['./package.json'] !== './package.json') {
+      throw new Error(
+        `[verify-pack] ${pkg.name}: exports["./package.json"] must be "./package.json"`,
+      );
+    }
 
     if (pkg.exports && typeof pkg.exports === 'object') {
       for (const [subpath, target] of Object.entries(pkg.exports)) {
