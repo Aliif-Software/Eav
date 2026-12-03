@@ -1,6 +1,6 @@
 {
 	"name": "@aliifsoftware/eav-react",
-	"version": "0.1.0-rc.1",
+	"version": "0.1.0-rc.2",
 	"description": "React hooks, form context, and headless field primitives for @aliifsoftware/eav-core",
 	"sideEffects": [
 		"*.css"
@@ -75,6 +75,6 @@
 	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"publishConfig": {
 		"access": "public",
-		"tag": "beta"
+		"tag": "rc"
 	}
 }

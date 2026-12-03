@@ -10,6 +10,7 @@ import {
   EngineValue,
   ExportedEngineState,
   IBlackboard,
+  PrecisionMode,
   RemoveItemCommand,
   ValueNode,
 } from '../core/model';
@@ -30,6 +31,7 @@ interface ValidationRule {
   message: string;
   severity: 'error' | 'warning';
   ast?: ParseResult;
+  rawDependencies?: string[];
 }
 
 export interface FieldSlice {
@@ -183,6 +185,29 @@ export class EavEngineWithValidation extends EavEngine {
     const results: ValidationResult[] = [];
     for (const path of this.validationRules.keys()) {
       results.push(this.validateField(path));
+    }
+    return results;
+  }
+
+  validatePaths(paths: readonly string[]): ValidationResult[] {
+    const seen = new Set<string>();
+    const results: ValidationResult[] = [];
+    for (const path of paths) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      results.push(this.validateField(path));
+    }
+    return results;
+  }
+
+  validateSubtree(prefix: string): ValidationResult[] {
+    const dotPrefix = `${prefix}.`;
+    const bracketPrefix = `${prefix}[`;
+    const results: ValidationResult[] = [];
+    for (const path of this.validationRules.keys()) {
+      if (path === prefix || path.startsWith(dotPrefix) || path.startsWith(bracketPrefix)) {
+        results.push(this.validateField(path));
+      }
     }
     return results;
   }
@@ -389,12 +414,22 @@ export class EavEngineWithValidation extends EavEngine {
 
     const rules: ValidationRule[] = field.validations.map((v) => {
       const isNamedValidator = this.customValidators.has(v.rule.trim());
+      if (isNamedValidator) {
+        return {
+          path,
+          rule: v.rule,
+          message: v.message,
+          severity: v.severity ?? 'error',
+        };
+      }
+      const ast = this.parser.parse(v.rule);
       return {
         path,
         rule: v.rule,
         message: v.message,
         severity: v.severity ?? 'error',
-        ...(isNamedValidator ? {} : { ast: this.parser.parse(v.rule) }),
+        ast,
+        ...(ast.ok ? { rawDependencies: extractDependencies(ast.node) } : {}),
       };
     });
     this.validationRules.set(path, rules);
@@ -439,7 +474,7 @@ export class EavEngineWithValidation extends EavEngine {
       return false;
     }
 
-    const rawDeps = extractDependencies(parseResult.node);
+    const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
     const context: Record<string, ValueNode> = this.buildScopedEvaluationContext(
       rule.path,
       rawDeps.includes(rule.path) ? rawDeps : [...rawDeps, rule.path],
@@ -461,12 +496,25 @@ export class EavEngineWithValidation extends EavEngine {
       }
     }
 
-    const result = this.evaluator.evaluate(parseResult.node, context);
+    const selectedEvaluator = this.resolveValidationEvaluator(rule.path, rawDeps);
+    const result = selectedEvaluator.evaluate(parseResult.node, context);
     if (!result.ok) {
       return false;
     }
 
     return Boolean(result.value);
+  }
+
+  private resolveValidationEvaluator(path: string, rawDeps: readonly string[]) {
+    if (!this.decimalEvaluator) return this.evaluator;
+    if (this.compiledFields.get(path)?.field.precision === PrecisionMode.Decimal) {
+      return this.decimalEvaluator;
+    }
+    const deps = this.canonicalizeDependencies(path, [...rawDeps]);
+    const usesDecimal = deps.some(
+      (dep) => this.compiledFields.get(dep)?.field.precision === PrecisionMode.Decimal,
+    );
+    return usesDecimal ? this.decimalEvaluator : this.evaluator;
   }
 
   private runValidations(): void {

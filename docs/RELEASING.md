@@ -12,18 +12,18 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.1`, a matching `publishConfig.tag` (for example `"beta"`), and a matching git tag `v0.1.0-rc.1`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
+Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.2`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.2`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
 
 ```bash
 # Set the same prerelease version and publishConfig.tag in all three package.json files, then:
-git tag v0.1.0-rc.1
-git push origin v0.1.0-rc.1
+git tag v0.1.0-rc.2
+git push origin v0.1.0-rc.2
 ```
 
 Consumers install the preview with:
 
 ```bash
-pnpm add @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta @aliifsoftware/eav-react@beta
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc @aliifsoftware/eav-react@rc
 ```
 
 Stable versions (e.g. `0.1.0`) are published under `latest`.

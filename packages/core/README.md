@@ -17,7 +17,7 @@ Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as 
 - Deterministic schema compilation with Tarjan cycle detection and injectable runtime sources (`clock`, `timeZone`, `idGenerator`)
 - AST expression parser and evaluator (arithmetic, comparisons, logical, ternary, and custom functions without `eval`)
 - Incremental reverse-edge DAG recomputation, indexed `Omit` and `Reset` visibility policies, scoped dependency evaluation, and two-tier transaction savepoints for O(|affected|) updates
-- Transactional `dispatch`, nested `batch` with savepoints, and `execute` commands with atomic rollback on error and no-op suppression
+- Transactional `dispatch`, nested `batch` with savepoints, `execute`, and non-emitting `preview` commands with atomic rollback on error, incremental `visibilityChanges`, and no-op suppression
 - Core-owned transactional collection row identity (`getCollectionRows`, `getCollectionRowKey`, `resolveCollectionPath`, `removeItemByKey`) preserved across rollback, undo, redo, and `importState`
 - Wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
 - Structured evaluation diagnostics (`EvalError.path`, `dependencyPath`, `phase`, `rowKey`, `dependencyChain`) and zero-overhead opt-in `EngineOptions.onTrace` profiling hook
@@ -65,9 +65,9 @@ history.undo(); // restores n to 21 and out to 42
 
 ## Determinism and Static Purity Linting
 
-Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers.
+Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 
-- `TODAY()` formats the configured `clock` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions) and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
+- `TODAY()` reads the configured clock whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions), formats `YYYY-MM-DD` in the configured `timeZone`, and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine does not alter scheduling, dependency tracking, or caching based on `pure`.
 - Run `lintSchema(schema, { registry })` during CI or authoring to flag calls to `TODAY()` or custom `pure: false` functions (`SchemaLintCode.ImpureFunctionCall`).
 

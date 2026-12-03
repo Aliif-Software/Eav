@@ -22,6 +22,7 @@ describe('core model contracts', () => {
       changes: { Price: 10 },
       errors: { Tax: { code, message: 'invalid tax' } },
       deletedPaths: [],
+      visibilityChanges: {},
     };
 
     expect(Object.keys(cs.changes)).toContain('Price');

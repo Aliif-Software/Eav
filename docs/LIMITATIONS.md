@@ -1,6 +1,6 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.1` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.2` packages.
 
 ## Expression Language
 
@@ -9,7 +9,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
 - **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
-- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
+- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality (`==`, `!=`) works with `null` against any value, and logical `&&` and `||` short-circuit lazily.
 - **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
 - **Clock-Dependent `TODAY()`:** `TODAY()` defaults to `TimeZone.Utc` (`UTC`) and reads the configured `EngineOptions.clock` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock ticks or midnight rollovers. Callers that need reactive date updates should bind an explicit date input field such as `effectiveDate`. Use `lintSchema()` to detect `TODAY()` or custom `pure: false` function calls during schema review.
 

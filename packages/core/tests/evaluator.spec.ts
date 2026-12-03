@@ -882,4 +882,73 @@ describe('Evaluator', () => {
       if (!result.ok) expect(result.error.code).toBe(ErrorCode.EvalTypeMismatch);
     });
   });
+
+  describe('null equality and logical short-circuiting', () => {
+    const evaluateExpression = (expression: string, context: Record<string, ValueNode> = {}) => {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, context);
+    };
+
+    it('supports == and != with null across scalar and array values', () => {
+      const arrContext = { arr: { kind: 'value', value: [1] } } as Record<string, ValueNode>;
+      expect(evaluateExpression('null == null')).toEqual({ ok: true, value: true });
+      expect(evaluateExpression('null != null')).toEqual({ ok: true, value: false });
+      expect(evaluateExpression("null == 'x'")).toEqual({ ok: true, value: false });
+      expect(evaluateExpression("'x' == null")).toEqual({ ok: true, value: false });
+      expect(evaluateExpression("'x' != null")).toEqual({ ok: true, value: true });
+      expect(evaluateExpression('null != 0')).toEqual({ ok: true, value: true });
+      expect(evaluateExpression('null == 0')).toEqual({ ok: true, value: false });
+      expect(evaluateExpression('null == false')).toEqual({ ok: true, value: false });
+      expect(evaluateExpression('null != false')).toEqual({ ok: true, value: true });
+      expect(evaluateExpression('null == arr', arrContext)).toEqual({ ok: true, value: false });
+      expect(evaluateExpression('null != arr', arrContext)).toEqual({ ok: true, value: true });
+    });
+
+    it('still rejects mismatched non-null equality and inequality comparisons', () => {
+      for (const expr of ["'100' == 100", 'true == 1', "'100' != 100", 'true != 1']) {
+        const result = evaluateExpression(expr);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.code).toBe(ErrorCode.EvalTypeMismatch);
+        }
+      }
+    });
+
+    it('short-circuits && and || before evaluating the right-hand operand', () => {
+      const nullX = { x: { kind: 'value', value: null } } as Record<string, ValueNode>;
+      const validX = { x: { kind: 'value', value: 1995 } } as Record<string, ValueNode>;
+      const highX = { x: { kind: 'value', value: 2020 } } as Record<string, ValueNode>;
+
+      expect(evaluateExpression('!IS_NULL(x) && x < 2000', nullX)).toEqual({
+        ok: true,
+        value: false,
+      });
+      expect(evaluateExpression('!IS_NULL(x) && x < 2000', validX)).toEqual({
+        ok: true,
+        value: true,
+      });
+      expect(evaluateExpression('!IS_NULL(x) && x < 2000', highX)).toEqual({
+        ok: true,
+        value: false,
+      });
+
+      expect(evaluateExpression('IS_NULL(x) || x >= 10', nullX)).toEqual({
+        ok: true,
+        value: true,
+      });
+      expect(evaluateExpression('false && (1 / 0 == 1)')).toEqual({ ok: true, value: false });
+      expect(evaluateExpression('true || (1 / 0 == 1)')).toEqual({ ok: true, value: true });
+    });
+
+    it('still rejects non-boolean operands in && and ||', () => {
+      for (const expr of ['null && true', 'true && null', 'null || false', 'false || null']) {
+        const result = evaluateExpression(expr);
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.code).toBe(ErrorCode.EvalTypeMismatch);
+        }
+      }
+    });
+  });
 });

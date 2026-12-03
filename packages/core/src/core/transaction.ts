@@ -3,6 +3,7 @@ import {
   ErrorCode,
   ResetMode,
   ResetScope,
+  TransactionConstant,
   type ResetMode as ResetModeType,
 } from '../constants';
 import { EavProtocolError } from './errors';
@@ -18,8 +19,10 @@ import {
 
 export interface ITransactionCoordinator {
   begin(): void;
+  beginPreview(): void;
   beginNested(): void;
   commit(): ChangeSet;
+  buildPreviewChangeSet(): ChangeSet;
   rollback(): void;
   isActive(): boolean;
   getDepth(): number;
@@ -165,6 +168,23 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     this.beginNested();
   }
 
+  /** Starts an isolated dry-run frame without consuming the engine ID generator. */
+  beginPreview(): void {
+    if (this.isActive()) {
+      throw new EavProtocolError(ErrorCode.TransactionAlreadyActive, 'Transaction already active');
+    }
+    this.frame = {
+      pendingChanges: new Map(),
+      deletedPaths: new Set(),
+      resetPaths: new Set(),
+      structuralPaths: new Set(),
+      transactionId: TransactionConstant.PreviewId,
+      startTime: this.clock(),
+    };
+    this.savepoints.push(snapshotFrame(this.frame));
+    this.txDepth = 1;
+  }
+
   /** Starts a nested frame; only the outermost caller should use begin(). */
   beginNested(): void {
     if (this.txDepth === 0) {
@@ -191,6 +211,20 @@ export class TransactionCoordinator implements ITransactionCoordinator {
     this.txDepth -= 1;
     if (this.txDepth > 0) return this.emptyChangeSet(frame);
 
+    const changeSet = this.buildChangeSetFromFrame(frame, true);
+    this.resetFrame();
+    return changeSet;
+  }
+
+  /** Computes the ChangeSet for the active frame without mutating the blackboard. */
+  buildPreviewChangeSet(): ChangeSet {
+    if (this.txDepth === 0) {
+      throw new EavProtocolError(ErrorCode.NoActiveTransaction, 'No active transaction');
+    }
+    return this.buildChangeSetFromFrame(this.requireFrame(), false);
+  }
+
+  private buildChangeSetFromFrame(frame: FrameState, applyToBlackboard: boolean): ChangeSet {
     const changes: Record<string, EngineValue> = {};
     const errors: Record<string, EvalError> = {};
     for (const [path, node] of frame.pendingChanges) {
@@ -198,21 +232,24 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       if (!frame.structuralPaths.has(path) && nodeEquals(existing, node)) {
         continue;
       }
-      this.blackboard.set(path, node);
-      if (node.kind === 'value') changes[path] = node.value;
+      if (applyToBlackboard) {
+        this.blackboard.set(path, node);
+      }
+      if (node.kind === 'value') changes[path] = cloneValue(node.value);
       else errors[path] = cloneEvalError(node.error);
     }
-    for (const path of frame.deletedPaths) this.blackboard.delete(path);
+    if (applyToBlackboard) {
+      for (const path of frame.deletedPaths) this.blackboard.delete(path);
+    }
 
-    const changeSet: ChangeSet = {
+    return {
       transactionId: frame.transactionId,
       timestamp: frame.startTime,
       changes,
       errors,
       deletedPaths: Array.from(frame.deletedPaths),
+      visibilityChanges: {},
     };
-    this.resetFrame();
-    return changeSet;
   }
 
   rollback(): void {
@@ -322,6 +359,7 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       changes: {},
       errors: {},
       deletedPaths: [],
+      visibilityChanges: {},
     };
   }
 

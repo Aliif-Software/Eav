@@ -26,6 +26,7 @@ export interface IEavEngine {
   dispatch(command: ActionCommand): ChangeSet;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
   execute(commands: ActionCommand[]): ChangeSet;
+  preview(commands: ActionCommand[]): ChangeSet;
   subscribe(listener: (cs: ChangeSet) => void): () => void;
   subscribeToCompiles(listener: () => void): () => void;
   destroy(): void;

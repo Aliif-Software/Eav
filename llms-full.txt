@@ -53,7 +53,7 @@ Custom functions must be registered before calling `compile()`.
 
 - `EavEngine` accepts `EngineOptions` (`clock`, `timeZone`, `idGenerator`, `onTrace`) as the third constructor parameter.
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
-- Two engines compiled with the same schema and driven by the same command sequence, fixed `clock`, `timeZone`, and `idGenerator` produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots.
+- Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine trusts the declaration and does not change runtime scheduling, dependency tracking, or caching based on `pure`.
 - Call `lintSchema(schema, { registry })` to detect calls to `TODAY()` or custom `pure: false` functions across rules, visibility expressions, validations, and nested collections (`SchemaLintCode.ImpureFunctionCall`).
@@ -263,7 +263,13 @@ an entry here, update this table first.
 
 - Numeric operators (`+ - * /`, unary `-`) and ordered comparisons (`< <= > >=`) return
   `EVAL_NULL_OPERAND` when either operand is `null`. Other non numbers return `EVAL_TYPE_MISMATCH`.
-- Equality (`==`, `!=`) works with `null`.
+- Equality (`==`, `!=`) works with `null` against any value (`null == null` is `true`, `null == x`
+  for non-null `x` is `false`). Non-null cross-type comparisons return `EVAL_TYPE_MISMATCH`.
+- Logical `&&` and `||` short-circuit lazily. Both evaluate the left operand first and require a
+  boolean (`EVAL_TYPE_MISMATCH` otherwise). `&&` returns `false` immediately when the left operand
+  is `false`, and `||` returns `true` immediately when the left operand is `true`. Otherwise they
+  evaluate the right operand and require a boolean. Static dependency extraction visits both
+  operands so dependency tracking stays complete.
 - Empty number inputs commit `null`, not `''`.
 - `COALESCE(...)` and `IF(...)` are lazy. `IS_NULL(x)` may be eager.
 - `SUM` and `AVG` skip `null` operands. When no non-null operands remain, `SUM` returns `0` and
@@ -379,15 +385,20 @@ interface FieldVisibilityRule {
 - `EavEngine` pre-indexes fields configured with `HiddenValueBehavior.Omit` and
   `HiddenValueBehavior.Reset` during `compile()` and keeps both indexes updated on `PatchMetadata`,
   `AppendItem`, and `RemoveItem`. Neither visibility masking nor hidden resets scan
-  `Object.entries(schema)`. `Omit` visibility checks are evaluated only for indexed `Omit` paths
-  and memoized within the active recomputation pass, invalidating only when a visibility dependency
-  changes.
+  `Object.entries(schema)`. Committed visibility for visibility-bearing fields is cached in
+  `visibilityCache` (initialized on `compile()` and updated on commit only for affected visibility
+  paths). During a transaction, live visibility checks share a per-transaction `txVisibilityCache`
+  that invalidates only affected dependents when staged values change.
+- Each committed or previewed `ChangeSet` reports incremental `visibilityChanges: Record<string, boolean>`
+  for paths whose visibility flipped relative to their pre-transaction baseline. Non-empty
+  `visibilityChanges` triggers subscriber emission even when stored values do not change (such as a
+  `HiddenValueBehavior.Preserve` visibility toggle).
 - Visibility evaluation stays non-throwing and returns `false` on evaluation errors. When the
   opt-in `onTrace` hook is enabled, visibility errors are surfaced in the trace event.
 - `resolveVisibilityEvaluator()` selects `decimalEvaluator` when the visibility field or any
   dependency of its rule has `precision: DECIMAL`. This keeps Nisab style boundaries exact.
-- Reset policies check current visibility for indexed `Reset` paths and recompute dependents until
-  no further reset is needed.
+- Reset policies check current visibility only for affected or staged `Reset` paths and recompute
+  dependents until no further reset is needed.
 
 ### 4.6 Validation and submit
 
@@ -396,7 +407,10 @@ interface FieldVisibilityRule {
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
 - `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
-- `validateAll()` stays synchronous and returns `ValidationResult[]`.
+- `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
+  `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
+  rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
+  when the field or its dependencies use `PrecisionMode.Decimal`.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
@@ -465,9 +479,11 @@ interface FieldVisibilityRule {
   `timeZone?: string` (default `TimeZone.Utc`, `'UTC'`), and `idGenerator?: () => string`.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
-- Two engines with identical schema, initial state, command sequence, fixed `clock`, `timeZone`,
-  and `idGenerator` produce deeply identical `ChangeSet` values (including `transactionId` and
-  `timestamp`) and `exportState()` snapshots.
+- Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and
+  `idGenerator`, and custom functions that return identical outputs for identical inputs, two
+  engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`)
+  and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external
+  state read by custom `pure: false` functions.
 
 ### 4.12 Two-tier transaction savepoints
 
@@ -484,6 +500,14 @@ interface FieldVisibilityRule {
   without overwriting the outer frame's pre-outer value baselines. Inner rollbacks restore only the
   inner frame, and an outer failure still rolls back value and structural changes committed by inner
   frames.
+- `EavEngine.preview(commands)` runs commands inside an isolated transaction frame (including plugin
+  `deriveCommands`, dependent recomputation, hidden resets, and `visibilityChanges`), builds the
+  resulting `ChangeSet` without writing to `blackboard`, and rolls back the frame completely in
+  `finally`. `preview()` does not consume `idGenerator`, leak `rowKeySeq`, mutate `visibilityCache`,
+  emit to subscribers or `EngineHistory`, invoke plugin `afterTransaction`, emit `onTrace`, or
+  cancel in-flight async validations. Calling `preview()` during `emit()` throws
+  `REENTRANT_TRANSACTION`, and calling it inside an active transaction throws
+  `EAV_TRANSACTION_ALREADY_ACTIVE`.
 
 ### 4.13 Structured evaluation diagnostics and trace hook
 
@@ -512,14 +536,14 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EVAL_NUMERIC_OVERFLOW` | Any evaluated node produces `NaN` or `Infinity`. |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH`. |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` loop exceeds 10 passes. |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `undo()`, or `redo()` is called during `emit()`, or re-entrant `dispatch()` exceeds `maxReentrantQueueDepth`. |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | `undo()` or `redo()` encounters a snapshot whose version differs from `engine.getSchemaVersion()`. |
 | `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` is called while a `batch()` transaction is open. |
 | `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` is called while a `batch()` transaction is open. |
 | `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` is called while a `batch()` transaction is open. |
 | `EAV_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
-| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()` is called while a transaction is active. |
+| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` is called while a transaction is active. |
 | `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
 | `EAV_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |
 | `EAV_REGISTRY_FROZEN` | A function is registered after `compile()` froze the function registry. |
@@ -572,6 +596,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   dispatch(command: ActionCommand): ChangeSet
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet
   execute(commands: ActionCommand[]): ChangeSet
+  preview(commands: ActionCommand[]): ChangeSet
   subscribe(listener: (cs: ChangeSet) => void): () => void
   registerPlugin(plugin: EavPlugin): void
   destroy(): void
@@ -613,9 +638,10 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
-- `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Two engines with identical schema, command sequence, fixed `clock`, `timeZone`, and `idGenerator` produce deeply identical `ChangeSet` values and `exportState()` snapshots.
+- `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
+- `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
 
 ### `EavEngineWithValidation`
 
@@ -628,6 +654,8 @@ class EavEngineWithValidation extends EavEngine {
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
   validateAll(): ValidationResult[]
+  validatePaths(paths: readonly string[]): ValidationResult[]
+  validateSubtree(prefix: string): ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
   getValidationResults(): ValidationResult[]
@@ -796,6 +824,7 @@ interface ChangeSet {
   changes: Record<string, EngineValue>;
   errors: Record<string, EvalError>;
   deletedPaths: string[];
+  visibilityChanges: Record<string, boolean>;
 }
 
 interface EvaluationTraceEvent {
@@ -876,7 +905,7 @@ interface EavPlugin {
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
-Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Equality works with `null`. Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Expression nesting deeper than `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
+Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Equality (`==`, `!=`) works with `null` against any value while rejecting non-null cross-type comparisons with `EVAL_TYPE_MISMATCH`. Logical `&&` and `||` short-circuit lazily after verifying the left operand is a boolean (`false && rhs` returns `false` and `true || rhs` returns `true` without evaluating `rhs`; dependency tracking still includes both sides). Any node producing `NaN` or `Infinity` fails with `EVAL_NUMERIC_OVERFLOW`. Expression nesting deeper than `MAX_EXPRESSION_DEPTH` fails with `PARSE_MAX_DEPTH_EXCEEDED`.
 
 Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
 
@@ -1045,14 +1074,14 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `EVAL_NUMERIC_OVERFLOW` | A node produced `NaN` or `Infinity` |
 | `PARSE_MAX_DEPTH_EXCEEDED` | Expression nesting exceeds `MAX_EXPRESSION_DEPTH` |
 | `MAX_DERIVATION_PASSES_EXCEEDED` | Plugin `deriveCommands` exceeded 10 passes |
-| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
+| `REENTRANT_TRANSACTION` | `batch()`, `execute()`, `preview()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` was called during `emit()`, or re-entrant `dispatch()` exceeded `maxReentrantQueueDepth` |
 | `HISTORY_SCHEMA_VERSION_MISMATCH` | Undo or redo encountered a snapshot with a different schema version |
 | `EAV_UNDO_INSIDE_BATCH` | `EngineHistory.undo()` was called while a `batch()` transaction was open |
 | `EAV_REDO_INSIDE_BATCH` | `EngineHistory.redo()` was called while a `batch()` transaction was open |
 | `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` was called while a `batch()` transaction was open |
 | `EAV_ENGINE_NOT_COMPILED` | Engine or history operation was called before `compile()` |
 | `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` received an unsupported snapshot version |
-| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()` was called while a transaction was active |
+| `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` was called while a transaction was active |
 | `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation was called without an active transaction |
 | `EAV_READONLY_BLACKBOARD` | Attempted direct `set()` or `delete()` on the read-only public blackboard view |
 | `EAV_REGISTRY_FROZEN` | Attempted to register a function after `compile()` froze the registry |
@@ -1066,7 +1095,7 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.1` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.2` packages.
 
 ## Expression Language
 
@@ -1075,7 +1104,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
 - **Expression Depth:** Nesting deeper than `MAX_EXPRESSION_DEPTH` (100 by default) fails with `PARSE_MAX_DEPTH_EXCEEDED`. Raise `ParserOptions.maxDepth` only for trusted schemas.
-- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality works with `null`.
+- **Null Operands:** Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null`. Use `COALESCE` for fallbacks. Equality (`==`, `!=`) works with `null` against any value, and logical `&&` and `||` short-circuit lazily.
 - **Mixed Precision Scope:** Compatibility is checked for numeric binary operations whose operands resolve to fields with explicit `precision`. Direct identifiers and collection local identifiers are resolved. Chained expressions such as `(a + b) + c` check each binary node against its own operands; a computed intermediate has no precision of its own, so the outer check is skipped.
 - **Clock-Dependent `TODAY()`:** `TODAY()` defaults to `TimeZone.Utc` (`UTC`) and reads the configured `EngineOptions.clock` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock ticks or midnight rollovers. Callers that need reactive date updates should bind an explicit date input field such as `effectiveDate`. Use `lintSchema()` to detect `TODAY()` or custom `pure: false` function calls during schema review.
 
@@ -1126,18 +1155,18 @@ During `0.x` development, use patch increments for bug fixes and minor increment
 
 ## Preview Releases
 
-Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.1`, a matching `publishConfig.tag` (for example `"beta"`), and a matching git tag `v0.1.0-rc.1`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
+Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.2`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.2`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
 
 ```bash
 # Set the same prerelease version and publishConfig.tag in all three package.json files, then:
-git tag v0.1.0-rc.1
-git push origin v0.1.0-rc.1
+git tag v0.1.0-rc.2
+git push origin v0.1.0-rc.2
 ```
 
 Consumers install the preview with:
 
 ```bash
-pnpm add @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta @aliifsoftware/eav-react@beta
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc @aliifsoftware/eav-react@rc
 ```
 
 Stable versions (e.g. `0.1.0`) are published under `latest`.
@@ -1190,6 +1219,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.0-rc.2] - 2026-12-03
+
+### Added
+
+- Incremental `visibilityChanges: Record<string, boolean>` on `ChangeSet` backed by a committed `visibilityCache` and per-transaction `txVisibilityCache` in `@aliifsoftware/eav-core`, evaluating only affected visibility rules in `O(|affected|)` time and notifying subscribers when `HiddenValueBehavior.Preserve` fields toggle visibility without changing stored values.
+- Transactional dry-run `EavEngine.preview(commands)` (on `IEavEngine` and `EavEngine`) plus `TransactionConstant.PreviewId`, returning the full projected `ChangeSet` (including `deriveCommands`, `HiddenValueBehavior.Reset` cascades, structural collection commands, and `visibilityChanges`) and rolling back without side effects.
+- Scoped validation helpers `validatePaths(paths)` and `validateSubtree(prefix)` on `EavEngineWithValidation`.
+
+### Changed
+
+- Logical `&&` and `||` now short-circuit lazily in `Evaluator` while preserving strict boolean type checks and full static dependency tracking on both operands.
+- `EavEngine.applyHiddenResets()` now checks only affected or staged `HiddenValueBehavior.Reset` candidates instead of scanning all reset paths on every transaction.
+- `EavEngineWithValidation` now caches parsed validation rule dependencies at compile time and selects `decimalEvaluator` when validating fields or dependencies with `PrecisionMode.Decimal`.
+- `AsyncValidationService.invalidateForChangeSet()` cancels pending async checks when a field transitions to hidden in `ChangeSet.visibilityChanges`, and `@aliifsoftware/eav-react` treats non-empty `visibilityChanges` as a store update.
+
+### Fixed
+
+- Fixed `==` and `!=` with `null` in `Evaluator` so comparing `null` against any value returns `true` or `false` as documented instead of failing with `ErrorCode.EvalTypeMismatch`, while keeping non-null cross-type comparisons strict.
 
 ## [0.1.0-rc.1] - 2026-12-02
 

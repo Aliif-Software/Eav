@@ -164,3 +164,7 @@ export const RoundingMode = {
   Ceil: 'ceil',
 } as const;
 export type RoundingMode = (typeof RoundingMode)[keyof typeof RoundingMode];
+
+export const TransactionConstant = {
+  PreviewId: 'preview',
+} as const;

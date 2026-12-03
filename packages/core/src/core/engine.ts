@@ -146,6 +146,7 @@ interface TransactionFrameSavepoint {
   structuralUndoOps: StructuralUndoOp[];
   collectionRowBaseline: Map<string, Map<string, number | undefined>>;
   initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
+  affectedVisibilityPaths: Set<string>;
 }
 
 export class EavEngine implements IEavEngine, IExecutionEngine {
@@ -171,7 +172,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
   protected omitVisibilityPaths = new Set<string>();
   protected resetVisibilityPaths = new Set<string>();
   protected wildcardConcretePaths = new Map<string, Set<string>>();
-  private omitVisibilityCache: Map<string, boolean> | null = null;
+  private visibilityCache = new Map<string, boolean>();
+  private txVisibilityCache: Map<string, boolean> | null = null;
   private readonly frameSavepoints: TransactionFrameSavepoint[] = [];
   private emitting = false;
   private collectionRows = new Map<string, Map<string, number>>();
@@ -308,6 +310,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.compiled = true;
     this.reconcileAllCollectionRowKeys();
     this.applyCompileHiddenResets();
+    this.initializeVisibilityCache();
 
     for (const plugin of this.plugins) {
       if (this.readonlyView && plugin.onCompile) {
@@ -370,6 +373,53 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     });
   }
 
+  preview(commands: ActionCommand[]): ChangeSet {
+    this.assertNotEmitting('preview');
+    this.assertCompiled();
+    if (this.transactionCoordinator.isActive()) {
+      throw new EavProtocolError(
+        ErrorCode.TransactionAlreadyActive,
+        'Cannot call preview() while inside an active transaction.',
+      );
+    }
+
+    const frame: TransactionFrameSavepoint = {
+      pendingContextUndo: new Map(),
+      pendingDeletedUndo: new Map(),
+      structuralUndoOps: [],
+      collectionRowBaseline: new Map(),
+      initialCollectionRowsBackup: null,
+      affectedVisibilityPaths: new Set(),
+    };
+    const savedRowKeySeq = this.rowKeySeq;
+    this.frameSavepoints.push(frame);
+    this.transactionCoordinator.beginPreview();
+    this.pendingContext = {};
+    this.pendingDeletedPaths.clear();
+    this.txVisibilityCache = new Map();
+
+    try {
+      for (const command of commands) {
+        this.applyWithDerivations(command);
+      }
+      this.applyHiddenResets();
+      const changeSet = this.transactionCoordinator.buildPreviewChangeSet();
+      changeSet.visibilityChanges = this.computeVisibilityChanges(
+        frame.affectedVisibilityPaths,
+        this.transactionCoordinator.getDeletedPaths(),
+        false,
+      );
+      return changeSet;
+    } finally {
+      if (this.transactionCoordinator.isActive()) {
+        this.transactionCoordinator.rollback();
+      }
+      this.frameSavepoints.pop();
+      this.rollbackFrameSavepoint(frame, true);
+      this.rowKeySeq = savedRowKeySeq;
+    }
+  }
+
   private runTransaction(work: () => void): ChangeSet {
     const isOutermost = !this.transactionCoordinator.isActive();
     const frame: TransactionFrameSavepoint = {
@@ -378,6 +428,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       structuralUndoOps: [],
       collectionRowBaseline: new Map(),
       initialCollectionRowsBackup: null,
+      affectedVisibilityPaths: new Set(),
     };
     this.frameSavepoints.push(frame);
 
@@ -385,7 +436,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.transactionCoordinator.begin();
       this.pendingContext = {};
       this.pendingDeletedPaths.clear();
-      this.omitVisibilityCache = new Map();
+      this.txVisibilityCache = new Map();
       if (this.onTraceFn !== undefined) {
         this.activeTrace = {
           startMs: performance.now(),
@@ -440,13 +491,21 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
           ) {
             parent.initialCollectionRowsBackup = frame.initialCollectionRowsBackup;
           }
+          for (const path of frame.affectedVisibilityPaths) {
+            parent.affectedVisibilityPaths.add(path);
+          }
         }
         return changeSet;
       }
 
       this.pendingContext = {};
       this.pendingDeletedPaths.clear();
-      this.omitVisibilityCache = null;
+      changeSet.visibilityChanges = this.computeVisibilityChanges(
+        frame.affectedVisibilityPaths,
+        new Set(changeSet.deletedPaths),
+        true,
+      );
+      this.txVisibilityCache = null;
       const completedTrace = this.activeTrace;
       this.activeTrace = null;
       const collectionRowsChanged =
@@ -457,6 +516,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
         Object.keys(changeSet.errors).length > 0 ||
+        Object.keys(changeSet.visibilityChanges).length > 0 ||
         collectionRowsChanged;
       if (completedTrace !== null && this.onTraceFn !== undefined) {
         const traceEvent: EvaluationTraceEvent = {
@@ -514,9 +574,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (isOutermost) {
       this.pendingContext = {};
       this.pendingDeletedPaths.clear();
-      this.omitVisibilityCache = null;
+      this.txVisibilityCache = null;
     } else {
-      this.omitVisibilityCache?.clear();
+      this.txVisibilityCache?.clear();
     }
   }
 
@@ -653,7 +713,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     this.pendingContext[path] = node;
     this.pendingDeletedPaths.delete(path);
-    this.invalidateOmitCacheFor(path);
+    this.invalidateTxVisibilityCacheFor(path);
   }
 
   protected stagePendingDeletion(path: string): void {
@@ -669,17 +729,21 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     }
     delete this.pendingContext[path];
     this.pendingDeletedPaths.add(path);
-    this.invalidateOmitCacheFor(path);
+    this.invalidateTxVisibilityCacheFor(path);
   }
 
-  private invalidateOmitCacheFor(changedPath: string): void {
-    if (!this.omitVisibilityCache || this.omitVisibilityCache.size === 0) return;
-    this.omitVisibilityCache.delete(changedPath);
-    if (this.omitVisibilityPaths.size === 0) return;
+  private markAffectedVisibility(path: string): void {
+    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
+    if (frame) {
+      frame.affectedVisibilityPaths.add(path);
+    }
+  }
+
+  private invalidateTxVisibilityCacheFor(changedPath: string): void {
+    if (!this.txVisibilityCache || this.txVisibilityCache.size === 0) return;
+    this.txVisibilityCache.delete(changedPath);
     for (const dependent of this.dependencyGraph.getDependents(changedPath)) {
-      if (this.omitVisibilityPaths.has(dependent)) {
-        this.omitVisibilityCache.delete(dependent);
-      }
+      this.txVisibilityCache.delete(dependent);
     }
   }
 
@@ -766,7 +830,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.omitVisibilityPaths.clear();
     this.resetVisibilityPaths.clear();
     this.wildcardConcretePaths.clear();
-    this.omitVisibilityCache = null;
+    this.visibilityCache.clear();
+    this.txVisibilityCache = null;
     this.frameSavepoints.length = 0;
     this.collectionRows.clear();
     this.collectionMaxIndex.clear();
@@ -877,15 +942,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     this.compiledFields.delete(path);
     this.updateVisibilityIndexes(path, undefined);
     this.compileField(path, field, false);
-    this.omitVisibilityCache?.clear();
+    this.txVisibilityCache?.clear();
     if (field.rule && this.compiledFields.get(path)?.ruleAST?.ok) {
       this.recomputeField(path);
     }
   }
 
   protected initializeComputedValues(): void {
-    const previousCache = this.omitVisibilityCache;
-    this.omitVisibilityCache = new Map();
+    const previousCache = this.txVisibilityCache;
+    this.txVisibilityCache = new Map();
     try {
       const paths = Array.from(this.compiledFields.values())
         .filter((f) => f.ruleAST?.ok)
@@ -896,7 +961,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         }
       }
     } finally {
-      this.omitVisibilityCache = previousCache;
+      this.txVisibilityCache = previousCache;
     }
   }
 
@@ -934,6 +999,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
       this.stagePendingValue(command.path, { kind: 'value', value: cloneValue(command.payload) });
       this.transactionCoordinator.applyCommand(command);
+      if (this.resetVisibilityPaths.has(command.path)) {
+        this.markAffectedVisibility(command.path);
+      }
       this.recomputeDependents(command.path);
       return;
     } else if (command.type === CommandType.PatchMetadata) {
@@ -941,6 +1009,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         this.activeTrace.triggeredPaths.add(command.path);
       }
       this.ensureStructuralBackup();
+      this.markAffectedVisibility(command.path);
       const existingField = this.schema[command.path] || {};
       const newField: EavField = { ...existingField, ...command.payload };
       this.schema[command.path] = newField;
@@ -988,6 +1057,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
       this.transactionCoordinator.applyCommand(command);
       this.stagePendingDeletion(command.path);
+      if (this.compiledFields.get(command.path)?.visibilityAST?.ok) {
+        this.markAffectedVisibility(command.path);
+      }
       this.recomputeDependents(command.path);
       return;
     } else if (command.type === CommandType.Reset) {
@@ -995,6 +1067,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       for (const path of this.syncPendingTransactionState()) {
         if (this.activeTrace !== null) {
           this.activeTrace.triggeredPaths.add(path);
+        }
+        if (this.resetVisibilityPaths.has(path)) {
+          this.markAffectedVisibility(path);
         }
         this.recomputeDependents(path);
       }
@@ -1038,7 +1113,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
     }
     for (const path of plan) {
-      if (this.compiledFields.get(path)?.ruleAST?.ok) {
+      const compiled = this.compiledFields.get(path);
+      if (compiled?.visibilityAST?.ok) {
+        this.markAffectedVisibility(path);
+      }
+      if (compiled?.ruleAST?.ok) {
         this.recomputeField(path);
       }
     }
@@ -1076,8 +1155,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return this.pendingContext[path] ?? this.blackboard.get(path);
   }
 
-  private evaluateOmitFieldVisible(path: string): boolean {
-    const cached = this.omitVisibilityCache?.get(path);
+  private evaluateFieldVisibilityLive(path: string): boolean {
+    const cached = this.txVisibilityCache?.get(path);
     if (cached !== undefined) return cached;
 
     const field = this.schema[path];
@@ -1107,7 +1186,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.resolveVisibilityEvaluator,
       onVisibilityError,
     );
-    this.omitVisibilityCache?.set(path, visible);
+    this.txVisibilityCache?.set(path, visible);
     return visible;
   }
 
@@ -1117,7 +1196,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!useEffectiveValues || !this.omitVisibilityPaths.has(path)) {
       return raw;
     }
-    return this.evaluateOmitFieldVisible(path) ? raw : { kind: 'value', value: null };
+    const visible = this.transactionCoordinator.isActive()
+      ? this.evaluateFieldVisibilityLive(path)
+      : (this.visibilityCache.get(path) ?? this.evaluateFieldVisibilityLive(path));
+    return visible ? raw : { kind: 'value', value: null };
   }
 
   protected buildScopedEvaluationContext(
@@ -1201,7 +1283,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     const omitted = new Set<string>();
     for (const omitPath of this.omitVisibilityPaths) {
       if (this.readRawNode(omitPath) === undefined) continue;
-      if (!this.evaluateOmitFieldVisible(omitPath)) {
+      if (!this.evaluateFieldVisibilityLive(omitPath)) {
         omitted.add(omitPath);
       }
     }
@@ -1231,19 +1313,101 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     return masked;
   }
 
+  private initializeVisibilityCache(): void {
+    this.visibilityCache.clear();
+    const previousCache = this.txVisibilityCache;
+    this.txVisibilityCache = new Map();
+    try {
+      for (const [path, compiled] of this.compiledFields.entries()) {
+        if (!compiled.visibilityAST?.ok) continue;
+        this.visibilityCache.set(path, this.evaluateFieldVisibilityLive(path));
+      }
+    } finally {
+      this.txVisibilityCache = previousCache;
+    }
+  }
+
+  private computeVisibilityChanges(
+    affectedPaths: ReadonlySet<string>,
+    deletedPaths: ReadonlySet<string>,
+    commitToCache: boolean,
+  ): Record<string, boolean> {
+    const visibilityChanges: Record<string, boolean> = {};
+
+    if (commitToCache) {
+      for (const path of deletedPaths) {
+        if (!(path in this.schema)) {
+          this.visibilityCache.delete(path);
+        }
+      }
+    }
+
+    for (const path of affectedPaths) {
+      if (!(path in this.schema)) continue;
+      const field = this.schema[path];
+      const compiled = this.compiledFields.get(path);
+      const hasVisibilityRule = Boolean(field?.visibility?.rule && compiled?.visibilityAST?.ok);
+      const hadCachedEntry = this.visibilityCache.has(path);
+      const prevVisible = hadCachedEntry ? this.visibilityCache.get(path) : true;
+
+      if (!hasVisibilityRule) {
+        if (hadCachedEntry) {
+          if (prevVisible === false) {
+            visibilityChanges[path] = true;
+          }
+          if (commitToCache) {
+            this.visibilityCache.delete(path);
+          }
+        }
+        continue;
+      }
+
+      const nextVisible = this.evaluateFieldVisibilityLive(path);
+      if (prevVisible !== nextVisible) {
+        visibilityChanges[path] = nextVisible;
+      }
+      if (commitToCache) {
+        this.visibilityCache.set(path, nextVisible);
+      }
+    }
+
+    return visibilityChanges;
+  }
+
+  private collectResetVisibilityCandidates(
+    frame: TransactionFrameSavepoint | undefined,
+  ): Set<string> {
+    const candidates = new Set<string>();
+    if (!frame) {
+      for (const path of this.resetVisibilityPaths) candidates.add(path);
+      return candidates;
+    }
+    for (const path of frame.affectedVisibilityPaths) {
+      if (this.resetVisibilityPaths.has(path)) {
+        candidates.add(path);
+      }
+    }
+    for (const path of Object.keys(this.pendingContext)) {
+      if (this.resetVisibilityPaths.has(path)) {
+        candidates.add(path);
+      }
+    }
+    return candidates;
+  }
+
   private applyCompileHiddenResets(): void {
     if (this.resetVisibilityPaths.size === 0) return;
-    const previousCache = this.omitVisibilityCache;
-    this.omitVisibilityCache = new Map();
+    const previousCache = this.txVisibilityCache;
+    this.txVisibilityCache = new Map();
     try {
       for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
         let changed = false;
         for (const path of this.resetVisibilityPaths) {
-          if (this.isFieldVisible(path)) continue;
+          if (this.evaluateFieldVisibilityLive(path)) continue;
           const node = this.blackboard.get(path);
           if (node?.kind === 'value' && node.value !== null) {
             this.blackboard.set(path, { kind: 'value', value: null });
-            this.invalidateOmitCacheFor(path);
+            this.invalidateTxVisibilityCacheFor(path);
             this.recomputeDependents(path);
             changed = true;
           }
@@ -1251,17 +1415,19 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         if (!changed) break;
       }
     } finally {
-      this.omitVisibilityCache = previousCache;
+      this.txVisibilityCache = previousCache;
     }
   }
 
   private applyHiddenResets(): void {
     if (this.resetVisibilityPaths.size === 0) return;
+    const frame = this.frameSavepoints[this.frameSavepoints.length - 1];
     for (let pass = 0; pass < this.maxHiddenResetPasses; pass++) {
       let changed = false;
-      for (const path of this.resetVisibilityPaths) {
+      const candidates = this.collectResetVisibilityCandidates(frame);
+      for (const path of candidates) {
         if (this.pendingDeletedPaths.has(path)) continue;
-        if (this.isFieldVisible(path)) continue;
+        if (this.evaluateFieldVisibilityLive(path)) continue;
         const current = this.pendingContext[path] ?? this.blackboard.get(path);
         if (!current || current.kind !== 'value' || current.value === null) continue;
         const nullNode: ValueNode = { kind: 'value', value: null };
@@ -1284,6 +1450,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       }
     }
     for (const path of plan) {
+      if (this.compiledFields.get(path)?.visibilityAST?.ok) {
+        this.markAffectedVisibility(path);
+      }
       if (path !== changedPath) {
         this.recomputeField(path);
       }
@@ -1362,7 +1531,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       this.transactionCoordinator.stageNode(path, node);
     } else {
       this.blackboard.set(path, node);
-      this.invalidateOmitCacheFor(path);
+      this.invalidateTxVisibilityCacheFor(path);
     }
   }
 
@@ -1499,26 +1668,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
     if (!field?.visibility?.rule || !compiled?.visibilityAST?.ok) {
       return !field?.visibility?.rule;
     }
-    const onError =
-      this.activeTrace !== null
-        ? (err: EvalError): void => {
-            this.activeTrace?.visibilityErrors.push(
-              this.enrichEvalError(path, err, EvalPhase.Visibility),
-            );
-          }
-        : undefined;
-    return evaluateFieldVisibility(
-      field,
-      compiled,
-      this.evaluator,
-      this.buildScopedEvaluationContext(path, compiled.rawVisibilityDependencies ?? [], false),
-      this.resolveVisibilityEvaluator,
-      onError,
-    );
+    if (!this.transactionCoordinator.isActive()) {
+      const cached = this.visibilityCache.get(path);
+      if (cached !== undefined) return cached;
+    }
+    return this.evaluateFieldVisibilityLive(path);
   }
 
   evaluateVisibility(): Record<string, boolean> {
     this.assertCompiled();
+    const inTransaction = this.transactionCoordinator.isActive();
     const result: Record<string, boolean> = {};
     for (const [path, field] of Object.entries(this.schema)) {
       const compiled = this.compiledFields.get(path);
@@ -1526,22 +1685,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
         result[path] = !field.visibility?.rule;
         continue;
       }
-      const onError =
-        this.activeTrace !== null
-          ? (err: EvalError): void => {
-              this.activeTrace?.visibilityErrors.push(
-                this.enrichEvalError(path, err, EvalPhase.Visibility),
-              );
-            }
-          : undefined;
-      result[path] = evaluateFieldVisibility(
-        field,
-        compiled,
-        this.evaluator,
-        this.buildScopedEvaluationContext(path, compiled.rawVisibilityDependencies ?? [], false),
-        this.resolveVisibilityEvaluator,
-        onError,
-      );
+      if (!inTransaction) {
+        const cached = this.visibilityCache.get(path);
+        if (cached !== undefined) {
+          result[path] = cached;
+          continue;
+        }
+      }
+      result[path] = this.evaluateFieldVisibilityLive(path);
     }
     return result;
   }
@@ -1633,7 +1784,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       prevRowKeySeq,
       prevMaxIndex,
     });
-    this.omitVisibilityCache?.clear();
+    for (const addedPath of result.paths) {
+      if (this.compiledFields.get(addedPath)?.visibilityAST?.ok) {
+        this.markAffectedVisibility(addedPath);
+      }
+    }
+    this.txVisibilityCache?.clear();
     return result.paths;
   }
 
@@ -1707,7 +1863,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       prevMaxIndex,
       removedNestedRows,
     });
-    this.omitVisibilityCache?.clear();
+    this.txVisibilityCache?.clear();
     return removedPaths;
   }
 
@@ -1717,7 +1873,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       const hasChanges =
         Object.keys(changeSet.changes).length > 0 ||
         changeSet.deletedPaths.length > 0 ||
-        Object.keys(changeSet.errors).length > 0;
+        Object.keys(changeSet.errors).length > 0 ||
+        Object.keys(changeSet.visibilityChanges).length > 0;
       for (const plugin of Array.from(this.plugins)) {
         if (!plugin.afterTransaction || !hasChanges || !this.readonlyView) continue;
         const queueLenBefore = this.queuedCommands.length;
@@ -1780,6 +1937,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine {
       changes: {},
       errors: {},
       deletedPaths: [],
+      visibilityChanges: {},
     };
   }
 

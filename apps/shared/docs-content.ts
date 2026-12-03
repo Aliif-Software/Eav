@@ -159,16 +159,16 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Install the core',
         paragraphs: [
-          'Preview releases are published under the beta dist-tag. Install the engine first; the adapters depend on it.',
+          'Preview releases are published under the rc dist-tag. Install the engine first; the adapters depend on it.',
         ],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@beta
+pnpm add @aliifsoftware/eav-core@rc
 
 # npm
-npm install @aliifsoftware/eav-core@beta
+npm install @aliifsoftware/eav-core@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@beta`,
+yarn add @aliifsoftware/eav-core@rc`,
       },
       {
         title: 'Add an adapter',
@@ -286,11 +286,12 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
         title: 'Values and transactions',
         paragraphs: [
           'Mutations go through typed ActionCommand objects. dispatch() runs a single command and batch() groups commands into one atomic transaction so subscribers receive a single ChangeSet. Nested batch() calls push savepoints: if an inner batch throws and the outer batch catches it, only the inner frame rolls back, and only the outermost batch commits and emits.',
-          'SetValue suppresses no-op writes when the incoming value already matches the current value, and batches with no net state change emit nothing and record no history checkpoint. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws EavProtocolError with REENTRANT_TRANSACTION.',
+          'SetValue suppresses no-op writes when the incoming value already matches the current value, and batches with no net state change emit nothing and record no history checkpoint. Re-entrant dispatch() calls inside a subscriber are queued in bounded FIFO order and drained after the current emit completes. Calling batch(), execute(), preview(), compile(), importState(), removeItemByKey(), undo(), or redo() during emit() throws EavProtocolError with REENTRANT_TRANSACTION.',
         ],
         bullets: [
           'dispatch(command): send one ActionCommand; queues in bounded FIFO order if called during emit().',
-          'batch(fn) and execute(commands): run commands atomically with nested savepoint rollback support.',
+          'batch(fn) and execute(commands): run commands atomically with nested savepoint rollback support and incremental ChangeSet.visibilityChanges.',
+          'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
           'getBlackboard().snapshot() and explain(path): inspect raw value and error nodes, dependencies, visibility, and validations.',
@@ -335,7 +336,11 @@ unsubscribe();`,
               'Filtered aggregates binding $item over arrays',
             ],
             ['LEN / TRIM / MATCH', '1, 1, 2', 'String length, trimming, and regex match'],
-            ['DATE_DIFF / TODAY', '2, 0', 'ISO date day difference and local ISO date for today'],
+            [
+              'DATE_DIFF / TODAY',
+              '2, 0',
+              'ISO date day difference and ISO date for today from the configured clock and timeZone',
+            ],
             ['SQRT / POWER / MOD / CEIL / FLOOR', '1 or 2', 'Standard math operations'],
             [
               'CONCAT / CONTAINS',
@@ -377,7 +382,7 @@ roundSignificant(1234.56, 3); // '1230'`,
           'AsyncValidationService auto-registers with EavEngineWithValidation when constructed. It cancels stale in-flight checks automatically using a monotonic per-path epoch on commit, undo, redo, compile, or destroy, and notifies validation listeners directly without emitting state ChangeSets or mutating history.',
         ],
         bullets: [
-          'validateAll(), validateField(path), and validateFieldValue(path, value): run synchronous validation checks.',
+          'validateAll(), validateField(path), validateFieldValue(path, value), validatePaths(paths), and validateSubtree(prefix): run synchronous validation checks.',
           'getValidationResults() and getValidationSummary(): inspect merged sync and async results, or await pending async validators before submit.',
           'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
           'subscribeToValidations(listener): react to sync and async validation changes.',
@@ -523,15 +528,15 @@ engine.importState(result.state);`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the Angular adapter from the beta dist-tag.'],
+        paragraphs: ['Install the engine and the Angular adapter from the rc dist-tag.'],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc
 
 # npm
-npm install @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta
+npm install @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@beta @aliifsoftware/eav-angular@beta`,
+yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc`,
       },
       {
         title: 'Provide the form',
@@ -678,15 +683,15 @@ export class OrderFormComponent {}`,
     sections: [
       {
         title: 'Install',
-        paragraphs: ['Install the engine and the React adapter from the beta dist-tag.'],
+        paragraphs: ['Install the engine and the React adapter from the rc dist-tag.'],
         code: `# pnpm
-pnpm add @aliifsoftware/eav-core@beta @aliifsoftware/eav-react@beta
+pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc
 
 # npm
-npm install @aliifsoftware/eav-core@beta @aliifsoftware/eav-react@beta
+npm install @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc
 
 # yarn
-yarn add @aliifsoftware/eav-core@beta @aliifsoftware/eav-react@beta`,
+yarn add @aliifsoftware/eav-core@rc @aliifsoftware/eav-react@rc`,
       },
       {
         title: 'Form setup',
@@ -801,7 +806,7 @@ const history = useEavHistory(eav.engine);
           rows: [
             [
               'EavEngine',
-              'Compile schemas, run transactional dispatch/batch/execute with nested savepoints, manage row-keyed collections, and inspect state',
+              'Compile schemas, run transactional dispatch/batch/execute/preview with nested savepoints and incremental visibilityChanges, manage row-keyed collections, and inspect state',
             ],
             [
               'EavEngineWithValidation',
@@ -878,7 +883,7 @@ const history = useEavHistory(eav.engine);
             [
               'DATE_DIFF / TODAY',
               '2, 0',
-              'Day difference between ISO dates and local ISO date for today',
+              'Day difference between ISO dates and ISO date for today from the configured clock and timeZone',
             ],
             ['SQRT / POWER / MOD / CEIL / FLOOR', '1 or 2', 'Standard math operations'],
             [

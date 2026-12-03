@@ -75,6 +75,11 @@ export class AsyncValidationService {
     for (const path of Object.keys(changeSet.errors)) {
       this.cancelPendingValidation(path);
     }
+    for (const [path, visible] of Object.entries(changeSet.visibilityChanges)) {
+      if (!visible) {
+        this.cancelPendingValidation(path);
+      }
+    }
   }
 
   async validateAsync(path: string, value: EngineValue): Promise<ValidationResult> {

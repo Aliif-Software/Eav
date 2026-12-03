@@ -259,6 +259,10 @@ export class Evaluator implements IEvaluator {
     node: BinaryExpressionNode,
     context: EvalContext,
   ): EvalResult<EngineValue> {
+    if (node.operator === '&&' || node.operator === '||') {
+      return this.evaluateLogicalBinary(node, context);
+    }
+
     const leftResult = this.evaluateChecked(node.left, context);
     if (!leftResult.ok) return leftResult;
 
@@ -280,10 +284,6 @@ export class Evaluator implements IEvaluator {
         return this.evaluateEquality(left, right);
       case '!=':
         return this.evaluateInequality(left, right);
-      case '&&':
-        return this.evaluateLogicalAnd(left, right);
-      case '||':
-        return this.evaluateLogicalOr(left, right);
       default:
         return {
           ok: false,
@@ -335,6 +335,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateEquality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (left === null || right === null) {
+      return { ok: true, value: left === right };
+    }
     if (typeof left !== typeof right) {
       return {
         ok: false,
@@ -348,6 +351,9 @@ export class Evaluator implements IEvaluator {
   }
 
   private evaluateInequality(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
+    if (left === null || right === null) {
+      return { ok: true, value: left !== right };
+    }
     if (typeof left !== typeof right) {
       return {
         ok: false,
@@ -360,30 +366,49 @@ export class Evaluator implements IEvaluator {
     return { ok: true, value: left !== right };
   }
 
-  private evaluateLogicalAnd(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
-    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
-      return {
-        ok: false,
-        error: {
-          code: ErrorCode.EvalTypeMismatch,
-          message: `Logical AND requires booleans, got ${typeof left} and ${typeof right}`,
-        },
-      };
-    }
-    return { ok: true, value: left && right };
-  }
+  private evaluateLogicalBinary(
+    node: BinaryExpressionNode,
+    context: EvalContext,
+  ): EvalResult<EngineValue> {
+    const isAnd = node.operator === '&&';
+    const label = isAnd ? 'Logical AND' : 'Logical OR';
 
-  private evaluateLogicalOr(left: EngineValue, right: EngineValue): EvalResult<EngineValue> {
-    if (typeof left !== 'boolean' || typeof right !== 'boolean') {
+    const leftResult = this.evaluateChecked(node.left, context);
+    if (!leftResult.ok) return leftResult;
+
+    const left = leftResult.value;
+    if (typeof left !== 'boolean') {
       return {
         ok: false,
         error: {
           code: ErrorCode.EvalTypeMismatch,
-          message: `Logical OR requires booleans, got ${typeof left} and ${typeof right}`,
+          message: `${label} requires booleans, got ${typeof left}`,
         },
       };
     }
-    return { ok: true, value: left || right };
+
+    if (isAnd && left === false) {
+      return { ok: true, value: false };
+    }
+    if (!isAnd && left === true) {
+      return { ok: true, value: true };
+    }
+
+    const rightResult = this.evaluateChecked(node.right, context);
+    if (!rightResult.ok) return rightResult;
+
+    const right = rightResult.value;
+    if (typeof right !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: `${label} requires booleans, got ${typeof left} and ${typeof right}`,
+        },
+      };
+    }
+
+    return { ok: true, value: right };
   }
 
   private evaluateMemberExpression(

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
-import { EavSchema, HiddenValueBehavior, SetValueCommand } from '../src/core/model';
+import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
 import { EavEngineWithValidation } from '../src/validation/engine-with-validation';
 
@@ -382,6 +382,118 @@ describe('EavEngineWithValidation', () => {
       const allResults = engine.validateAll();
       expect(allResults.map((r) => r.path)).toEqual(['items[0].discount']);
       expect(allResults.every((r) => r.valid)).toBe(true);
+    });
+
+    it('should pass optional guarded validations using short-circuit || and null equality', () => {
+      const schema: EavSchema = {
+        minLimit: { value: 10 },
+        optionalAmount: {
+          value: null,
+          validations: [
+            {
+              rule: 'IS_NULL(value) || value >= minLimit',
+              message: 'Amount must be at least minLimit',
+            },
+            {
+              rule: 'value == null || value <= 100',
+              message: 'Amount cannot exceed 100',
+            },
+          ],
+        },
+        flag: { value: false },
+        guarded: { rule: 'flag && !IS_NULL(optionalAmount) && optionalAmount >= minLimit' },
+      };
+
+      engine.compile(schema);
+      expect(engine.validateField('optionalAmount').valid).toBe(true);
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: false });
+
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'optionalAmount',
+        payload: 5,
+        origin: CommandOrigin.User,
+      });
+      expect(engine.validateField('optionalAmount').valid).toBe(false);
+
+      // Right-hand side dependencies of short-circuit && remain tracked in the DAG
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'flag',
+        payload: true,
+        origin: CommandOrigin.User,
+      });
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: false });
+
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'optionalAmount',
+        payload: 25,
+        origin: CommandOrigin.User,
+      });
+      expect(engine.validateField('optionalAmount').valid).toBe(true);
+      expect(engine.getBlackboard().get('guarded')).toEqual({ kind: 'value', value: true });
+    });
+
+    it('should evaluate decimal-precision validation expressions without IEEE-754 drift', () => {
+      engine.compile({
+        amount: {
+          value: 0.3,
+          precision: PrecisionMode.Decimal,
+          validations: [
+            {
+              rule: 'value >= 0.1 + 0.2',
+              message: 'Amount must be at least 0.30',
+            },
+          ],
+        },
+      });
+
+      expect(engine.validateField('amount').valid).toBe(true);
+      expect(engine.validateFieldValue('amount', 0.29).valid).toBe(false);
+    });
+
+    it('should support validatePaths and validateSubtree scoped validation', () => {
+      engine.compile({
+        showExtra: { value: false },
+        'user.name': {
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Name required' }],
+        },
+        'user.extra': {
+          value: '',
+          visibility: { rule: 'showExtra == true', onHide: HiddenValueBehavior.Preserve },
+          validations: [{ rule: ValidationRuleName.Required, message: 'Extra required' }],
+        },
+        'userProfile.bio': {
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Bio required' }],
+        },
+        items: {
+          collection: {
+            itemSchema: {
+              qty: {
+                value: 0,
+                validations: [{ rule: 'value > 0', message: 'Qty must be positive' }],
+              },
+            },
+          },
+        },
+      });
+      engine.appendItem('items', { qty: 0 });
+
+      const byPaths = engine.validatePaths(['user.name', 'user.name', 'user.extra']);
+      expect(byPaths.map((r) => r.path)).toEqual(['user.name', 'user.extra']);
+      expect(byPaths[0]?.valid).toBe(false);
+      expect(byPaths[1]?.valid).toBe(true); // hidden
+
+      const userSubtree = engine.validateSubtree('user');
+      expect(userSubtree.map((r) => r.path)).toEqual(['user.name', 'user.extra']);
+      expect(userSubtree.map((r) => r.path)).not.toContain('userProfile.bio');
+
+      const itemsSubtree = engine.validateSubtree('items');
+      expect(itemsSubtree.map((r) => r.path)).toEqual(['items[0].qty']);
+      expect(itemsSubtree[0]?.valid).toBe(false);
     });
   });
 });
