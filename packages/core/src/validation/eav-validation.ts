@@ -174,8 +174,14 @@ export class EavValidation {
         this.pendingCandidatePaths.clear();
         this.hasPendingValidationChange = false;
       },
-      onBeforeImportState: () => {
-        this.asyncValidationSource?.cancelAllPending?.();
+      onAfterImportCommit: () => {
+        const source = this.asyncValidationSource;
+        if (!source?.cancelAllPending) return;
+        const hadResolvedResults = source.getResolvedResults().length > 0;
+        source.cancelAllPending();
+        if (hadResolvedResults) {
+          this.hasPendingValidationChange = true;
+        }
       },
       onBeforeEmit: (changeSet) => {
         this.hasPendingValidationChange = false;
@@ -335,7 +341,7 @@ export class EavValidation {
       }
     }
     const valid = results.every((result) => result.valid);
-    const ready = valid && Object.keys(evaluationErrors).length === 0;
+    const ready = this.engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0;
     return {
       valid,
       ready,
@@ -686,8 +692,13 @@ export class EavValidation {
     const warnings: Array<{ message: string; rule: string }> = [];
 
     for (const rule of rules) {
-      const isValid = this.evaluateValidationRule(rule, value);
-      if (!isValid) {
+      const outcome = this.evaluateValidationRule(rule, value);
+      if (outcome === 'exception') {
+        errors.push({
+          message: `Validation rule "${rule.rule}" threw an unexpected error`,
+          rule: rule.rule,
+        });
+      } else if (outcome === 'failed') {
         const error = { message: rule.message, rule: rule.rule };
         if (rule.severity === 'warning') {
           warnings.push(error);
@@ -705,25 +716,37 @@ export class EavValidation {
     };
   }
 
-  private evaluateValidationRule(rule: ValidationRule, value: EngineValue | undefined): boolean {
+  private evaluateValidationRule(
+    rule: ValidationRule,
+    value: EngineValue | undefined,
+  ): 'valid' | 'failed' | 'exception' {
     const customValidator = this.customValidators.get(rule.rule.trim());
     if (customValidator) {
       const validatorValue = Array.isArray(value) ? cloneValue(value) : value;
-      return customValidator(validatorValue, { path: rule.path, engine: this.engine });
+      try {
+        return customValidator(validatorValue, { path: rule.path, engine: this.engine })
+          ? 'valid'
+          : 'failed';
+      } catch (error) {
+        this.host
+          .getLogger()
+          .error?.(`Custom validator "${rule.rule}" threw at path "${rule.path}":`, error);
+        return 'exception';
+      }
     }
 
     const parseResult = rule.ast ?? this.host.parseExpression(rule.rule);
     if (!parseResult.ok) {
-      return false;
+      return 'failed';
     }
 
     const rawDeps = rule.rawDependencies ?? extractDependencies(parseResult.node);
     const result = this.host.evaluateFieldExpression(rule.path, parseResult.node, rawDeps, value);
     if (!result.ok) {
-      return false;
+      return 'failed';
     }
 
-    return Boolean(result.value);
+    return result.value ? 'valid' : 'failed';
   }
 
   private runValidations(): void {

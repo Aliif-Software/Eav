@@ -16,11 +16,14 @@ export interface EvalError {
 export type ValueNode = { kind: 'value'; value: EngineValue } | { kind: 'error'; error: EvalError };
 export type EvalResult<T> = { ok: true; value: T } | { ok: false; error: EvalError };
 
-export interface IBlackboard {
+export interface ReadonlyBlackboard {
   get(path: string): ValueNode | undefined;
+  snapshot(): Readonly<Record<string, ValueNode>>;
+}
+
+export interface IBlackboard extends ReadonlyBlackboard {
   set(path: string, node: ValueNode): void;
   delete(path: string): void;
-  snapshot(): Readonly<Record<string, ValueNode>>;
 }
 
 export const PrecisionMode = {

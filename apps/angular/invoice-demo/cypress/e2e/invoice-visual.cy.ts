@@ -121,7 +121,9 @@ describe('Invoice Demo: Visual', () => {
       cy.contains('Customer name is required').should('be.visible');
 
       // Customer header fields keep consistent total height when errors appear
-      cy.get('section eav-field').then(($fields) => {
+      cy.contains('section', 'Customer')
+        .find('eav-field')
+        .then(($fields) => {
         const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
         const firstHeight = heights[0];
         heights.forEach((h) => {

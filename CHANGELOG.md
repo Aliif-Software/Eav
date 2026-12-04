@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ErrorCode.CollectionLimitExceeded` (`EAV_COLLECTION_LIMIT_EXCEEDED`) and `ErrorCode.MaxDerivedCommandsExceeded` (`EAV_MAX_DERIVED_COMMANDS_EXCEEDED`) with compatibility ceilings in `EngineLimit` (`MaxCollectionRows: 100_000`, `MaxTotalCollectionRows: 100_000`, `MaxCollectionIndex: 1_000_000`, `MaxDerivedCommands: 256`) and corresponding `EngineOptions` overrides enforced across `compile()`, `AppendItem`, `importState()` (after post-prune target validation), and plugin derivation loops (including `preview()`).
+- Service-level `timeoutMs` execution timeout on `AsyncValidationService` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable) routed through a single request-finalization path that aborts hung validators, settles pending promises and `getValidationSummary()` with `'Async validation timed out'`, and discards late completions.
+- `ReadonlyBlackboard` interface (`get`, `snapshot`) exported from `@aliifsoftware/eav-core`, typed as the return value of `IEavEngine.getBlackboard()`, `EavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and `EavEngineService.getBlackboard()` while preserving node cloning and runtime mutation guards.
+
+### Changed
+
+- Updated supported Node.js `engines.node` requirement to `^24.15.0 || ^26.0.0` across the workspace root and all published packages (dropping Node 20 and 22).
+- Centralized synchronous custom validator exception handling in `EavValidation` so thrown exceptions are logged and converted into blocking validation errors consistently across `validateField()`, `validateFieldValue()`, `validateAll()`, and `getValidationSummary()`.
+- Aligned ternary expressions (`cond ? a : b`) with `IF(cond, a, b)` so non-boolean conditions fail with `ErrorCode.EvalTypeMismatch`.
+- Removed internal runtime helpers (`getNextCollectionIndex`, `listCollectionIndices`, `syncCollectionWildcards`, `buildExportedState`, `buildFieldExplanation`, `existingCollectionIndices`, `findDependents`, `neededCollectionMaxIndex`, `presentCollectionIndices`, `evaluateAllVisibility`, `evaluateFieldVisibility`, `VisibilityEvaluatorResolver`, and `CompiledField`) from the public `packages/core/src/core/index.ts` barrel.
+
 ## [0.1.0-rc.6] - 2026-12-05
 
 ### Upgrading from 0.1.0-rc.5
@@ -25,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Made `EavEngine.compile()` and Angular `EavEngineService.compile()` atomic so invalid schemas or compile-time cycle errors leave prior compiled state, blackboard values, visibility snapshots, and `schemaVersion` intact.
-- Added `invoiceDate` format validation (`MATCH`), `itemCount >= 1`, and `PrecisionMode.Decimal` plus `0..1` bounds on `taxRate` and `discountRate` in `apps/shared/invoice-schema.ts`, and aligned root and core README decimal magnitude limits (`1e9`).
+- Added calendar-aware `invoiceDate` validation (`DATE_DIFF(value, value) == 0`), `itemCount >= 1`, and `PrecisionMode.Decimal` plus `0..1` bounds on `taxRate` and `discountRate` in `apps/shared/invoice-schema.ts`, and aligned root and core README decimal magnitude limits (`1e9`).
 - Scoped generated field DOM IDs per form instance in `@aliifsoftware/eav-react` (`useId()`) and `@aliifsoftware/eav-angular` (`EavFormService.getFieldIdPrefix()` via root-scoped `EavFormIdSequence`).
 - Lowered `EngineLimit.MaxDecimalMagnitude` in `@aliifsoftware/eav-core` from `1e15` to `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) and enforced that bound across `ScaledBigIntDecimalAdapter.toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, sums, and averages return `NaN` and surface `ErrorCode.EvalNumericOverflow` instead of truncating IEEE-754 mantissa bits.
 - Separated `useEavEngineLifecycle()` from whole-store `useSyncExternalStore` subscriptions in `@aliifsoftware/eav-react` so `<EavForm>` with static JSX children does not subscribe or re-render on ordinary field edits, converted `snapshot` and `visibility` on `UseEavEngineResult` into version-cached lazy getters, added standard CSS system-color fallbacks (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) to UI token styles, and added a 1,000 / 10,000 / 50,000 field render-count and latency benchmark.
@@ -35,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Moved `useId()` in `@aliifsoftware/eav-react` `EavField` unconditionally before early visibility and custom renderer returns so toggling field visibility preserves hook order and `input.id`.
+- Moved `useId()` in `@aliifsoftware/eav-react` `EavField` unconditionally before early visibility and custom renderer returns so toggling field visibility preserves hook order and `input.id`, and updated `useEavEngineLifecycle()` so `uiSchemas` is updated only after `engine.compile()` succeeds.
+- Ensured `ValidationSummary.ready` returns `false` on an uncompiled engine and made `importState()` async validation cancellation transactional via `TransactionFrameSavepoint.importedState` and `onAfterImportCommit()`, so pre-batch rejections, mid-batch failures, and outer rollbacks never cancel in-flight async checks.
 - Added `EngineLifecycleObserver.onAfterSilentCommit()` in `@aliifsoftware/eav-core` so validation-only `PatchMetadata` commits notify `EavValidation.subscribeToValidations()` once with updated results without emitting fake state `ChangeSet`s or duplicating notifications on value-plus-validation patches.
 - Fixed `EavCollectionComponent` in `@aliifsoftware/eav-angular` by adding `type="button"` to the empty-state add button, skipping nested `collection` fields inside `addItem()` / `defaultItemValue()`, and computing `currentPage` reactively so Undo, Redo, and `importState()` never leave pagination on an empty out-of-range page.
 - Fixed the React invoice demo to display dynamic `taxRate`, submit via `<EavForm>` (`type="submit"` + `onValidSubmit` / `onInvalidSubmit`), and reset customer fields and `discountRate` on `+ New Invoice`; removed non-null assertions in `@aliifsoftware/eav-react`, `DocsPanel.tsx`, and `docs-panel.component.ts`.

@@ -1,4 +1,4 @@
-import { CommandOrigin, CommandType, ErrorCode } from '../constants';
+import { CommandOrigin, CommandType, EngineLimit, ErrorCode } from '../constants';
 import type { DependencyGraph } from '../graph/dependency-graph';
 import type { CollectionRowRegistry } from './collection-runtime';
 import { EavProtocolError } from './errors';
@@ -8,14 +8,14 @@ import type {
   CollectionRowEntry,
   EavSchema,
   ExportedEngineState,
-  IBlackboard,
   ImportStateOptions,
+  ReadonlyBlackboard,
 } from './model';
 import { cloneCompiledField, cloneSchema } from './schema-validator';
 import {
   buildExportedState,
+  collectAllPresentCollectionIndices,
   existingCollectionIndices,
-  presentCollectionIndices,
 } from './state-io';
 import type { CompiledField, VisibilityStateStore } from './visibility-runtime';
 
@@ -90,17 +90,23 @@ export function restoreEngineStateBackup(
 
 export interface EngineStateIoHost {
   getSchemaVersion(): string | undefined;
-  getBlackboard(): IBlackboard;
+  getBlackboard(): ReadonlyBlackboard;
   getSchema(): EavSchema;
   isCompiled(): boolean;
   batch(fn: (dispatch: (cmd: ActionCommand) => void) => void): ChangeSet;
+  getCollectionLimits?(): {
+    readonly maxCollectionRows: number;
+    readonly maxTotalCollectionRows: number;
+    readonly maxCollectionIndex: number;
+  };
   exportCollectionRows?(): Record<string, readonly CollectionRowEntry[]>;
-  restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
 }
 
 export interface EngineStateIoHooks {
   materializeItem(collectionPath: string, index: number): void;
   recomputeCollectionDependents(collectionPath: string): void;
+  restoreCollectionRows?(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void;
+  markStateImported?(): void;
 }
 
 export function exportEngineState(host: EngineStateIoHost): ExportedEngineState {
@@ -148,9 +154,11 @@ export function importEngineState(
     );
   }
 
+  validateImportedCollectionLimits(host, state);
+
   return host.batch((dispatch) => {
-    ensureCollectionStructure(host, hooks, state);
     pruneCollections(host, state, dispatch);
+    ensureCollectionStructure(host, hooks, state);
     const currentSchema = host.getSchema();
 
     for (const [path, value] of Object.entries(state.values)) {
@@ -181,8 +189,68 @@ export function importEngineState(
       }
     }
 
-    host.restoreCollectionRows?.(state.rowKeys);
+    hooks.restoreCollectionRows?.(state.rowKeys);
+    hooks.markStateImported?.();
   });
+}
+
+function isDeclaredCollection(schema: EavSchema, collectionPath: string): boolean {
+  if (Object.hasOwn(schema, collectionPath) && schema[collectionPath]?.collection) {
+    return true;
+  }
+  const segments = collectionPath.split(/\[[^\]]*\]\./);
+  if (segments.length <= 1 || segments.some((segment) => segment.length === 0)) {
+    return false;
+  }
+  let current = Object.hasOwn(schema, segments[0] ?? '') ? schema[segments[0] ?? ''] : undefined;
+  for (let i = 1; i < segments.length; i += 1) {
+    const segment = segments[i];
+    const itemSchema = current?.collection?.itemSchema;
+    if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
+      return false;
+    }
+    current = itemSchema[segment];
+  }
+  return Boolean(current?.collection);
+}
+
+function validateImportedCollectionLimits(
+  host: EngineStateIoHost,
+  state: ExportedEngineState,
+): void {
+  const limits = host.getCollectionLimits?.() ?? {
+    maxCollectionRows: EngineLimit.MaxCollectionRows,
+    maxTotalCollectionRows: EngineLimit.MaxTotalCollectionRows,
+    maxCollectionIndex: EngineLimit.MaxCollectionIndex,
+  };
+  const schema = host.getSchema();
+  const targetPresent = collectAllPresentCollectionIndices(state);
+  let totalTargetRows = 0;
+
+  for (const [collectionPath, indices] of targetPresent.entries()) {
+    if (!isDeclaredCollection(schema, collectionPath)) continue;
+    for (const index of indices) {
+      if (!Number.isSafeInteger(index) || index < 0 || index > limits.maxCollectionIndex) {
+        throw new EavProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${limits.maxCollectionIndex}]`,
+        );
+      }
+    }
+    if (indices.size > limits.maxCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Collection "${collectionPath}" exceeds maximum rows (${limits.maxCollectionRows})`,
+      );
+    }
+    totalTargetRows += indices.size;
+    if (totalTargetRows > limits.maxTotalCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Engine total collection rows exceed maximum (${limits.maxTotalCollectionRows})`,
+      );
+    }
+  }
 }
 
 function ensureCollectionStructure(
@@ -190,7 +258,7 @@ function ensureCollectionStructure(
   hooks: EngineStateIoHooks,
   state: ExportedEngineState,
 ): void {
-  const entries = Array.from(presentCollectionIndices(state).entries()).sort(
+  const entries = Array.from(collectAllPresentCollectionIndices(state).entries()).sort(
     ([a], [b]) => a.length - b.length,
   );
   for (const [collectionPath, indices] of entries) {
@@ -212,11 +280,16 @@ function pruneCollections(
   state: ExportedEngineState,
   dispatch: (cmd: ActionCommand) => void,
 ): void {
-  const present = presentCollectionIndices(state);
+  const present = collectAllPresentCollectionIndices(state);
+  const exportedRows = host.exportCollectionRows?.() ?? {};
   for (const [path, field] of Object.entries(host.getSchema())) {
-    if (!field.collection) continue;
+    if (!field.collection || !host.getSchema()[path]?.collection) continue;
     const keep = present.get(path) ?? new Set<number>();
-    const unique = existingCollectionIndices(host.getSchema(), path).sort((a, b) => b - a);
+    const existingSet = new Set<number>(existingCollectionIndices(host.getSchema(), path));
+    for (const entry of exportedRows[path] ?? []) {
+      existingSet.add(entry.index);
+    }
+    const unique = Array.from(existingSet).sort((a, b) => b - a);
     for (const index of unique) {
       if (!keep.has(index)) {
         dispatch({ type: CommandType.RemoveItem, path, index, origin: CommandOrigin.System });

@@ -21,8 +21,6 @@ welcome.
 - **Hybrid delta-based `EngineHistory`:** Record compact value deltas for value-only commits while
   falling back to full snapshots on structural changes, cutting memory and undo cost on very large
   schemas.
-- **Ternary strictness alignment:** Evaluate aligning `cond ? a : b` with strict boolean checking
-  in `IF(cond, a, b)` for `1.0.0`.
 
 ## Contributing
 

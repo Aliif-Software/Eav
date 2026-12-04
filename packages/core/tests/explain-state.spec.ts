@@ -4,6 +4,24 @@ import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { EavProtocolError } from '../src/core/errors';
 import { HiddenValueBehavior } from '../src/core/model';
+import {
+  AsyncValidationService,
+  type AsyncValidationResponse,
+} from '../src/validation/async-validation';
+import { EavValidation } from '../src/validation/eav-validation';
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolveFn: (value: T) => void = () => {};
+  const promise = new Promise<T>((resolve) => {
+    resolveFn = resolve;
+  });
+  return { promise, resolve: resolveFn };
+}
 
 describe('EavEngine explain / export / import', () => {
   let engine: EavEngine;
@@ -293,6 +311,192 @@ describe('EavEngine explain / export / import', () => {
     });
     expect(versionedEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 20 });
 
+    versionedEngine.destroy();
+  });
+
+  it('cancels pending async validations only when importState() commits', async () => {
+    const versionedEngine = new EavEngine();
+    const validation = new EavValidation(versionedEngine);
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
+
+    let currentResponseDeferred: Deferred<AsyncValidationResponse> = createDeferred();
+    let currentStartedDeferred: Deferred<AbortSignal> = createDeferred();
+    let currentSettledDeferred: Deferred<void> = createDeferred();
+
+    versionedEngine.compile(
+      {
+        name: { value: 'initial' },
+        price: { value: 10 },
+      },
+      { schemaVersion: '2.0' },
+    );
+    asyncService.registerAsyncValidator('name', async ({ signal }) => {
+      currentStartedDeferred.resolve(signal);
+      const response = await currentResponseDeferred.promise;
+      currentSettledDeferred.resolve();
+      return response;
+    });
+    validation.setAsyncValidationSource(asyncService);
+
+    // (a) Pre-batch SchemaVersionMismatch rejection leaves pending async validation intact.
+    currentResponseDeferred = createDeferred();
+    currentStartedDeferred = createDeferred();
+    const pendingOnVersionMismatch = asyncService.validateAsync('name', 'taken');
+    await currentStartedDeferred.promise;
+
+    try {
+      versionedEngine.importState({
+        version: 1,
+        schemaVersion: '1.0',
+        values: { name: 'ignored' },
+        errors: {},
+      });
+      expect.unreachable('Expected rejected importState on mismatched schemaVersion');
+    } catch (error) {
+      expect(error).toBeInstanceOf(EavProtocolError);
+      expect((error as EavProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
+    }
+
+    currentResponseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
+    const versionMismatchResult = await pendingOnVersionMismatch;
+    expect(versionMismatchResult.valid).toBe(false);
+    expect(versionMismatchResult.errors[0]?.message).toBe('Already taken');
+    const summaryAfterVersionMismatch = await validation.getValidationSummary();
+    expect(summaryAfterVersionMismatch.valid).toBe(false);
+    expect(summaryAfterVersionMismatch.errorsByPath['name']).toEqual(['Already taken']);
+
+    // (b) Mid-batch invalid payload failure (NaN) rolls back and leaves pending async check intact.
+    currentResponseDeferred = createDeferred();
+    currentStartedDeferred = createDeferred();
+    const pendingOnMidBatchFailure = asyncService.validateAsync('name', 'taken');
+    await currentStartedDeferred.promise;
+
+    expect(() =>
+      versionedEngine.importState({
+        version: 1,
+        schemaVersion: '2.0',
+        values: { name: 'rolled-back', price: Number.NaN },
+        errors: {},
+      }),
+    ).toThrow(EavProtocolError);
+    expect(versionedEngine.getBlackboard().get('name')).toEqual({
+      kind: 'value',
+      value: 'initial',
+    });
+
+    currentResponseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
+    const midBatchResult = await pendingOnMidBatchFailure;
+    expect(midBatchResult.valid).toBe(false);
+    expect(midBatchResult.errors[0]?.message).toBe('Already taken');
+    const summaryAfterMidBatchFailure = await validation.getValidationSummary();
+    expect(summaryAfterMidBatchFailure.valid).toBe(false);
+    expect(summaryAfterMidBatchFailure.errorsByPath['name']).toEqual(['Already taken']);
+
+    // (c) Nested importState() inside an outer batch() that rolls back preserves epoch and pending validation.
+    currentResponseDeferred = createDeferred();
+    currentStartedDeferred = createDeferred();
+    const pendingOnNestedRollback = asyncService.validateAsync('name', 'taken');
+    await currentStartedDeferred.promise;
+    const epochBeforeNestedRollback = asyncService.getPathEpoch('name');
+
+    expect(() =>
+      versionedEngine.batch(() => {
+        versionedEngine.importState({
+          version: 1,
+          schemaVersion: '2.0',
+          values: { name: 'changed-inside-batch' },
+          errors: {},
+        });
+        throw new Error('outer rollback');
+      }),
+    ).toThrow('outer rollback');
+
+    expect(versionedEngine.getBlackboard().get('name')).toEqual({
+      kind: 'value',
+      value: 'initial',
+    });
+    expect(asyncService.getPathEpoch('name')).toBe(epochBeforeNestedRollback);
+    currentResponseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
+    const nestedRollbackResult = await pendingOnNestedRollback;
+    expect(nestedRollbackResult.valid).toBe(false);
+    expect(nestedRollbackResult.errors[0]?.message).toBe('Already taken');
+
+    // (d) Committed importState() while active validator ignores AbortSignal discards stale completion.
+    currentResponseDeferred = createDeferred();
+    currentStartedDeferred = createDeferred();
+    currentSettledDeferred = createDeferred();
+    const pendingInFlight = asyncService.validateAsync('name', 'taken');
+    const activeSignal = await currentStartedDeferred.promise;
+
+    expect(activeSignal.aborted).toBe(false);
+    versionedEngine.importState({
+      version: 1,
+      schemaVersion: '2.0',
+      values: { name: 'clean' },
+      errors: {},
+    });
+    expect(activeSignal.aborted).toBe(true);
+
+    // Cancel resolves the pending promise immediately; now settle the underlying validator late and
+    // drain microtasks before asserting AsyncValidationService discarded the stale response.
+    const staleResult = await pendingInFlight;
+    expect(staleResult.valid).toBe(true);
+
+    currentResponseDeferred.resolve({ path: 'name', valid: false, message: 'Stale error' });
+    await currentSettledDeferred.promise;
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+
+    expect(asyncService.getResolvedResults()).toEqual([]);
+    expect(validation.getValidationResults()).toEqual([]);
+    const summaryAfterCommit = await validation.getValidationSummary();
+    expect(summaryAfterCommit.valid).toBe(true);
+    expect(summaryAfterCommit.ready).toBe(true);
+
+    asyncService.destroy();
+    validation.destroy();
+    versionedEngine.destroy();
+  });
+
+  it('notifies validation listeners once on no-op importState() only when resolved async results existed', async () => {
+    const versionedEngine = new EavEngine();
+    const validation = new EavValidation(versionedEngine);
+    const asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
+    const responseDeferred = createDeferred<AsyncValidationResponse>();
+
+    versionedEngine.compile({ name: { value: 'initial' } }, { schemaVersion: '2.0' });
+    asyncService.registerAsyncValidator('name', () => responseDeferred.promise);
+    validation.setAsyncValidationSource(asyncService);
+
+    const pending = asyncService.validateAsync('name', 'taken');
+    responseDeferred.resolve({ path: 'name', valid: false, message: 'Already taken' });
+    await pending;
+    expect(validation.getValidationResults()).toEqual([
+      expect.objectContaining({ path: 'name', valid: false }),
+    ]);
+
+    const validationListener = vi.fn();
+    const stateListener = vi.fn();
+    const unsubValidation = validation.subscribeToValidations(validationListener);
+    const unsubState = versionedEngine.subscribe(stateListener);
+
+    // Identical state import clears resolved async errors and notifies validation subscribers once.
+    versionedEngine.importState(versionedEngine.exportState());
+    expect(stateListener).not.toHaveBeenCalled();
+    expect(validationListener).toHaveBeenCalledTimes(1);
+    expect(validationListener.mock.calls[0]?.[0]).toEqual([]);
+    expect(validation.getValidationResults()).toEqual([]);
+
+    // Second no-op import with no resolved async results does not emit a spurious notification.
+    validationListener.mockClear();
+    versionedEngine.importState(versionedEngine.exportState());
+    expect(stateListener).not.toHaveBeenCalled();
+    expect(validationListener).not.toHaveBeenCalled();
+
+    unsubState();
+    unsubValidation();
+    asyncService.destroy();
+    validation.destroy();
     versionedEngine.destroy();
   });
 });

@@ -921,4 +921,44 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     const secondVisibleInput = screen.getByLabelText('Discount Rate') as HTMLInputElement;
     expect(secondVisibleInput.id).toBe(stableId);
   });
+
+  it('keeps prior uiSchema and resolveUiField intact when compile() fails', () => {
+    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            customerName: { type: 'text', value: 'Ada', ui: { label: 'Customer Name' } },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        {(eav) => {
+          capturedApi = eav;
+          return null;
+        }}
+      </EavForm>,
+    );
+
+    if (!capturedApi) throw new Error('Expected captured API');
+    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const originalUiSchema = api.uiSchema;
+    expect(originalUiSchema).toBeDefined();
+    expect(api.resolveUiField('customerName')?.ui?.label).toBe('Customer Name');
+
+    expect(() =>
+      api.compile({
+        version: '2.0',
+        fields: {
+          broken: { type: 'computed', rule: '1 +', ui: { label: 'Broken' } },
+        },
+      }),
+    ).toThrow();
+
+    expect(api.uiSchema).toBe(originalUiSchema);
+    expect(api.resolveUiField('customerName')?.ui?.label).toBe('Customer Name');
+    expect(api.resolveUiField('broken')).toBeUndefined();
+  });
 });

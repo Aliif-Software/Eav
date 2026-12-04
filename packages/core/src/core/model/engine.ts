@@ -13,7 +13,7 @@ import type {
   FieldExplanation,
   ImportStateOptions,
 } from './state';
-import type { EavSchema, EngineValue, IBlackboard } from './value';
+import type { EavSchema, EngineValue, ReadonlyBlackboard } from './value';
 
 export interface IEavEngine {
   registerFunction(
@@ -31,7 +31,7 @@ export interface IEavEngine {
   subscribe(listener: (cs: ChangeSet) => void): () => void;
   subscribeToCompiles(listener: () => void): () => void;
   destroy(): void;
-  getBlackboard(): IBlackboard;
+  getBlackboard(): ReadonlyBlackboard;
   getSchema(): EavSchema;
   getFunctionRegistry(): IFunctionRegistryView;
   isCompiled(): boolean;

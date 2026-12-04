@@ -1,0 +1,142 @@
+import {
+  CommandOrigin,
+  CommandType,
+  EavEngine,
+  EavValidation,
+  SchemaTransform,
+  type AuthoringSchema,
+  type EngineValue,
+  type EvalError,
+} from '@aliifsoftware/eav-core';
+import { describe, expect, it } from 'vitest';
+
+import {
+  CONFORMANCE_CLOCK_MS,
+  CONFORMANCE_ID_PREFIX,
+  CONFORMANCE_TIME_ZONE,
+  INVOICE_CONFORMANCE_CASES,
+  createConformanceEngineOptions,
+  extractEvaluationErrorCodes,
+  loadInvoiceConformanceFixture,
+  normalizeConformanceResult,
+  pickConformanceValues,
+  type InvoiceConformanceCase,
+} from '../../../shared/invoice-conformance.fixture';
+import { createInvoiceSchema } from '../../../shared/invoice-schema';
+import { ApiErrorCode, HttpStatus, app } from '../src/index';
+
+async function evaluateWithCore(testCase: InvoiceConformanceCase) {
+  const engine = new EavEngine(createConformanceEngineOptions());
+  const validation = new EavValidation(engine);
+  try {
+    const transformed = new SchemaTransform().transform(createInvoiceSchema(testCase.invoiceDate));
+    engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
+
+    const changeSet = engine.batch((dispatch) => {
+      for (const item of testCase.items) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: { ...item },
+          origin: CommandOrigin.User,
+        });
+      }
+      for (const [path, value] of Object.entries(testCase.inputs)) {
+        dispatch({
+          type: CommandType.SetValue,
+          path,
+          payload: value,
+          origin: CommandOrigin.User,
+        });
+      }
+    });
+
+    const summary = await validation.getValidationSummary();
+    const values: Record<string, EngineValue> = {};
+    for (const [path, node] of Object.entries(engine.getBlackboard().snapshot())) {
+      if (node.kind === 'value') {
+        values[path] = node.value;
+      }
+    }
+    return {
+      changeSet,
+      normalized: normalizeConformanceResult({
+        summary,
+        discountRateVisible: engine.isFieldVisible('discountRate'),
+        values,
+      }),
+    };
+  } finally {
+    validation.destroy();
+    engine.destroy();
+  }
+}
+
+describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
+  it('keeps the JSON conformance fixture synchronized with createInvoiceSchema()', () => {
+    const fixture = loadInvoiceConformanceFixture();
+    expect(fixture.clockMs).toBe(CONFORMANCE_CLOCK_MS);
+    expect(fixture.timeZone).toBe(CONFORMANCE_TIME_ZONE);
+    expect(fixture.idPrefix).toBe(CONFORMANCE_ID_PREFIX);
+    expect(fixture.schema as AuthoringSchema).toEqual(createInvoiceSchema());
+    expect(fixture.cases).toEqual(INVOICE_CONFORMANCE_CASES);
+  });
+
+  it('produces identical normalized outputs across Core and Edge API for all conformance cases', async () => {
+    for (const testCase of INVOICE_CONFORMANCE_CASES) {
+      const coreResult = await evaluateWithCore(testCase);
+
+      expect(coreResult.normalized).toEqual(testCase.expected);
+
+      const response = await app.request('/evaluate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          invoiceDate: testCase.invoiceDate,
+          items: testCase.items,
+          inputs: testCase.inputs,
+          clock: CONFORMANCE_CLOCK_MS,
+          timeZone: CONFORMANCE_TIME_ZONE,
+          idPrefix: CONFORMANCE_ID_PREFIX,
+        }),
+      });
+
+      if (testCase.id === 'standard-discount-decimal') {
+        expect(response.status).toBe(HttpStatus.Ok);
+        const body = (await response.json()) as {
+          values: Record<string, EngineValue>;
+          errors: Record<string, EvalError>;
+          changeSet: { transactionId: string; timestamp: number };
+        };
+        expect(body.errors).toEqual({});
+        expect(body.changeSet.transactionId).toBe(coreResult.changeSet.transactionId);
+        expect(body.changeSet.timestamp).toBe(coreResult.changeSet.timestamp);
+        expect(pickConformanceValues(body.values)).toEqual(coreResult.normalized.values);
+      } else if (testCase.id === 'decimal-overflow') {
+        expect(response.status).toBe(HttpStatus.BadRequest);
+        const body = (await response.json()) as {
+          error: {
+            code: string;
+            errorsByPath: Record<string, string[]>;
+            evaluationErrors?: Record<string, EvalError>;
+          };
+        };
+        expect(body.error.code).toBe(ApiErrorCode.EvaluationFailed);
+        expect(body.error.errorsByPath).toEqual(coreResult.normalized.errorsByPath);
+        expect(extractEvaluationErrorCodes(body.error.evaluationErrors)).toEqual(
+          coreResult.normalized.evaluationErrorCodes,
+        );
+      } else {
+        expect(response.status).toBe(HttpStatus.BadRequest);
+        const body = (await response.json()) as {
+          error: {
+            code: string;
+            errorsByPath: Record<string, string[]>;
+          };
+        };
+        expect(body.error.code).toBe(ApiErrorCode.ValidationFailed);
+        expect(body.error.errorsByPath).toEqual(coreResult.normalized.errorsByPath);
+      }
+    }
+  });
+});

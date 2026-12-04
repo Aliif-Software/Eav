@@ -2,6 +2,9 @@
   "name": "eav-monorepo",
   "private": true,
   "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": "^24.15.0 || ^26.0.0"
+  },
   "scripts": {
     "demo:angular": "pnpm --filter @aliifsoftware/angular-invoice-demo run start",
     "demo:react": "pnpm --filter @aliifsoftware/react-invoice-demo run start",

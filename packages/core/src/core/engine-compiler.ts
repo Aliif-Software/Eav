@@ -47,6 +47,9 @@ export interface EngineCompilerRuntime {
   readonly frameManager: TransactionFrameManager;
   readonly lifecycleObservers: ReadonlySet<EngineLifecycleObserver>;
   readonly defaultPrecision: PrecisionMode | undefined;
+  readonly maxCollectionRows: number;
+  readonly maxTotalCollectionRows: number;
+  readonly maxCollectionIndex: number;
   readonly stagePendingValue: (path: string, node: ValueNode) => void;
   readonly stagePendingDeletion: (path: string) => void;
   readonly recomputeField: (path: string) => void;
@@ -298,6 +301,29 @@ export function handleAppendItem(
   const prevRowKeySeq = rt.rowRegistry.getRowKeySeq();
   const prevMaxIndex = rt.rowRegistry.getMaxIndex(command.path);
   const nextIndex = explicitIndex !== undefined ? explicitIndex : (prevMaxIndex ?? -1) + 1;
+  if (!Number.isSafeInteger(nextIndex) || nextIndex < 0 || nextIndex > rt.maxCollectionIndex) {
+    throw new EavProtocolError(
+      ErrorCode.CollectionLimitExceeded,
+      `Collection "${command.path}" index ${nextIndex} exceeds allowed range [0, ${rt.maxCollectionIndex}]`,
+    );
+  }
+  const existingRowCount = rt.rowRegistry.getRowCount(command.path);
+  const alreadyExists =
+    explicitIndex !== undefined && rt.rowRegistry.getRowKey(command.path, nextIndex) !== undefined;
+  if (!alreadyExists) {
+    if (existingRowCount + 1 > rt.maxCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Collection "${command.path}" exceeds maximum rows (${rt.maxCollectionRows})`,
+      );
+    }
+    if (rt.rowRegistry.getTotalRowCount() + 1 > rt.maxTotalCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Engine total collection rows exceed maximum (${rt.maxTotalCollectionRows})`,
+      );
+    }
+  }
   const result = executeAppendCollectionItem(
     command,
     schema,

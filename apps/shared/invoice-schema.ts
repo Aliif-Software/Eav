@@ -36,8 +36,8 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
         value: invoiceDate,
         validations: [
           {
-            rule: 'MATCH(value, "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
-            message: 'Invoice date must use YYYY-MM-DD format',
+            rule: 'DATE_DIFF(value, value) == 0',
+            message: 'Invoice date must be a valid YYYY-MM-DD date',
           },
         ],
         ui: {

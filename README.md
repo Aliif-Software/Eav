@@ -159,8 +159,7 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-react`) | `>= 20.0.0` |
-| Node.js (`@aliifsoftware/eav-angular`) | `>= 22.22.3` |
+| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@aliifsoftware/eav-core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
 | TypeScript | `5.x` / `6.x` (strict mode) |
 | Angular (`@aliifsoftware/eav-angular`) | `^22.0.0` (Signal Forms, partial Ivy) |

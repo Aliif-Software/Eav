@@ -20,6 +20,7 @@ import {
   type IBlackboard,
   type PatchMetadataCommand,
   PrecisionMode,
+  type ReadonlyBlackboard,
   type ValueNode,
 } from './model';
 import { cloneEvalError, cloneValue } from './transaction';
@@ -585,8 +586,8 @@ export function cloneValueNode(node: ValueNode): ValueNode {
 export function createReadOnlyBlackboardView(
   blackboard: IBlackboard,
   cloneNode: (node: ValueNode) => ValueNode = cloneValueNode,
-): IBlackboard {
-  return {
+): ReadonlyBlackboard {
+  const view: IBlackboard = {
     get: (path: string) => {
       const node = blackboard.get(path);
       return node ? cloneNode(node) : undefined;
@@ -611,4 +612,5 @@ export function createReadOnlyBlackboardView(
       return Object.freeze(snapshot);
     },
   };
+  return view;
 }

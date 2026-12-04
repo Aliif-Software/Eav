@@ -257,12 +257,46 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
     expect(multiBody.error.code).toBe(ApiErrorCode.ValidationFailed);
     expect(multiBody.error.errorsByPath['invoiceDate']).toContain(
-      'Invoice date must use YYYY-MM-DD format',
+      'Invoice date must be a valid YYYY-MM-DD date',
     );
     expect(multiBody.error.errorsByPath['itemCount']).toContain(
       'At least one line item is required',
     );
     expect(multiBody.error.errorsByPath['taxRate']).toContain('Tax rate cannot exceed 100%');
+
+    const impossibleDate = await postJson('/evaluate', {
+      invoiceDate: '2026-02-31',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(impossibleDate.status).toBe(HttpStatus.BadRequest);
+    const impossibleBody = (await impossibleDate.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(impossibleBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(impossibleBody.error.errorsByPath['invoiceDate']).toContain(
+      'Invoice date must be a valid YYYY-MM-DD date',
+    );
+
+    const nonLeapYearDate = await postJson('/evaluate', {
+      invoiceDate: '2026-02-29',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(nonLeapYearDate.status).toBe(HttpStatus.BadRequest);
+    const nonLeapBody = (await nonLeapYearDate.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(nonLeapBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(nonLeapBody.error.errorsByPath['invoiceDate']).toContain(
+      'Invoice date must be a valid YYYY-MM-DD date',
+    );
+
+    const leapYearDate = await postJson('/evaluate', {
+      invoiceDate: '2024-02-29',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(leapYearDate.status).toBe(HttpStatus.Ok);
+    const leapBody = (await leapYearDate.json()) as { values: Record<string, unknown> };
+    expect(leapBody.values['invoiceDate']).toBe('2024-02-29');
   });
 
   it('uses PrecisionMode.Decimal and applies invoiceDate cleanly per request without stale caching', async () => {

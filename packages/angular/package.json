@@ -65,7 +65,7 @@
 	},
 	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"engines": {
-		"node": ">=22.22.3"
+		"node": "^24.15.0 || ^26.0.0"
 	},
 	"dependencies": {
 		"@aliifsoftware/eav-core": "workspace:^"

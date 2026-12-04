@@ -321,6 +321,25 @@ export class CollectionRowRegistry {
     return this.maxIndex.get(collectionPath);
   }
 
+  /** Number of materialized rows currently tracked for a single collection path. */
+  getRowCount(collectionPath: string): number {
+    return this.rows.get(collectionPath)?.size ?? 0;
+  }
+
+  /** Total materialized rows across all tracked collections in the engine. */
+  getTotalRowCount(): number {
+    let total = 0;
+    for (const rows of this.rows.values()) {
+      total += rows.size;
+    }
+    return total;
+  }
+
+  /** Per-collection materialized index sets for resource-limit checks. */
+  getTrackedCollections(): ReadonlyMap<string, ReadonlyMap<string, number>> {
+    return this.rows;
+  }
+
   getRows(collectionPath: string): readonly CollectionRowEntry[] {
     const cached = this.cache.get(collectionPath);
     if (cached) return cached;

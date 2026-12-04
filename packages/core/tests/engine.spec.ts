@@ -16,6 +16,7 @@ import {
   type EngineLogger,
   FunctionName,
   HiddenValueBehavior,
+  type IBlackboard,
   PrecisionMode,
   SetValueCommand,
   DeleteCommand,
@@ -654,7 +655,7 @@ describe('EavEngine', () => {
 
     it('should expose blackboard as read-only through the public engine API', () => {
       engine.compile({ Price: { value: 100 } });
-      const blackboard = engine.getBlackboard();
+      const blackboard = engine.getBlackboard() as unknown as IBlackboard;
 
       expect(() => blackboard.set('Price', { kind: 'value', value: 999 })).toThrow('read-only');
       expect(() => blackboard.delete('Price')).toThrow('read-only');

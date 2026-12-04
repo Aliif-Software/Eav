@@ -22,8 +22,8 @@ import {
   FunctionArity,
   FunctionCallback,
   FunctionRegistrationOptions,
-  IBlackboard,
   ImportStateOptions,
+  ReadonlyBlackboard,
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
@@ -284,7 +284,7 @@ export class EavEngineService implements OnDestroy {
     for (const listener of this.compileListeners) listener();
   }
 
-  public getBlackboard(): IBlackboard | null {
+  public getBlackboard(): ReadonlyBlackboard | null {
     return this.engine?.getBlackboard() ?? null;
   }
 

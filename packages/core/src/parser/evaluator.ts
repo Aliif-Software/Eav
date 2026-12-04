@@ -731,6 +731,15 @@ export class Evaluator implements IEvaluator {
   ): EvalResult<EngineValue> {
     const testResult = this.evaluateChecked(node.test, context);
     if (!testResult.ok) return testResult;
+    if (typeof testResult.value !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: 'Ternary condition must evaluate to a boolean',
+        },
+      };
+    }
 
     const branch = testResult.value ? node.consequent : node.alternate;
     return this.evaluateChecked(branch, context);

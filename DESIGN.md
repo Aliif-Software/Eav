@@ -252,8 +252,8 @@ interface FieldVisibilityRule {
 - `ValidationSummary` contains `valid`, `ready`, `results: ValidationResult[]`,
   `errorsByPath: Record<string, string[]>`, and `evaluationErrors: Record<string, EvalError>`.
   `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
-  blackboard error nodes (`node.kind === 'error'`) and `ready` is `valid` with no
-  `evaluationErrors`.
+  blackboard error nodes (`node.kind === 'error'`) and `ready` requires `engine.isCompiled()`,
+  `valid`, and no `evaluationErrors`.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
 
@@ -295,6 +295,10 @@ interface FieldVisibilityRule {
 - `undo()` and `redo()` reject calls inside an active batch (`EAV_UNDO_INSIDE_BATCH`,
   `EAV_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
   `importState()` and restore prior stacks if `importState()` throws.
+- `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
+  through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
+  only after an outermost transaction commits cleanly so rejected or rolled-back imports never
+  cancel pending async validations.
 - `subscribeToCompiles()` clears history atomically when a new schema compiles.
 - `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
   from `engine.getSchemaVersion()`.
@@ -317,13 +321,15 @@ interface FieldVisibilityRule {
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
-- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`.
+- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`, and both `IF(cond, a, b)` and ternary `cond ? a : b` require a boolean condition (`ErrorCode.EvalTypeMismatch` otherwise).
 - `validateSchemaDefinition()` rejects `collection` fields that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), including nested `itemSchema` fields, and `lintSchema()` emits `SchemaLintCode.InvalidCollectionField` errors and `SchemaLintCode.RedundantFieldValue` warnings.
 - `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths (`!Object.hasOwn(schema, path)`) and collection roots with `ErrorCode.InvalidCommand`, while keeping `ResetScope.Subtree` working across dotted prefixes.
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
+- `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and
@@ -402,6 +408,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
 | `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements
 

@@ -11,7 +11,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
-const EXPECTED_ANGULAR_NODE_ENGINE = '>=22.22.3';
+const EXPECTED_NODE_ENGINE = '^24.15.0 || ^26.0.0';
 const PACKAGES = ['core', 'angular', 'react'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
@@ -344,6 +344,18 @@ async function verifyAngularPartialIvyArtifacts(angularDir) {
   }
 }
 
+const rootPkgPath = path.join(root, 'package.json');
+if (!fs.existsSync(rootPkgPath)) {
+  errors.push(`Missing ${rootPkgPath}`);
+} else {
+  const rootManifest = JSON.parse(fs.readFileSync(rootPkgPath, 'utf8'));
+  if (rootManifest.engines?.node !== EXPECTED_NODE_ENGINE) {
+    errors.push(
+      `root package.json: expected engines.node "${EXPECTED_NODE_ENGINE}", found "${rootManifest.engines?.node}"`,
+    );
+  }
+}
+
 const corePkgPath = path.join(root, 'packages', 'core', 'package.json');
 if (!fs.existsSync(corePkgPath)) {
   console.error(`Release verification failed: missing ${corePkgPath}`);
@@ -410,9 +422,9 @@ for (const pkg of PACKAGES) {
     }
   }
 
-  if (pkg === 'angular' && manifest.engines?.node !== EXPECTED_ANGULAR_NODE_ENGINE) {
+  if (manifest.engines?.node !== EXPECTED_NODE_ENGINE) {
     errors.push(
-      `${manifest.name}: expected engines.node "${EXPECTED_ANGULAR_NODE_ENGINE}", found "${manifest.engines?.node}"`,
+      `${manifest.name}: expected engines.node "${EXPECTED_NODE_ENGINE}", found "${manifest.engines?.node}"`,
     );
   }
 

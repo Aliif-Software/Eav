@@ -186,14 +186,14 @@ export function useEavEngineLifecycle(
       const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
       if (isAuthoringSchema(initialSchema)) {
         const result = new SchemaTransform(compileOpts).transform(initialSchema);
-        uiSchemas.set(engine, result.uiSchema);
         engine.compile(result.coreSchema, {
           ...compileOpts,
           schemaVersion: compileOpts.schemaVersion ?? result.schemaVersion,
         });
+        uiSchemas.set(engine, result.uiSchema);
       } else {
-        uiSchemas.set(engine, undefined);
         engine.compile(initialSchema, options ? compileOpts : undefined);
+        uiSchemas.set(engine, undefined);
       }
     }
     publishEngineStoreSnapshot(engine, null, validation);
@@ -207,14 +207,14 @@ export function useEavEngineLifecycle(
       registerEngineExtensions(engine, validation, compileOpts);
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOpts).transform(schema);
-        uiSchemas.set(engine, result.uiSchema);
         engine.compile(result.coreSchema, {
           ...compileOpts,
           schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion,
         });
+        uiSchemas.set(engine, result.uiSchema);
       } else {
-        uiSchemas.set(engine, undefined);
         engine.compile(schema, compileOpts);
+        uiSchemas.set(engine, undefined);
       }
       publishEngineStoreSnapshot(engine, null, validation);
       notifyEngineListeners(engine);

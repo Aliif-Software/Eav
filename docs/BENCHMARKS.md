@@ -22,8 +22,8 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 144.61 kB | 36.39 kB |
-| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 144.91 kB | 36.54 kB |
+| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 150.38 kB | 37.73 kB |
+| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 150.65 kB | 37.80 kB |
 | `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 170.64 kB | 22.97 kB |
 | `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 17.76 kB | 5.69 kB |
 
