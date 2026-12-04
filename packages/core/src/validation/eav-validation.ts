@@ -3,8 +3,9 @@ import type { EavEngine } from '../core/engine';
 import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
 import { EavProtocolError } from '../core/errors';
 import type { ChangeSet, EavField, EavSchema, EngineValue } from '../core/model';
+import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
 import { cloneValue, valuesEqual } from '../core/transaction';
-import { extractDependencies } from '../graph/dependency-graph';
+import { extractDependencies, wildcardPatternToRegex } from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 
 export type CustomValidatorFn = (
@@ -89,6 +90,18 @@ export class EavValidation {
   private readonly validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
+  private readonly syncResultCache = new Map<string, ValidationResult>();
+  private readonly validationReverseDeps = new Map<string, Set<string>>();
+  private readonly validationWildcardReverseDeps = new Map<
+    string,
+    Map<string, Map<string, RegExp | null>>
+  >();
+  private readonly validationDepsByTarget = new Map<
+    string,
+    { readonly exact: Set<string>; readonly wildcard: Set<string> }
+  >();
+  private readonly pendingDirtyPaths = new Set<string>();
+  private readonly pendingCandidatePaths = new Set<string>();
   private asyncValidationSource: AsyncValidationSource | null = null;
   private detachObserver: (() => void) | null = null;
 
@@ -113,16 +126,25 @@ export class EavValidation {
         this.initializeValidationRules(schema);
       },
       onFieldCompiled: (path, field) => {
-        this.updateValidationRulesForPath(path, field);
+        this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
+        this.syncResultCache.delete(path);
+        this.pendingCandidatePaths.add(path);
+        if (this.validationRules.has(path)) {
+          this.pendingDirtyPaths.add(path);
+        }
       },
       onFieldRemoved: (path) => {
         this.validationRules.delete(path);
+        this.unregisterValidationDependencies(path);
+        this.syncResultCache.delete(path);
         this.fieldSliceCache.delete(path);
+        this.pendingDirtyPaths.delete(path);
+        this.pendingCandidatePaths.delete(path);
       },
       onSchemaRestored: (schema) => {
         this.initializeValidationRules(schema);
         for (const cachedPath of this.fieldSliceCache.keys()) {
-          if (!(cachedPath in schema)) {
+          if (!Object.hasOwn(schema, cachedPath)) {
             this.fieldSliceCache.delete(cachedPath);
           }
         }
@@ -132,6 +154,7 @@ export class EavValidation {
       },
       onBeforeEmit: (changeSet) => {
         this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
+        this.refreshDirtyValidations(changeSet);
         this.runValidations();
       },
       onDestroy: () => {
@@ -140,7 +163,7 @@ export class EavValidation {
     });
 
     if (engine.isCompiled()) {
-      this.initializeValidationRules(engine.getSchema());
+      this.initializeValidationRules(this.host.getReadonlySchema());
     }
   }
 
@@ -151,6 +174,18 @@ export class EavValidation {
       throw new EavProtocolError(ErrorCode.InvalidValidatorName, 'Validator name cannot be empty');
     }
     this.customValidators.set(key, validate);
+    if (this.engine.isCompiled()) {
+      const schema = this.host.getReadonlySchema();
+      for (const [path, field] of Object.entries(schema)) {
+        if (!field.validations?.some((v) => v.rule.trim() === key)) continue;
+        this.updateValidationRulesForPath(path, field, schema);
+        this.syncResultCache.delete(path);
+        const rules = this.validationRules.get(path);
+        if (rules && rules.length > 0) {
+          this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+        }
+      }
+    }
   }
 
   hasValidator(name: string): boolean {
@@ -158,18 +193,20 @@ export class EavValidation {
   }
 
   validateField(path: string): ValidationResult {
-    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
-      return { path, valid: true, errors: [], warnings: [] };
-    }
     const rules = this.validationRules.get(path);
     if (!rules || rules.length === 0) {
       return { path, valid: true, errors: [], warnings: [] };
     }
+    const cached = this.syncResultCache.get(path);
+    if (cached) {
+      return cached;
+    }
 
-    const node = this.host.getRawBlackboardNode(path);
-    const value = node?.kind === 'value' ? node.value : undefined;
-
-    return this.evaluateRules(path, value, rules);
+    const result = this.computeSyncValidation(path, rules);
+    if (this.engine.isCompiled()) {
+      this.syncResultCache.set(path, result);
+    }
+    return result;
   }
 
   validateFieldValue(path: string, value: EngineValue): ValidationResult {
@@ -329,6 +366,12 @@ export class EavValidation {
     this.validationRules.clear();
     this.validationListeners.clear();
     this.fieldSliceCache.clear();
+    this.syncResultCache.clear();
+    this.validationReverseDeps.clear();
+    this.validationWildcardReverseDeps.clear();
+    this.validationDepsByTarget.clear();
+    this.pendingDirtyPaths.clear();
+    this.pendingCandidatePaths.clear();
   }
 
   private getMergedFieldValidation(path: string): ValidationResult {
@@ -347,14 +390,39 @@ export class EavValidation {
     };
   }
 
+  private computeSyncValidation(path: string, rules: readonly ValidationRule[]): ValidationResult {
+    if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
+      return { path, valid: true, errors: [], warnings: [] };
+    }
+    const node = this.host.getRawBlackboardNode(path);
+    const value = node?.kind === 'value' ? node.value : undefined;
+    return this.evaluateRules(path, value, rules);
+  }
+
   private initializeValidationRules(schema: Readonly<EavSchema>): void {
     this.validationRules.clear();
+    this.validationReverseDeps.clear();
+    this.validationWildcardReverseDeps.clear();
+    this.validationDepsByTarget.clear();
+    this.syncResultCache.clear();
+    this.pendingDirtyPaths.clear();
+    this.pendingCandidatePaths.clear();
     for (const [path, field] of Object.entries(schema)) {
-      this.updateValidationRulesForPath(path, field);
+      this.updateValidationRulesForPath(path, field, schema);
+    }
+    if (this.engine.isCompiled()) {
+      for (const [path, rules] of this.validationRules) {
+        this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+      }
     }
   }
 
-  private updateValidationRulesForPath(path: string, field: EavField): void {
+  private updateValidationRulesForPath(
+    path: string,
+    field: EavField,
+    schema: Readonly<EavSchema>,
+  ): void {
+    this.unregisterValidationDependencies(path);
     if (!field.validations || field.validations.length === 0) {
       this.validationRules.delete(path);
       return;
@@ -381,12 +449,170 @@ export class EavValidation {
       };
     });
     this.validationRules.set(path, rules);
+    this.registerValidationDependenciesForField(path, field, schema, rules);
+  }
+
+  private registerValidationDependenciesForField(
+    path: string,
+    field: EavField,
+    schema: Readonly<EavSchema>,
+    rules: readonly ValidationRule[],
+  ): void {
+    const rawDeps: string[] = [];
+    for (const rule of rules) {
+      if (!rule.rawDependencies) continue;
+      for (const dep of rule.rawDependencies) {
+        if (dep === 'value' || isRuntimeScopedBinding(dep)) continue;
+        rawDeps.push(dep);
+      }
+    }
+    if (field.visibility?.rule) {
+      const visAst = this.host.parseExpression(field.visibility.rule);
+      if (visAst.ok) {
+        for (const dep of extractDependencies(visAst.node)) {
+          if (isRuntimeScopedBinding(dep)) continue;
+          rawDeps.push(dep);
+        }
+      }
+    }
+
+    this.addValidationReverseDep(path, path);
+    for (const resolved of canonicalizeItemDependencies(path, rawDeps, schema)) {
+      this.addValidationReverseDep(path, resolved);
+    }
+  }
+
+  private addValidationReverseDep(targetPath: string, dep: string): void {
+    let tracked = this.validationDepsByTarget.get(targetPath);
+    if (!tracked) {
+      tracked = { exact: new Set(), wildcard: new Set() };
+      this.validationDepsByTarget.set(targetPath, tracked);
+    }
+
+    if (dep.includes('[*]')) {
+      const normalized = dep.replace(/\[\d+\]/g, '[*]');
+      tracked.wildcard.add(normalized);
+      let targets = this.validationWildcardReverseDeps.get(normalized);
+      if (!targets) {
+        targets = new Map();
+        this.validationWildcardReverseDeps.set(normalized, targets);
+      }
+      let patterns = targets.get(targetPath);
+      if (!patterns) {
+        patterns = new Map();
+        targets.set(targetPath, patterns);
+      }
+      patterns.set(dep, dep === normalized ? null : wildcardPatternToRegex(dep));
+      return;
+    }
+
+    tracked.exact.add(dep);
+    let targets = this.validationReverseDeps.get(dep);
+    if (!targets) {
+      targets = new Set();
+      this.validationReverseDeps.set(dep, targets);
+    }
+    targets.add(targetPath);
+  }
+
+  private unregisterValidationDependencies(targetPath: string): void {
+    const tracked = this.validationDepsByTarget.get(targetPath);
+    if (!tracked) return;
+
+    for (const exactDep of tracked.exact) {
+      const targets = this.validationReverseDeps.get(exactDep);
+      if (!targets) continue;
+      targets.delete(targetPath);
+      if (targets.size === 0) {
+        this.validationReverseDeps.delete(exactDep);
+      }
+    }
+    for (const wildcardKey of tracked.wildcard) {
+      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
+      if (!targets) continue;
+      targets.delete(targetPath);
+      if (targets.size === 0) {
+        this.validationWildcardReverseDeps.delete(wildcardKey);
+      }
+    }
+    this.validationDepsByTarget.delete(targetPath);
+  }
+
+  private collectAffectedValidationPaths(candidatePath: string, affected: Set<string>): void {
+    const direct = this.validationReverseDeps.get(candidatePath);
+    if (direct) {
+      for (const target of direct) {
+        affected.add(target);
+      }
+    }
+
+    if (this.validationWildcardReverseDeps.size === 0 || !candidatePath.includes('[')) {
+      return;
+    }
+
+    const matchWildcardBucket = (wildcardKey: string, concretePath: string): void => {
+      const targets = this.validationWildcardReverseDeps.get(wildcardKey);
+      if (!targets) return;
+      for (const [targetPath, patterns] of targets) {
+        if (affected.has(targetPath)) continue;
+        for (const matcher of patterns.values()) {
+          if (matcher === null || matcher.test(concretePath)) {
+            affected.add(targetPath);
+            break;
+          }
+        }
+      }
+    };
+
+    matchWildcardBucket(candidatePath.replace(/\[\d+\]/g, '[*]'), candidatePath);
+
+    for (const match of candidatePath.matchAll(/\[\d+\]/g)) {
+      if (match.index === undefined) continue;
+      const rawPrefix = candidatePath.slice(0, match.index + match[0].length);
+      matchWildcardBucket(rawPrefix.replace(/\[\d+\]/g, '[*]'), rawPrefix);
+    }
+  }
+
+  private refreshDirtyValidations(changeSet: ChangeSet): void {
+    const affected = new Set<string>(this.pendingDirtyPaths);
+    this.pendingDirtyPaths.clear();
+
+    for (const candidatePath of this.pendingCandidatePaths) {
+      this.collectAffectedValidationPaths(candidatePath, affected);
+    }
+    this.pendingCandidatePaths.clear();
+
+    for (const path of Object.keys(changeSet.changes)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+    for (const path of changeSet.deletedPaths) {
+      this.collectAffectedValidationPaths(path, affected);
+      if (!this.validationRules.has(path)) {
+        this.syncResultCache.delete(path);
+        this.fieldSliceCache.delete(path);
+      }
+    }
+    for (const path of Object.keys(changeSet.errors)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+    for (const path of Object.keys(changeSet.visibilityChanges)) {
+      this.collectAffectedValidationPaths(path, affected);
+    }
+
+    for (const path of affected) {
+      const rules = this.validationRules.get(path);
+      if (!rules || rules.length === 0) {
+        this.syncResultCache.delete(path);
+        continue;
+      }
+      this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
+    }
   }
 
   private evaluateRules(
     path: string,
     value: EngineValue | undefined,
-    rules: ValidationRule[],
+    rules: readonly ValidationRule[],
   ): ValidationResult {
     const errors: Array<{ message: string; rule: string }> = [];
     const warnings: Array<{ message: string; rule: string }> = [];

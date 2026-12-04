@@ -205,7 +205,6 @@ packages/react                 React hooks, form context, and headless primitive
 - [Known Limitations](./docs/LIMITATIONS.md)
 - [Roadmap](./ROADMAP.md)
 - [Security Policy](./SECURITY.md)
-- [Release Guide](./docs/RELEASING.md)
 - [Changelog](./CHANGELOG.md)
 - [Style Guide](./STYLE_GUIDE.md)
 
@@ -456,6 +455,12 @@ interface FieldVisibilityRule {
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
   when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
   `field.precision` or `EngineOptions.defaultPrecision`).
+- `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
+  dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
+  avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
+  changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
+  results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
+  current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
@@ -480,6 +485,11 @@ interface FieldVisibilityRule {
 
 ### 4.8 React 19 adapter
 
+- `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
+  calling `registerEngineValidation()` only) and guards initial extension registration and
+  `initialSchema` compilation with a module-level `WeakSet<EavEngine>` (`initializedEngines`). Under
+  `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
+  zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
 - `<EavNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.
@@ -739,7 +749,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -1260,76 +1270,6 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).
 
-## Source: docs/RELEASING.md
-
-# Releasing
-
-## Version Policy (`0.x`)
-
-Packages in this monorepo are versioned together:
-
-- `@aliifsoftware/eav-core`
-- `@aliifsoftware/eav-angular`
-- `@aliifsoftware/eav-react`
-
-During `0.x` development, use patch increments for bug fixes and minor increments for new features or breaking changes documented in `CHANGELOG.md`.
-
-## Preview Releases
-
-Preview builds use a prerelease version across all three packages, for example `0.1.0-rc.4`, a matching `publishConfig.tag` (for example `"rc"`), and a matching git tag `v0.1.0-rc.4`. The Release workflow verifies that all three packages match and stages prerelease versions under their configured dist-tag (defaulting to `beta` for `-beta.*`, `rc` for `-rc.*`, or `next` otherwise):
-
-```bash
-# Set the same prerelease version and publishConfig.tag in all three package.json files, then:
-git tag v0.1.0-rc.4
-git push origin v0.1.0-rc.4
-```
-
-Consumers install the preview with:
-
-```bash
-pnpm add @aliifsoftware/eav-core@rc @aliifsoftware/eav-angular@rc @aliifsoftware/eav-react@rc
-```
-
-Stable versions (e.g. `0.1.0`) are published under `latest`.
-
-## Pre-Release Checklist
-
-Run the full verification suite from the workspace root:
-
-```bash
-pnpm install
-pnpm run check
-node scripts/verify-release.mjs
-```
-
-Verify that:
-
-- [ ] `CHANGELOG.md` includes an entry for the target version
-- [ ] `version` fields match across `packages/core/package.json`, `packages/angular/package.json`, and `packages/react/package.json`
-- [ ] `docs/LIMITATIONS.md` and `API.md` reflect any public API changes
-- [ ] CI passes on the target commit
-
-## Tagging and Publishing
-
-```bash
-git checkout main
-git pull
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-Pushing a `v*` tag triggers the GitHub Actions **Release** workflow, which:
-
-1. Runs `pnpm run check`
-2. Stages `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react` on npm
-
-Each staged release is reviewed and approved by a maintainer on npmjs.com before it becomes public.
-
-## Post-Release
-
-1. Create a GitHub Release from the pushed tag using the corresponding section from `CHANGELOG.md`.
-2. Ensure an empty `## [Unreleased]` section remains at the top of `CHANGELOG.md`.
-
 ## Source: ROADMAP.md
 
 # Roadmap
@@ -1349,9 +1289,6 @@ welcome.
 
 ## Post `0.1.0` Candidates
 
-- **Incremental dirty-path validation listeners:** Track validation dependency reverse edges in
-  `EavValidation` so `subscribeToValidations()` recomputes only affected paths on commit instead of
-  calling `validateAll()`.
 - **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
   evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
   semantics.
@@ -1382,6 +1319,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- `EavValidation` now caches synchronous per-path outcomes in `syncResultCache` with reverse dependency edges across rule dependencies, visibility dependencies, and wildcard collection prefixes so `onBeforeEmit()` recomputes only affected validated paths before notifying `subscribeToValidations()` listeners.
+
+### Fixed
+
+- `useEavEngine()` in `@aliifsoftware/eav-react` keeps `useState` pure and guards one-time extension registration and `initialSchema` compilation with a module-level `WeakSet<EavEngine>`, preventing double `plugin.init()` and `plugin.onCompile()` calls under React `<StrictMode>` without adding `useEffect` disposal.
+
+### Tests
+
+- Added `fast-check` property invariants for nested parent and child collection `AppendItem`, `RemoveItem`, `SetValue`, forced batch rollbacks, and `exportState()` / `importState()` round-trips in `packages/core/tests/protocol.fast-check.spec.ts`, plus randomized malformed and read-only command boundary checks across `dispatch()`, `execute()`, `batch()`, and `preview()` in `packages/core/tests/protocol-errors.spec.ts`.
 
 ## [0.1.0-rc.4] - 2026-12-03
 

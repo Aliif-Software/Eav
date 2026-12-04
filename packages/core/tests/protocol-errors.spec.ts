@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -452,5 +453,136 @@ describe('Unified EavProtocolError contract', () => {
     );
 
     engine.destroy();
+  });
+
+  it('rejects randomized malformed and read-only boundary commands across all entrypoints without mutating state', () => {
+    const schema = {
+      price: { value: 10 },
+      qty: { value: 2 },
+      total: { rule: 'price * qty' },
+      items: {
+        collection: {
+          itemSchema: {
+            amount: { value: 5 },
+            doubled: { rule: 'amount * 2' },
+          },
+        },
+      },
+    };
+
+    const invalidCommandArb = fc.oneof(
+      fc.record({
+        expectedCode: fc.constant(ErrorCode.ReadOnlyComputedField),
+        command: fc.oneof(
+          fc.record({
+            type: fc.constant(CommandType.SetValue),
+            path: fc.constantFrom('total', 'items[0].doubled'),
+            payload: fc.integer({ min: -50, max: 50 }),
+            origin: fc.constant(CommandOrigin.User),
+          }),
+          fc.record({
+            type: fc.constant(CommandType.Delete),
+            path: fc.constantFrom('total', 'items[0].doubled'),
+            origin: fc.constant(CommandOrigin.User),
+          }),
+          fc.record({
+            type: fc.constant(CommandType.Reset),
+            path: fc.constantFrom('total', 'items[0].doubled'),
+            origin: fc.constant(CommandOrigin.User),
+          }),
+        ),
+      }),
+      fc.record({
+        expectedCode: fc.constant(ErrorCode.InvalidCommand),
+        command: fc.oneof(
+          fc.record({
+            type: fc.constant(CommandType.SetValue),
+            path: fc.constantFrom('price', 'qty'),
+            payload: fc.oneof(
+              fc.constant(Number.NaN),
+              fc.constant(Number.POSITIVE_INFINITY),
+              fc.constant(Number.NEGATIVE_INFINITY),
+              fc.record({ nested: fc.integer() }),
+            ),
+            origin: fc.constant(CommandOrigin.User),
+          }),
+          fc.record({
+            type: fc.constant(CommandType.PatchMetadata),
+            path: fc.constant('price'),
+            payload: fc.oneof(
+              fc.record({ unknownKey: fc.boolean() }),
+              fc.record({ bogusFlag: fc.string() }),
+            ),
+            origin: fc.constant(CommandOrigin.System),
+          }),
+          fc.record({
+            type: fc.constant(CommandType.RemoveItem),
+            path: fc.constant('items'),
+            index: fc.integer({ min: -20, max: -1 }),
+            origin: fc.constant(CommandOrigin.User),
+          }),
+        ),
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        invalidCommandArb,
+        fc.constantFrom('dispatch', 'execute', 'batch', 'preview'),
+        ({ expectedCode, command }, entry) => {
+          const engine = new EavEngine();
+          engine.compile(schema);
+          engine.appendItem('items', { amount: 7 });
+
+          let emissions = 0;
+          engine.subscribe(() => {
+            emissions += 1;
+          });
+
+          const beforeSnapshot = engine.getBlackboard().snapshot();
+          const beforeExport = engine.exportState();
+          const beforeRows = engine.getCollectionRows('items');
+          const beforeSchema = engine.getSchema();
+
+          const typedCommand = command as unknown as ActionCommand;
+          expectProtocolError(() => {
+            if (entry === 'dispatch') {
+              engine.dispatch(typedCommand);
+            } else if (entry === 'execute') {
+              engine.execute([
+                {
+                  type: CommandType.SetValue,
+                  path: 'price',
+                  payload: 99,
+                  origin: CommandOrigin.User,
+                },
+                typedCommand,
+              ]);
+            } else if (entry === 'batch') {
+              engine.batch((dispatch) => {
+                dispatch({
+                  type: CommandType.AppendItem,
+                  path: 'items',
+                  payload: { amount: 11 },
+                  origin: CommandOrigin.User,
+                });
+                dispatch(typedCommand);
+              });
+            } else {
+              engine.preview([typedCommand]);
+            }
+          }, expectedCode);
+
+          expect(emissions).toBe(0);
+          expect(engine.getBlackboard().snapshot()).toEqual(beforeSnapshot);
+          expect(engine.exportState()).toEqual(beforeExport);
+          expect(engine.getCollectionRows('items')).toEqual(beforeRows);
+          expect(engine.getSchema()).toEqual(beforeSchema);
+
+          engine.destroy();
+        },
+      ),
+      { numRuns: 50 },
+    );
   });
 });

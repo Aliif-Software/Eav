@@ -109,7 +109,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 

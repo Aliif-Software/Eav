@@ -16,7 +16,6 @@ collections, static schema linting, and undo and redo history.
 
 ## Project records
 
-- [Release guide](docs/RELEASING.md): release process.
 - [Changelog](CHANGELOG.md): notable changes and breaking changes.
 - [Contributing](CONTRIBUTING.md): development workflow and checks.
 - [Security](SECURITY.md): reporting policy.

@@ -15,9 +15,6 @@ welcome.
 
 ## Post `0.1.0` Candidates
 
-- **Incremental dirty-path validation listeners:** Track validation dependency reverse edges in
-  `EavValidation` so `subscribeToValidations()` recomputes only affected paths on commit instead of
-  calling `validateAll()`.
 - **Pre-resolved wildcard arrays:** Pass concrete collection arrays directly into wildcard aggregate
   evaluation to bring 10,000-row `SUM` latency below 1 ms while keeping exact full-recompute
   semantics.

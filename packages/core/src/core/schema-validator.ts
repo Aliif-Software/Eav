@@ -41,7 +41,7 @@ export function canonicalizeSingleDependency(
   dep: string,
   indices: readonly RegExpMatchArray[],
   itemPrefix: string | undefined,
-  schema?: EavSchema,
+  schema?: Readonly<EavSchema>,
 ): string {
   const parentMatch = dep.match(/^\$parent(\d*)\.(.+)$/);
   if (parentMatch) {
@@ -67,7 +67,7 @@ export function canonicalizeSingleDependency(
 export function canonicalizeItemDependencies(
   path: string,
   dependencies: string[],
-  schema?: EavSchema,
+  schema?: Readonly<EavSchema>,
 ): string[] {
   const indices = [...path.matchAll(/\[(\d+)\]/g)];
   const itemMatch = path.match(/^(.*\[\d+\])\.(.+)$/);

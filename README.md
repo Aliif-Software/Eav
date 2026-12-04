@@ -199,7 +199,6 @@ packages/react                 React hooks, form context, and headless primitive
 - [Known Limitations](./docs/LIMITATIONS.md)
 - [Roadmap](./ROADMAP.md)
 - [Security Policy](./SECURITY.md)
-- [Release Guide](./docs/RELEASING.md)
 - [Changelog](./CHANGELOG.md)
 - [Style Guide](./STYLE_GUIDE.md)
 

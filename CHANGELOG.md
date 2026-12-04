@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `EavValidation` now caches synchronous per-path outcomes in `syncResultCache` with reverse dependency edges across rule dependencies, visibility dependencies, and wildcard collection prefixes so `onBeforeEmit()` recomputes only affected validated paths before notifying `subscribeToValidations()` listeners.
+
+### Fixed
+
+- `useEavEngine()` in `@aliifsoftware/eav-react` keeps `useState` pure and guards one-time extension registration and `initialSchema` compilation with a module-level `WeakSet<EavEngine>`, preventing double `plugin.init()` and `plugin.onCompile()` calls under React `<StrictMode>` without adding `useEffect` disposal.
+
+### Tests
+
+- Added `fast-check` property invariants for nested parent and child collection `AppendItem`, `RemoveItem`, `SetValue`, forced batch rollbacks, and `exportState()` / `importState()` round-trips in `packages/core/tests/protocol.fast-check.spec.ts`, plus randomized malformed and read-only command boundary checks across `dispatch()`, `execute()`, `batch()`, and `preview()` in `packages/core/tests/protocol-errors.spec.ts`.
+
 ## [0.1.0-rc.4] - 2026-12-03
 
 ### Added

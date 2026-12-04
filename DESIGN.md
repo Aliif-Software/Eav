@@ -239,6 +239,12 @@ interface FieldVisibilityRule {
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
   when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
   `field.precision` or `EngineOptions.defaultPrecision`).
+- `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
+  dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
+  avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
+  changes, deletions, errors, or visibility flips are recomputed before notifying listeners with merged
+  results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
+  current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
 - `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
@@ -263,6 +269,11 @@ interface FieldVisibilityRule {
 
 ### 4.8 React 19 adapter
 
+- `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
+  calling `registerEngineValidation()` only) and guards initial extension registration and
+  `initialSchema` compilation with a module-level `WeakSet<EavEngine>` (`initializedEngines`). Under
+  `<StrictMode>`, `plugin.init()` and `plugin.onCompile()` execute once on the surviving instance with
+  zero `useEffect` hooks, preserving React 19 `<Activity mode="hidden">` safety.
 - One cached immutable snapshot per committed transaction through `useSyncExternalStore`.
 - Render children directly inside `EavFormContext.Provider`. Do not mutate React context refs during render.
 - `<EavNode>` takes optional `labels` for the collection `add` and `remove` buttons. Keep the English defaults for callers that do not localize.

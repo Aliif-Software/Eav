@@ -998,11 +998,6 @@ const history = useEavHistory(eav.engine);
             description: 'Released changes by version.',
           },
           {
-            label: 'Release guide',
-            href: repo('docs/RELEASING.md'),
-            description: 'Versioning, tags, and dist-tags.',
-          },
-          {
             label: 'Style guide',
             href: repo('STYLE_GUIDE.md'),
             description: 'Repository conventions and formatting rules.',

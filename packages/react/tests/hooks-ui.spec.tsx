@@ -421,7 +421,9 @@ describe('React hook isolation and core-backed row identity', () => {
     expect((caught as EavProtocolError).code).toBe(ErrorCode.RegistryFrozen);
   });
 
-  it('keeps useEavEngine alive across StrictMode remounts without useEffect disposal', () => {
+  it('keeps useEavEngine alive across StrictMode remounts and runs plugin lifecycle once', () => {
+    const initSpy = vi.fn();
+    const onCompileSpy = vi.fn();
     const onDestroySpy = vi.fn();
     const latestRef: { current: ReturnType<typeof useEavEngine> | null } = { current: null };
 
@@ -432,7 +434,8 @@ describe('React hook isolation and core-backed row identity', () => {
           plugins: [
             {
               name: 'disposal-probe',
-              init() {},
+              init: initSpy,
+              onCompile: onCompileSpy,
               onDestroy: onDestroySpy,
             },
           ],
@@ -448,14 +451,18 @@ describe('React hook isolation and core-backed row identity', () => {
       </StrictMode>,
     );
 
-    expect(onDestroySpy).not.toHaveBeenCalled();
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(onCompileSpy).toHaveBeenCalledTimes(1);
+    expect(onDestroySpy).toHaveBeenCalledTimes(0);
     expect(view.getByTestId('doubled').textContent).toBe('4');
 
     act(() => {
       latestRef.current?.setValue('count', 7);
     });
     expect(view.getByTestId('doubled').textContent).toBe('14');
-    expect(onDestroySpy).not.toHaveBeenCalled();
+    expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(onCompileSpy).toHaveBeenCalledTimes(1);
+    expect(onDestroySpy).toHaveBeenCalledTimes(0);
     expect(latestRef.current?.engine.isCompiled()).toBe(true);
 
     view.unmount();

@@ -239,3 +239,8 @@ bundle-analyzer.html
 
 # esbuild metadata
 meta.json
+
+# misc
+.tmp.driveupload/
+.tmp.drivedownload/
+node_modules

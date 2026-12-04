@@ -11,7 +11,6 @@ const allowedSources = [
   'API.md',
   'docs/COMPARISON.md',
   'docs/LIMITATIONS.md',
-  'docs/RELEASING.md',
   'ROADMAP.md',
   'CHANGELOG.md',
   'CONTRIBUTING.md',

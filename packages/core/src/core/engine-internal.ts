@@ -28,6 +28,7 @@ export interface EngineInternalHost {
     valueOverride?: EngineValue,
   ): EvalResult<EngineValue>;
   getRawBlackboardNode(path: string): ValueNode | undefined;
+  getReadonlySchema(): Readonly<EavSchema>;
 }
 
 export interface EngineWithInternalHost {

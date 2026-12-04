@@ -220,6 +220,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       evaluateFieldExpression: (path, ast, rawDependencies, valueOverride) =>
         this.evaluateFieldExpression(path, ast, rawDependencies, valueOverride),
       getRawBlackboardNode: (path) => this.blackboard.get(path),
+      getReadonlySchema: () => this.schema,
     };
   }
 

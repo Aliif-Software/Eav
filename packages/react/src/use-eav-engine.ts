@@ -84,6 +84,7 @@ export interface UseEavEngineResult {
 }
 
 const uiSchemas = new WeakMap<EavEngine, AuthoringSchema | undefined>();
+const initializedEngines = new WeakSet<EavEngine>();
 
 function lookupUiField(
   schema: AuthoringSchema | undefined,
@@ -143,24 +144,28 @@ export function useEavEngine(
     const createdEngine = new EavEngine(undefined, undefined, options?.engineOptions);
     const createdValidation = new EavValidation(createdEngine);
     registerEngineValidation(createdEngine, createdValidation);
-    registerEngineExtensions(createdEngine, createdValidation, options);
+    return { engine: createdEngine, validation: createdValidation };
+  });
+
+  if (!initializedEngines.has(engine)) {
+    initializedEngines.add(engine);
+    registerEngineExtensions(engine, validation, options);
     if (initialSchema) {
       const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
       if (isAuthoringSchema(initialSchema)) {
         const result = new SchemaTransform(compileOpts).transform(initialSchema);
-        uiSchemas.set(createdEngine, result.uiSchema);
-        createdEngine.compile(result.coreSchema, {
+        uiSchemas.set(engine, result.uiSchema);
+        engine.compile(result.coreSchema, {
           ...compileOpts,
           schemaVersion: compileOpts.schemaVersion ?? result.schemaVersion,
         });
       } else {
-        uiSchemas.set(createdEngine, undefined);
-        createdEngine.compile(initialSchema, options ? compileOpts : undefined);
+        uiSchemas.set(engine, undefined);
+        engine.compile(initialSchema, options ? compileOpts : undefined);
       }
     }
-    publishEngineStoreSnapshot(createdEngine, null, createdValidation);
-    return { engine: createdEngine, validation: createdValidation };
-  });
+    publishEngineStoreSnapshot(engine, null, validation);
+  }
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => {

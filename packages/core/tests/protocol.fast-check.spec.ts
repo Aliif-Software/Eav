@@ -774,4 +774,220 @@ describe('real EAV engine protocol invariants (fast-check)', () => {
       { numRuns: 40 },
     );
   });
+
+  it('preserves nested collection structural invariants, rollback, and round-trip exportState()', () => {
+    const nestedSchema = {
+      groups: {
+        collection: {
+          itemSchema: {
+            label: { value: 'G' },
+            items: {
+              collection: {
+                itemSchema: {
+                  qty: { value: 1 },
+                },
+              },
+            },
+          },
+        },
+      },
+      grandTotal: { rule: 'SUM(groups[*].items[*].qty)' },
+    };
+
+    const opArb = fc.oneof(
+      fc.record({
+        kind: fc.constant('appendGroup' as const),
+        seed: fc.integer({ min: 1, max: 9 }),
+      }),
+      fc.record({
+        kind: fc.constant('removeGroup' as const),
+        slot: fc.integer({ min: 0, max: 4 }),
+      }),
+      fc.record({
+        kind: fc.constant('appendChild' as const),
+        groupSlot: fc.integer({ min: 0, max: 4 }),
+        qty: fc.integer({ min: -10, max: 20 }),
+      }),
+      fc.record({
+        kind: fc.constant('removeChild' as const),
+        groupSlot: fc.integer({ min: 0, max: 4 }),
+        childSlot: fc.integer({ min: 0, max: 4 }),
+      }),
+      fc.record({
+        kind: fc.constant('setChild' as const),
+        groupSlot: fc.integer({ min: 0, max: 4 }),
+        childSlot: fc.integer({ min: 0, max: 4 }),
+        qty: fc.integer({ min: -10, max: 20 }),
+      }),
+      fc.record({
+        kind: fc.constant('rollbackBatch' as const),
+        groupSlot: fc.integer({ min: 0, max: 4 }),
+        qty: fc.integer({ min: 1, max: 15 }),
+      }),
+    );
+
+    fc.assert(
+      fc.property(fc.array(opArb, { minLength: 1, maxLength: 20 }), (ops) => {
+        const engine = new EavEngine();
+        engine.compile(nestedSchema);
+
+        for (const op of ops) {
+          const groupRows = engine.getCollectionRows('groups');
+
+          if (op.kind === 'appendGroup') {
+            engine.appendItem('groups', { label: `G-${op.seed}` });
+          } else if (op.kind === 'removeGroup') {
+            const target = groupRows[op.slot % Math.max(groupRows.length, 1)];
+            if (target) {
+              engine.removeItem('groups', target.index);
+            }
+          } else if (op.kind === 'appendChild') {
+            const targetGroup = groupRows[op.groupSlot % Math.max(groupRows.length, 1)];
+            if (targetGroup) {
+              engine.appendItem(`groups[${targetGroup.index}].items`, { qty: op.qty });
+            }
+          } else if (op.kind === 'removeChild') {
+            const targetGroup = groupRows[op.groupSlot % Math.max(groupRows.length, 1)];
+            if (targetGroup) {
+              const itemsPath = `groups[${targetGroup.index}].items`;
+              const childRows = engine.getCollectionRows(itemsPath);
+              const targetChild = childRows[op.childSlot % Math.max(childRows.length, 1)];
+              if (targetChild) {
+                engine.removeItem(itemsPath, targetChild.index);
+              }
+            }
+          } else if (op.kind === 'setChild') {
+            const targetGroup = groupRows[op.groupSlot % Math.max(groupRows.length, 1)];
+            if (targetGroup) {
+              const itemsPath = `groups[${targetGroup.index}].items`;
+              const childRows = engine.getCollectionRows(itemsPath);
+              const targetChild = childRows[op.childSlot % Math.max(childRows.length, 1)];
+              if (targetChild) {
+                engine.dispatch({
+                  type: CommandType.SetValue,
+                  path: `${itemsPath}[${targetChild.index}].qty`,
+                  payload: op.qty,
+                  origin: CommandOrigin.User,
+                });
+              }
+            }
+          } else {
+            const beforeRows = engine.getCollectionRows('groups');
+            const beforeChildren = new Map(
+              beforeRows.map((row) => [
+                row.index,
+                engine.getCollectionRows(`groups[${row.index}].items`),
+              ]),
+            );
+            const beforeSnapshot = engine.getBlackboard().snapshot();
+            const beforeExport = engine.exportState();
+
+            let threw = false;
+            try {
+              engine.batch((dispatch) => {
+                dispatch({
+                  type: CommandType.AppendItem,
+                  path: 'groups',
+                  payload: { label: 'rolled-back' },
+                  origin: CommandOrigin.User,
+                });
+                const firstGroup = beforeRows[op.groupSlot % Math.max(beforeRows.length, 1)];
+                if (firstGroup) {
+                  dispatch({
+                    type: CommandType.AppendItem,
+                    path: `groups[${firstGroup.index}].items`,
+                    payload: { qty: op.qty },
+                    origin: CommandOrigin.User,
+                  });
+                  if (beforeRows.length > 1) {
+                    dispatch({
+                      type: CommandType.RemoveItem,
+                      path: 'groups',
+                      index: firstGroup.index,
+                      origin: CommandOrigin.User,
+                    });
+                  }
+                }
+                dispatch({
+                  type: CommandType.SetValue,
+                  path: 'grandTotal',
+                  payload: 999,
+                  origin: CommandOrigin.User,
+                });
+              });
+            } catch (error) {
+              threw = true;
+              expect(error).toBeInstanceOf(EavProtocolError);
+            }
+
+            expect(threw).toBe(true);
+            expect(engine.getCollectionRows('groups')).toEqual(beforeRows);
+            for (const row of beforeRows) {
+              expect(engine.getCollectionRows(`groups[${row.index}].items`)).toEqual(
+                beforeChildren.get(row.index),
+              );
+            }
+            expect(engine.getBlackboard().snapshot()).toEqual(beforeSnapshot);
+            expect(engine.exportState()).toEqual(beforeExport);
+          }
+
+          // Zero zombie descendant paths and exact grandTotal aggregate check
+          const liveGroupRows = engine.getCollectionRows('groups');
+          const liveGroupIndices = new Set(liveGroupRows.map((row) => row.index));
+          const liveChildPathsByGroup = new Map<number, Set<number>>();
+          let expectedSum = 0;
+
+          for (const row of liveGroupRows) {
+            const itemsPath = `groups[${row.index}].items`;
+            const childRows = engine.getCollectionRows(itemsPath);
+            liveChildPathsByGroup.set(row.index, new Set(childRows.map((child) => child.index)));
+            for (const child of childRows) {
+              const qtyNode = engine.getBlackboard().get(`${itemsPath}[${child.index}].qty`);
+              expect(qtyNode?.kind).toBe('value');
+              if (qtyNode?.kind === 'value') {
+                expectedSum += Number(qtyNode.value);
+              }
+            }
+          }
+
+          const currentSchema = engine.getSchema();
+          for (const schemaPath of Object.keys(currentSchema)) {
+            const groupMatch = schemaPath.match(/^groups\[(\d+)\]/);
+            if (groupMatch?.[1] !== undefined) {
+              const gIdx = Number(groupMatch[1]);
+              expect(liveGroupIndices.has(gIdx)).toBe(true);
+              const childMatch = schemaPath.match(/^groups\[\d+\]\.items\[(\d+)\]/);
+              if (childMatch?.[1] !== undefined) {
+                const cIdx = Number(childMatch[1]);
+                expect(liveChildPathsByGroup.get(gIdx)?.has(cIdx)).toBe(true);
+              }
+            }
+          }
+
+          expect(engine.getBlackboard().get('grandTotal')).toEqual({
+            kind: 'value',
+            value: expectedSum,
+          });
+        }
+
+        // Round-trip exportState() -> fresh importState() equivalence
+        const exported = engine.exportState();
+        const cloned = new EavEngine();
+        cloned.compile(nestedSchema);
+        cloned.importState(exported);
+
+        expect(cloned.getCollectionRows('groups')).toEqual(engine.getCollectionRows('groups'));
+        for (const row of engine.getCollectionRows('groups')) {
+          const itemsPath = `groups[${row.index}].items`;
+          expect(cloned.getCollectionRows(itemsPath)).toEqual(engine.getCollectionRows(itemsPath));
+        }
+        expect(cloned.getBlackboard().snapshot()).toEqual(engine.getBlackboard().snapshot());
+        expect(cloned.exportState()).toEqual(exported);
+
+        cloned.destroy();
+        engine.destroy();
+      }),
+      { numRuns: 35 },
+    );
+  });
 });

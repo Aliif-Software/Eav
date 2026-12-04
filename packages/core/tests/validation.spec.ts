@@ -920,4 +920,169 @@ describe('validation and hidden fields', () => {
     validation.destroy();
     engine.destroy();
   });
+
+  it('skips unaffected validators when editing an unrelated field and updates on dependency edits', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const targetSpy = vi.fn((value) => typeof value === 'string' && value.length >= 2);
+    const unrelatedSpy = vi.fn((value) => typeof value === 'number' && value >= 0);
+
+    validation.registerValidator('targetCheck', targetSpy);
+    validation.registerValidator('unrelatedCheck', unrelatedSpy);
+
+    engine.compile({
+      targetField: {
+        value: 'ok',
+        validations: [{ rule: 'targetCheck', message: 'Target too short' }],
+      },
+      unrelatedField: {
+        value: 1,
+        validations: [{ rule: 'unrelatedCheck', message: 'Negative unrelated' }],
+      },
+      cap: { value: 10 },
+      capped: {
+        value: 8,
+        validations: [{ rule: 'value <= cap', message: 'Exceeds cap' }],
+      },
+    });
+
+    targetSpy.mockClear();
+    unrelatedSpy.mockClear();
+
+    const listener = vi.fn();
+    const unsub = validation.subscribeToValidations(listener);
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'unrelatedField',
+      payload: 5,
+      origin: CommandOrigin.User,
+    });
+
+    expect(unrelatedSpy).toHaveBeenCalledTimes(1);
+    expect(targetSpy).not.toHaveBeenCalled();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(validation.getValidationResults().every((r) => r.valid)).toBe(true);
+
+    unrelatedSpy.mockClear();
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'cap',
+      payload: 4,
+      origin: CommandOrigin.User,
+    });
+
+    expect(targetSpy).not.toHaveBeenCalled();
+    expect(unrelatedSpy).not.toHaveBeenCalled();
+    const cappedState = validation.getValidationState('capped');
+    expect(cappedState?.valid).toBe(false);
+    expect(cappedState?.errors[0]?.message).toBe('Exceeds cap');
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'cap',
+      payload: 12,
+      origin: CommandOrigin.User,
+    });
+    expect(validation.getValidationState('capped')?.valid).toBe(true);
+
+    unsub();
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('re-evaluates affected validation rules on visibility dependency and collection row edits', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const contactSpy = vi.fn((value) => typeof value === 'string' && value.includes('@'));
+    const sideNoteSpy = vi.fn((value) => typeof value === 'string');
+
+    validation.registerValidator('contactCheck', contactSpy);
+    validation.registerValidator('sideNoteCheck', sideNoteSpy);
+
+    engine.compile({
+      showContact: { value: true },
+      contactEmail: {
+        value: 'invalid-email',
+        visibility: { rule: 'showContact == true', onHide: HiddenValueBehavior.Preserve },
+        validations: [{ rule: 'contactCheck', message: 'Invalid email' }],
+      },
+      sideNote: {
+        value: 'hello',
+        validations: [{ rule: 'sideNoteCheck', message: 'Must be string' }],
+      },
+      items: {
+        collection: {
+          itemSchema: {
+            amount: { value: 5 },
+          },
+        },
+      },
+      orderTag: {
+        value: 'standard',
+        validations: [{ rule: 'SUM(items[*].amount) >= 10', message: 'Minimum order is 10' }],
+      },
+    });
+
+    contactSpy.mockClear();
+    sideNoteSpy.mockClear();
+
+    const listener = vi.fn();
+    validation.subscribeToValidations(listener);
+
+    // Unrelated field edit does not re-run contactEmail validator
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'sideNote',
+      payload: 'updated',
+      origin: CommandOrigin.User,
+    });
+    expect(sideNoteSpy).toHaveBeenCalledTimes(1);
+    expect(contactSpy).not.toHaveBeenCalled();
+    expect(validation.getValidationState('contactEmail')?.valid).toBe(false);
+    expect(validation.getValidationState('orderTag')?.valid).toBe(false);
+
+    // Visibility dependency hide skips validator cleanly
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'showContact',
+      payload: false,
+      origin: CommandOrigin.User,
+    });
+    expect(validation.getValidationState('contactEmail')?.valid).toBe(true);
+    expect(contactSpy).not.toHaveBeenCalled();
+
+    // Visibility dependency show re-evaluates contactEmail validator accurately
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'showContact',
+      payload: true,
+      origin: CommandOrigin.User,
+    });
+    expect(contactSpy).toHaveBeenCalledTimes(1);
+    expect(validation.getValidationState('contactEmail')?.valid).toBe(false);
+
+    // Collection row append/edit/remove re-evaluates wildcard validation on orderTag
+    contactSpy.mockClear();
+    engine.appendItem('items', { amount: 12 });
+    expect(contactSpy).not.toHaveBeenCalled();
+    expect(validation.getValidationState('orderTag')?.valid).toBe(true);
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'items[0].amount',
+      payload: 4,
+      origin: CommandOrigin.User,
+    });
+    expect(validation.getValidationState('orderTag')?.valid).toBe(false);
+
+    engine.appendItem('items', { amount: 6 });
+    expect(validation.getValidationState('orderTag')?.valid).toBe(true);
+
+    engine.removeItem('items', 1);
+    expect(validation.getValidationState('orderTag')?.valid).toBe(false);
+
+    validation.destroy();
+    engine.destroy();
+  });
 });
