@@ -19,6 +19,7 @@ import {
   FunctionArity,
   FunctionCallback,
   FunctionRegistrationOptions,
+  ImportStateOptions,
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
@@ -77,7 +78,7 @@ export interface UseEavEngineResult {
   validations: readonly ValidationResult[];
   explain: (path: string) => FieldExplanation;
   exportState: () => ExportedEngineState;
-  importState: (state: ExportedEngineState) => ChangeSet;
+  importState: (state: ExportedEngineState, options?: ImportStateOptions) => ChangeSet;
   appendItem: (path: string, overrides?: Record<string, EngineValue>) => ChangeSet;
   removeItem: (path: string, index: number) => ChangeSet;
   engine: EavEngine;
@@ -287,8 +288,8 @@ export function useEavEngineLifecycle(
     [engine],
   );
   const importState = useCallback(
-    (state: ExportedEngineState) => {
-      const changeSet = engine.importState(state);
+    (state: ExportedEngineState, importOptions?: ImportStateOptions) => {
+      const changeSet = engine.importState(state, importOptions);
       publishIfUnpublishedChange(engine, changeSet);
       return changeSet;
     },

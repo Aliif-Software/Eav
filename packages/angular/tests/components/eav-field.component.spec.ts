@@ -113,13 +113,14 @@ describe('EavFieldComponent', () => {
     },
   };
 
-  it('should derive controlName, inputId, errorId, hintId, and isRequired from field inputs', () => {
+  it('should derive controlName, form-scoped inputId, errorId, hintId, and isRequired from field inputs', () => {
     const harness = createFieldTestHarness(sampleSchema, 'customerName');
+    const expectedPrefix = `${harness.formService.getFieldIdPrefix()}-eav-field-customerName`;
 
     expect(harness.component.controlName()).toBe('customerName');
-    expect(harness.component.inputId()).toBe('eav-field-customerName');
-    expect(harness.component.errorId()).toBe('eav-field-customerName-error');
-    expect(harness.component.hintId()).toBe('eav-field-customerName-hint');
+    expect(harness.component.inputId()).toBe(expectedPrefix);
+    expect(harness.component.errorId()).toBe(`${expectedPrefix}-error`);
+    expect(harness.component.hintId()).toBe(`${expectedPrefix}-hint`);
     expect(harness.component.isRequired()).toBe(true);
     expect(harness.component.activeForm()).toBe(harness.formService.getForm());
 
@@ -179,10 +180,11 @@ describe('EavFieldComponent', () => {
 
   it('should report validation errors, error messages, and aria-describedby accurately', () => {
     const harness = createFieldTestHarness(sampleSchema, 'customerName');
+    const expectedPrefix = `${harness.formService.getFieldIdPrefix()}-eav-field-customerName`;
 
     // Valid with hint -> describedBy points to hintId
     expect(harness.component.hasError()).toBe(false);
-    expect(harness.component.describedBy()).toBe('eav-field-customerName-hint');
+    expect(harness.component.describedBy()).toBe(`${expectedPrefix}-hint`);
 
     // When hideLabel is true, hint is suppressed
     harness.hideLabelSignal.set(true);
@@ -190,15 +192,30 @@ describe('EavFieldComponent', () => {
     harness.hideLabelSignal.set(false);
 
     // Trigger required error
-    const field = harness.formService.getField('customerName')!;
+    const field = harness.formService.getField('customerName');
+    if (!field) throw new Error('Expected customerName field');
     field().value.set('');
     field().markAsTouched();
 
     expect(harness.component.hasError()).toBe(true);
     expect(harness.component.getErrorMessage()).toBe('Customer name is required');
-    expect(harness.component.describedBy()).toBe('eav-field-customerName-error');
+    expect(harness.component.describedBy()).toBe(`${expectedPrefix}-error`);
 
     harness.destroy();
+  });
+
+  it('produces distinct DOM IDs for identical paths across independent form scopes', () => {
+    const first = createFieldTestHarness(sampleSchema, 'customerName');
+    const second = createFieldTestHarness(sampleSchema, 'customerName');
+
+    expect(first.component.inputId()).not.toBe(second.component.inputId());
+    expect(first.component.errorId()).not.toBe(second.component.errorId());
+    expect(first.component.hintId()).not.toBe(second.component.hintId());
+    expect(first.component.inputId()).toMatch(/^eav-form-\d+-eav-field-customerName$/);
+    expect(second.component.inputId()).toMatch(/^eav-form-\d+-eav-field-customerName$/);
+
+    first.destroy();
+    second.destroy();
   });
 
   it('should reflect formService readonly state via isReadonly()', () => {

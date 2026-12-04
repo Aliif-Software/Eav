@@ -419,4 +419,15 @@ export class VisibilityStateStore {
     this.omitPaths = new Set(omitPaths);
     this.resetPaths = new Set(resetPaths);
   }
+
+  exportCommitted(): Map<string, boolean> {
+    return new Map(this.committedCache);
+  }
+
+  restoreCommitted(snapshot: ReadonlyMap<string, boolean>): void {
+    this.committedCache.clear();
+    for (const [path, visible] of snapshot) {
+      this.committedCache.set(path, visible);
+    }
+  }
 }

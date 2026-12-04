@@ -34,6 +34,12 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       invoiceDate: {
         type: 'date',
         value: invoiceDate,
+        validations: [
+          {
+            rule: 'MATCH(value, "^\\\\d{4}-\\\\d{2}-\\\\d{2}$")',
+            message: 'Invoice date must use YYYY-MM-DD format',
+          },
+        ],
         ui: {
           label: 'Invoice Date',
         },
@@ -79,6 +85,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       itemCount: {
         type: 'computed',
         rule: 'COUNT(items[*].description)',
+        validations: [{ rule: 'value >= 1', message: 'At least one line item is required' }],
         ui: { label: 'Number of Items' },
       },
       subtotal: {
@@ -90,6 +97,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       discountRate: {
         type: 'number',
         value: 0,
+        precision: PrecisionMode.Decimal,
         visibility: { onHide: HiddenValueBehavior.Preserve, rule: 'subtotal > 1000' },
         validations: [
           { rule: 'value >= 0', message: 'Discount rate cannot be negative' },
@@ -115,6 +123,11 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       taxRate: {
         type: 'number',
         value: 0.08,
+        precision: PrecisionMode.Decimal,
+        validations: [
+          { rule: 'value >= 0', message: 'Tax rate cannot be negative' },
+          { rule: 'value <= 1', message: 'Tax rate cannot exceed 100%' },
+        ],
         ui: { label: 'Tax Rate' },
       },
       taxAmount: {

@@ -147,9 +147,20 @@ vi.mock('react', () => {
     return context._currentValue;
   }
 
+  let nextMockId = 0;
+  function useId(): string {
+    const idRef = useRef<string | null>(null);
+    if (idRef.current === null) {
+      nextMockId += 1;
+      idRef.current = `mock-r${nextMockId}`;
+    }
+    return idRef.current;
+  }
+
   return {
     createContext,
     useContext,
+    useId,
     useRef,
     useState,
     useEffect,
@@ -426,11 +437,13 @@ describe('@aliifsoftware/eav-react hooks & UI components', () => {
     const textarea = findVNode(harness.result.textareaNode, (n) => n.type === 'textarea');
     expect(textarea).not.toBeNull();
     expect(textarea?.props['aria-invalid']).toBe(true);
-    expect(textarea?.props['aria-describedby']).toBe('eav-field-notes-error');
+    const describedBy = textarea?.props['aria-describedby'];
+    expect(typeof describedBy).toBe('string');
+    expect(describedBy).toMatch(/eav-field-notes-error$/);
 
     const alertNode = findVNode(harness.result.textareaNode, (n) => n.props.role === 'alert');
     expect(alertNode).not.toBeNull();
-    expect(alertNode?.props.id).toBe('eav-field-notes-error');
+    expect(alertNode?.props.id).toBe(describedBy);
     expect(alertNode?.props.children).toBe('Notes must be at least 5 chars');
 
     // Update textarea to valid value

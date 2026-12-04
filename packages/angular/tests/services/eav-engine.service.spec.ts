@@ -690,4 +690,43 @@ describe('EavEngineService', () => {
       defaultOptionsInjector.destroy();
     }
   });
+
+  it('keeps prior compiled engine and signals intact when recompile fails', () => {
+    const serviceInjector = createTestInjector([...provideEavEngine()]);
+    try {
+      const provided = serviceInjector.get(EavEngineService);
+      provided.compile(
+        {
+          price: { value: 25 },
+          qty: { value: 2 },
+          total: { rule: 'price * qty' },
+        },
+        { schemaVersion: 'v1' },
+      );
+
+      provided.setValue('qty', 3);
+      expect(provided.getValue('total')).toBe(75);
+      const totalSignal = provided.selectNumber('total');
+      expect(totalSignal()).toBe(75);
+
+      expect(() =>
+        provided.compile(
+          {
+            broken: { rule: 'price +' },
+          },
+          { schemaVersion: 'v2-bad' },
+        ),
+      ).toThrow();
+
+      expect(provided.isCompiled()).toBe(true);
+      expect(provided.exportState()?.schemaVersion).toBe('v1');
+      expect(totalSignal()).toBe(75);
+
+      provided.setValue('price', 30);
+      expect(provided.getValue('total')).toBe(90);
+      expect(totalSignal()).toBe(90);
+    } finally {
+      serviceInjector.destroy();
+    }
+  });
 });

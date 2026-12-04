@@ -125,7 +125,7 @@ export function EavForm({
     setSubmitted(true);
     try {
       const summary = await api.validation.getValidationSummary();
-      if (summary.valid) {
+      if (summary.ready) {
         await onValidSubmit(api);
         return;
       }

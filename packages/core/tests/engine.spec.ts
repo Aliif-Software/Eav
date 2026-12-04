@@ -1290,4 +1290,77 @@ describe('EavEngine', () => {
       'EavEngine accepts a single options object: new EavEngine(options?)',
     );
   });
+
+  it('keeps compiled state atomic when compile() or recompile() fails', () => {
+    const freshEngine = new EavEngine();
+    expect(() =>
+      freshEngine.compile({
+        broken: { rule: '1 +' },
+      }),
+    ).toThrow();
+    expect(freshEngine.isCompiled()).toBe(false);
+    expect(() => freshEngine.getBlackboard().snapshot()).not.toThrow();
+    expect(freshEngine.getBlackboard().snapshot()).toEqual({});
+
+    freshEngine.compile(
+      {
+        price: { value: 10 },
+        qty: { value: 2 },
+        showDiscount: { value: true },
+        discount: {
+          value: 5,
+          visibility: { rule: 'showDiscount == true', onHide: HiddenValueBehavior.Preserve },
+        },
+        total: { rule: 'price * qty - discount' },
+      },
+      { schemaVersion: 'v1' },
+    );
+
+    freshEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'qty',
+      payload: 4,
+      origin: CommandOrigin.User,
+    });
+    expect(freshEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 35 });
+    expect(freshEngine.exportState().schemaVersion).toBe('v1');
+
+    // Syntax error during recompile must preserve all prior compiled state and values.
+    expect(() =>
+      freshEngine.compile(
+        {
+          broken: { rule: 'price *' },
+        },
+        { schemaVersion: 'v2-broken' },
+      ),
+    ).toThrow();
+
+    expect(freshEngine.isCompiled()).toBe(true);
+    expect(freshEngine.exportState().schemaVersion).toBe('v1');
+    expect(freshEngine.getBlackboard().get('qty')).toEqual({ kind: 'value', value: 4 });
+    expect(freshEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 35 });
+
+    // Cycle error detected late in compilation must also roll back completely.
+    expect(() =>
+      freshEngine.compile(
+        {
+          a: { rule: 'b + 1' },
+          b: { rule: 'a + 1' },
+        },
+        { schemaVersion: 'v2-cycle' },
+      ),
+    ).toThrow();
+
+    expect(freshEngine.isCompiled()).toBe(true);
+    expect(freshEngine.exportState().schemaVersion).toBe('v1');
+    expect(freshEngine.isFieldVisible('discount')).toBe(true);
+    freshEngine.dispatch({
+      type: CommandType.SetValue,
+      path: 'price',
+      payload: 20,
+      origin: CommandOrigin.User,
+    });
+    expect(freshEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 75 });
+    freshEngine.destroy();
+  });
 });

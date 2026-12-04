@@ -1,6 +1,7 @@
 import { CommandType } from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
+  EnvironmentInjector,
   Injectable,
   Injector,
   OnDestroy,
@@ -76,6 +77,55 @@ export function provideEavForm(): Provider[] {
   ];
 }
 
+let nextFallbackFormInstanceId = 0;
+const ENV_SCOPE_NAME = 'environment';
+const envFallbackSequences = new WeakMap<object, number>();
+
+interface InjectorWithHierarchy {
+  readonly parent?: unknown;
+  readonly scopes?: ReadonlySet<string>;
+}
+
+function isEnvironmentInjectorNode(candidate: unknown): candidate is InjectorWithHierarchy {
+  if (typeof candidate !== 'object' || candidate === null || !('scopes' in candidate)) {
+    return false;
+  }
+  const scopes = (candidate as InjectorWithHierarchy).scopes;
+  return scopes instanceof Set && scopes.has(ENV_SCOPE_NAME);
+}
+
+function resolveFieldIdPrefix(
+  idSequence: EavFormIdSequence | null,
+  envInjector: EnvironmentInjector | null,
+): string {
+  if (idSequence) {
+    return idSequence.nextPrefix();
+  }
+  if (isEnvironmentInjectorNode(envInjector)) {
+    let rootEnv: InjectorWithHierarchy = envInjector;
+    while (isEnvironmentInjectorNode(rootEnv.parent)) {
+      rootEnv = rootEnv.parent;
+    }
+    const nextId = (envFallbackSequences.get(rootEnv) ?? 0) + 1;
+    envFallbackSequences.set(rootEnv, nextId);
+    return `eav-form-${nextId}`;
+  }
+  return `eav-form-${++nextFallbackFormInstanceId}`;
+}
+
+/**
+ * Root-scoped sequence generating form DOM ID prefixes so each SSR request starts deterministically
+ * at `eav-form-1` while sibling forms inside the same application get distinct prefixes.
+ */
+@Injectable({ providedIn: 'root' })
+export class EavFormIdSequence {
+  private nextId = 0;
+
+  nextPrefix(): string {
+    return `eav-form-${++this.nextId}`;
+  }
+}
+
 /**
  * Bridges the EAV Engine with Angular 22 Signal Forms (`@angular/forms/signals`).
  *
@@ -84,6 +134,10 @@ export function provideEavForm(): Provider[] {
  */
 @Injectable()
 export class EavFormService implements OnDestroy {
+  private readonly fieldIdPrefix = resolveFieldIdPrefix(
+    tryInjectOptional(EavFormIdSequence),
+    tryInjectOptional(EnvironmentInjector),
+  );
   private readonly engineService = inject(EavEngineService);
   private readonly injector = inject(Injector);
   private readonly destroyRef = tryInjectOptional(DestroyRef);
@@ -145,6 +199,11 @@ export class EavFormService implements OnDestroy {
   public bindHostInputs(inputs: { readonly?: Signal<boolean>; disabled?: Signal<boolean> }): void {
     if (inputs.readonly) this.readonlySource = inputs.readonly;
     if (inputs.disabled) this.disabledSource = inputs.disabled;
+  }
+
+  /** Per-form unique DOM ID prefix so identical paths across multiple forms never collide. */
+  public getFieldIdPrefix(): string {
+    return this.fieldIdPrefix;
   }
 
   public getUiSchema(): NgEavSchema | undefined {

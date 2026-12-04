@@ -59,6 +59,7 @@ import {
   ChangeSet,
   CollectionRowEntry,
   CompileOptions,
+  ImportStateOptions,
   EavPlugin,
   ReadonlyEngineView,
   ValueNode,
@@ -316,50 +317,95 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         'Cannot call compile() while inside an active batch.',
       );
     }
-    if (!this.functionRegistry.isFrozen()) {
-      this.functionRegistry.freeze();
-    }
-    this.clearState();
 
+    // Validate candidate schema before mutating prior engine state so failed compiles are atomic.
     let schema: EavSchema;
+    let nextSchemaVersion: string | undefined;
     if (isAuthoringSchema(schemaInput)) {
       const tx = new SchemaTransform(options);
       const res = tx.transform(schemaInput);
       schema = res.coreSchema;
-      this.schemaVersion = options?.schemaVersion ?? res.schemaVersion;
+      nextSchemaVersion = options?.schemaVersion ?? res.schemaVersion;
     } else {
       schema = schemaInput;
-      this.schemaVersion = options?.schemaVersion;
+      nextSchemaVersion = options?.schemaVersion;
     }
-
     validateSchemaDefinition(schema, this.parser, resolveDependencyInSchema);
-    this.schema = cloneSchema(schema);
-    this.schemaRevision += 1;
 
-    for (const [path, field] of Object.entries(this.schema)) {
-      compileField(this.compilerRuntime, path, field);
-    }
+    const priorState = this.compiled
+      ? {
+          backup: this.createStateBackup(),
+          blackboardSnapshot: this.blackboard.snapshot(),
+          committedVisibility: this.visibilityStore.exportCommitted(),
+          schemaVersion: this.schemaVersion,
+          schemaRevision: this.schemaRevision,
+          hasDecimalEvaluator: this.decimalEvaluator !== null,
+        }
+      : null;
 
-    for (const [wildcardPath, concretePaths] of this.wildcardConcretePaths) {
-      this.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
-    }
+    try {
+      this.compiled = false;
+      this.clearState();
+      this.schemaVersion = nextSchemaVersion;
+      this.schema = cloneSchema(schema);
+      this.schemaRevision += 1;
 
-    const cycles = this.dependencyGraph.detectCycles();
-    if (cycles.length > 0) {
-      throw new EavProtocolError(
-        ErrorCode.CompileCycleDetected,
-        `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
+      for (const [path, field] of Object.entries(this.schema)) {
+        compileField(this.compilerRuntime, path, field);
+      }
+
+      for (const [wildcardPath, concretePaths] of this.wildcardConcretePaths) {
+        this.dependencyGraph.replaceWildcardEdges(wildcardPath, Array.from(concretePaths));
+      }
+
+      const cycles = this.dependencyGraph.detectCycles();
+      if (cycles.length > 0) {
+        throw new EavProtocolError(
+          ErrorCode.CompileCycleDetected,
+          `COMPILE_CYCLE_DETECTED: Cycles detected: ${cycles.map((c) => c.join(' -> ')).join(', ')}`,
+        );
+      }
+
+      if (!this.functionRegistry.isFrozen()) {
+        this.functionRegistry.freeze();
+      }
+      initializePrecision(this.compilerRuntime);
+      initializeComputedValues(this.compilerRuntime);
+      this.compiled = true;
+      this.rowRegistry.reconcileAll(this.schema);
+      applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
+      this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
+        this.evaluateFieldVisibilityLive(path),
       );
+    } catch (error) {
+      this.clearState();
+      if (priorState) {
+        const restored = restoreEngineStateBackup(
+          priorState.backup,
+          this.rowRegistry,
+          this.visibilityStore,
+        );
+        this.schema = restored.schema;
+        this.compiledFields = restored.compiledFields;
+        this.dependencyGraph = restored.dependencyGraph;
+        this.wildcardConcretePaths = restored.wildcardConcretePaths;
+        for (const [path, node] of Object.entries(priorState.blackboardSnapshot)) {
+          this.blackboard.set(path, cloneValueNode(node));
+        }
+        this.visibilityStore.restoreCommitted(priorState.committedVisibility);
+        this.schemaVersion = priorState.schemaVersion;
+        this.schemaRevision = priorState.schemaRevision;
+        if (priorState.hasDecimalEvaluator) {
+          this.ensureDecimalEvaluator();
+        }
+        this.compiled = true;
+      } else {
+        this.schema = {};
+        this.schemaVersion = undefined;
+        this.compiled = false;
+      }
+      throw error;
     }
-
-    initializePrecision(this.compilerRuntime);
-    initializeComputedValues(this.compilerRuntime);
-    this.compiled = true;
-    this.rowRegistry.reconcileAll(this.schema);
-    applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
-    this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
-      this.evaluateFieldVisibilityLive(path),
-    );
 
     for (const observer of Array.from(this.lifecycleObservers)) {
       observer.onCompile?.(this.schema);
@@ -971,7 +1017,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     return exportEngineState(this);
   }
 
-  importState(state: ExportedEngineState): ChangeSet {
+  importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet {
     this.assertNotEmitting('importState');
     for (const observer of Array.from(this.lifecycleObservers)) {
       observer.onBeforeImportState?.();
@@ -989,6 +1035,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           this.recomputeCollectionDependents(collectionPath),
       },
       state,
+      options,
     );
   }
 

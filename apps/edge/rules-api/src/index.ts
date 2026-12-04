@@ -31,6 +31,7 @@ export const ApiErrorCode = {
   InvalidPayload: 'INVALID_PAYLOAD',
   PayloadTooLarge: 'PAYLOAD_TOO_LARGE',
   ValidationFailed: 'VALIDATION_FAILED',
+  EvaluationFailed: 'EVALUATION_FAILED',
 } as const;
 
 export const RequestLimit = {
@@ -87,6 +88,7 @@ type ExecutionOutcome =
       readonly message: string;
       readonly errorsByPath: Record<string, string[]>;
       readonly details: ValidationResult[];
+      readonly evaluationErrors?: Record<string, EvalError>;
     };
 
 type ParseResult<T> =
@@ -471,6 +473,16 @@ async function executeInvoiceRules(
         details: summary.results.filter((entry) => !entry.valid),
       };
     }
+    if (!summary.ready) {
+      return {
+        ok: false,
+        code: ApiErrorCode.EvaluationFailed,
+        message: 'Rule evaluation produced computation errors',
+        errorsByPath: summary.errorsByPath,
+        details: summary.results.filter((entry) => !entry.valid),
+        evaluationErrors: summary.evaluationErrors,
+      };
+    }
 
     const snapshot = engine.getBlackboard().snapshot();
     const values: Record<string, EngineValue> = {};
@@ -526,6 +538,9 @@ app.post('/evaluate', async (c) => {
             message: result.message,
             errorsByPath: result.errorsByPath,
             details: result.details,
+            ...(result.evaluationErrors !== undefined
+              ? { evaluationErrors: result.evaluationErrors }
+              : {}),
           },
         },
         HttpStatus.BadRequest,
@@ -572,6 +587,9 @@ app.post('/explain', async (c) => {
             message: result.message,
             errorsByPath: result.errorsByPath,
             details: result.details,
+            ...(result.evaluationErrors !== undefined
+              ? { evaluationErrors: result.evaluationErrors }
+              : {}),
           },
         },
         HttpStatus.BadRequest,

@@ -18,7 +18,7 @@ export type {
   EavPathSource,
 } from './eav-engine.service';
 export { EavHistoryService, provideEavHistory } from './eav-history.service';
-export { EavFormService, provideEavForm } from './eav-form.service';
+export { EavFormIdSequence, EavFormService, provideEavForm } from './eav-form.service';
 export {
   EavFieldRegistryService,
   EAV_FIELD_RENDERERS,

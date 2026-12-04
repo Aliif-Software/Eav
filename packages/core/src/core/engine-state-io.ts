@@ -9,6 +9,7 @@ import type {
   EavSchema,
   ExportedEngineState,
   IBlackboard,
+  ImportStateOptions,
 } from './model';
 import { cloneCompiledField, cloneSchema } from './schema-validator';
 import {
@@ -120,6 +121,7 @@ export function importEngineState(
   host: EngineStateIoHost,
   hooks: EngineStateIoHooks,
   state: ExportedEngineState,
+  options?: ImportStateOptions,
 ): ChangeSet {
   if (!host.isCompiled()) {
     throw new EavProtocolError(
@@ -131,6 +133,18 @@ export function importEngineState(
     throw new EavProtocolError(
       ErrorCode.UnsupportedStateVersion,
       `Unsupported state version: ${String((state as { version: unknown }).version)}`,
+    );
+  }
+  const engineSchemaVersion = host.getSchemaVersion();
+  if (
+    engineSchemaVersion !== undefined &&
+    state.schemaVersion !== undefined &&
+    engineSchemaVersion !== state.schemaVersion &&
+    options?.allowSchemaVersionMismatch !== true
+  ) {
+    throw new EavProtocolError(
+      ErrorCode.SchemaVersionMismatch,
+      `State schemaVersion "${state.schemaVersion}" does not match compiled schemaVersion "${engineSchemaVersion}"`,
     );
   }
 

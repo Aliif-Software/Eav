@@ -3,6 +3,7 @@ import {
   AsyncValidationService,
   EavEngine,
   EngineHistory,
+  ErrorCode,
   HiddenValueBehavior,
   type EavTextResolver,
 } from '@aliifsoftware/eav-core';
@@ -801,5 +802,123 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     fireEvent.change(screen.getByLabelText('RP Name'), { target: { value: 'hopper' } });
     expect(screen.getByTestId('rp-upper').textContent).toBe('HOPPER');
     expect(renderPropInvocations).toBeGreaterThan(initialInvocations);
+  });
+
+  it('routes submission to onInvalidSubmit when a visible field has a computation error', async () => {
+    const onValidSubmit = vi.fn();
+    const onInvalidSubmit = vi.fn();
+
+    const { container } = render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            divisor: { type: 'number', value: 0, ui: { label: 'Divisor' } },
+            ratio: { type: 'computed', rule: '10 / divisor', ui: { label: 'Ratio' } },
+          },
+        }}
+        onValidSubmit={onValidSubmit}
+        onInvalidSubmit={onInvalidSubmit}
+      >
+        <EavField path="divisor" />
+        <EavField path="ratio" />
+        <button type="submit">Submit</button>
+      </EavForm>,
+    );
+
+    const form = container.querySelector('form');
+    if (!form) throw new Error('Missing form element');
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(onInvalidSubmit).toHaveBeenCalledTimes(1));
+    expect(onValidSubmit).not.toHaveBeenCalled();
+    const summary = onInvalidSubmit.mock.calls[0]?.[1];
+    expect(summary?.valid).toBe(true);
+    expect(summary?.ready).toBe(false);
+    expect(summary?.evaluationErrors['ratio']?.code).toBe(ErrorCode.EvalDivisionByZero);
+  });
+
+  it('scopes generated field DOM IDs uniquely across multiple EavForm instances while honoring explicit id overrides', () => {
+    const schema = {
+      version: '1.0',
+      fields: {
+        email: { type: 'text' as const, value: 'a@example.com', ui: { label: 'Email' } },
+        note: { type: 'text' as const, value: 'hello', ui: { label: 'Note' } },
+      },
+    };
+
+    const { container } = render(
+      <div>
+        <EavForm schema={schema} onValidSubmit={() => {}}>
+          <EavField path="email" />
+          <EavField path="note" id="explicit-note-id" />
+        </EavForm>
+        <EavForm schema={schema} onValidSubmit={() => {}}>
+          <EavField path="email" />
+        </EavForm>
+      </div>,
+    );
+
+    const inputs = Array.from(container.querySelectorAll('input'));
+    expect(inputs).toHaveLength(3);
+    const firstEmail = inputs[0];
+    const explicitNote = inputs[1];
+    const secondEmail = inputs[2];
+    if (!firstEmail || !explicitNote || !secondEmail) {
+      throw new Error('Expected three rendered inputs');
+    }
+
+    expect(firstEmail.id).toMatch(/eav-field-email$/);
+    expect(secondEmail.id).toMatch(/eav-field-email$/);
+    expect(firstEmail.id).not.toBe(secondEmail.id);
+    expect(explicitNote.id).toBe('explicit-note-id');
+
+    const labels = Array.from(container.querySelectorAll('label'));
+    expect(labels[0]?.htmlFor).toBe(firstEmail.id);
+    expect(labels[1]?.htmlFor).toBe('explicit-note-id');
+    expect(labels[2]?.htmlFor).toBe(secondEmail.id);
+  });
+
+  it('keeps hook order and generated input.id stable across conditional visibility transitions', () => {
+    const schema = {
+      version: '1.0',
+      fields: {
+        subtotal: { type: 'number' as const, value: 500, ui: { label: 'Subtotal' } },
+        discountRate: {
+          type: 'number' as const,
+          value: 0.1,
+          visibility: {
+            rule: 'subtotal > 1000',
+            onHide: HiddenValueBehavior.Preserve,
+          },
+          ui: { label: 'Discount Rate' },
+        },
+      },
+    };
+
+    render(
+      <EavForm schema={schema} onValidSubmit={() => {}}>
+        <EavField path="subtotal" />
+        <EavField path="discountRate" />
+      </EavForm>,
+    );
+
+    // Initially false
+    expect(screen.queryByLabelText('Discount Rate')).toBeNull();
+
+    // false -> true
+    fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '1500' } });
+    const firstVisibleInput = screen.getByLabelText('Discount Rate') as HTMLInputElement;
+    const stableId = firstVisibleInput.id;
+    expect(stableId).toMatch(/eav-field-discountRate$/);
+
+    // true -> false
+    fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '500' } });
+    expect(screen.queryByLabelText('Discount Rate')).toBeNull();
+
+    // false -> true again: hook order stays intact and id remains identical
+    fireEvent.change(screen.getByLabelText('Subtotal'), { target: { value: '1500' } });
+    const secondVisibleInput = screen.getByLabelText('Discount Rate') as HTMLInputElement;
+    expect(secondVisibleInput.id).toBe(stableId);
   });
 });

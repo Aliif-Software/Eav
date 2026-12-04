@@ -90,7 +90,9 @@ export class EavFieldComponent {
     return type === EavFieldType.Computed ? EavComputedControlComponent : EavTextControlComponent;
   });
 
-  readonly inputId = computed(() => `eav-field-${this.controlName()}`);
+  readonly inputId = computed(
+    () => `${this.formService.getFieldIdPrefix()}-eav-field-${this.controlName()}`,
+  );
   readonly errorId = computed(() => `${this.inputId()}-error`);
   readonly hintId = computed(() => `${this.inputId()}-hint`);
 

@@ -61,6 +61,10 @@ function clearEngineItems(eav: UseEavEngineResult): void {
   });
 }
 
+function isErrorNode(node: unknown): node is { kind: 'error' } {
+  return typeof node === 'object' && node !== null && 'kind' in node && node.kind === 'error';
+}
+
 function InvoiceWorkspaceBody({
   eav,
   isFinalized,
@@ -103,10 +107,13 @@ function InvoiceWorkspaceBody({
   }, [eav.compiled, seedSampleItems]);
 
   useEffect(() => {
-    if (validationError && eav.validations.every((result) => result.valid)) {
+    const hasEvalError = Object.entries(eav.snapshot).some(
+      ([path, node]) => isErrorNode(node) && eav.visibility[path] !== false,
+    );
+    if (validationError && !hasEvalError && eav.validations.every((result) => result.valid)) {
       onClearValidationError();
     }
-  }, [eav.validations, onClearValidationError, validationError]);
+  }, [eav.snapshot, eav.validations, eav.visibility, onClearValidationError, validationError]);
 
   const values = readSummary(eav);
   const summary = isFinalized && snapshot ? snapshot : values;
@@ -227,8 +234,20 @@ export function InvoiceWorkspace() {
 
   const handleInvalidSubmit = useCallback(
     (_api: UseEavEngineResult, validationSummary: ValidationSummary) => {
-      const firstError = Object.values(validationSummary.errorsByPath)[0]?.[0];
-      setValidationError(firstError ?? 'Please fix the highlighted errors before finalizing.');
+      const firstValidationError = Object.values(validationSummary.errorsByPath)[0]?.[0];
+      if (firstValidationError) {
+        setValidationError(firstValidationError);
+        return;
+      }
+      const firstEvaluationEntry = Object.entries(validationSummary.evaluationErrors)[0];
+      if (firstEvaluationEntry) {
+        const [fieldPath, evalError] = firstEvaluationEntry;
+        setValidationError(
+          `Calculation error on ${fieldPath}: ${evalError.message} (${evalError.code})`,
+        );
+        return;
+      }
+      setValidationError('Please fix the highlighted errors before finalizing.');
     },
     [],
   );

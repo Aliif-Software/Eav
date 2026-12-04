@@ -511,6 +511,10 @@ engine.importState(result.state);`,
               'EAV_UNSUPPORTED_STATE_VERSION',
               'importState() received an unsupported snapshot version',
             ],
+            [
+              'EAV_SCHEMA_VERSION_MISMATCH',
+              'importState() received a mismatched defined schemaVersion without allowSchemaVersionMismatch',
+            ],
             ['EAV_TRANSACTION_ALREADY_ACTIVE', 'Transaction begin() called while already active'],
             [
               'EAV_NO_ACTIVE_TRANSACTION',
@@ -782,7 +786,7 @@ const history = useEavHistory(eav.engine);
       {
         title: 'Validation',
         paragraphs: [
-          'eav.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators, await eav.validation.getValidationSummary() to inspect { valid, results, errorsByPath }.',
+          'eav.validations contains merged synchronous and resolved async ValidationResult items; a result is valid when errors is empty. For submit handlers with async validators or computation error gating, await eav.validation.getValidationSummary() to inspect { valid, ready, results, errorsByPath, evaluationErrors }.',
         ],
         bullets: [
           'visibility is a map of path to boolean from eav.visibility.',
@@ -939,6 +943,10 @@ const history = useEavHistory(eav.engine);
             [
               'EAV_UNSUPPORTED_STATE_VERSION',
               'importState() received an unsupported snapshot version',
+            ],
+            [
+              'EAV_SCHEMA_VERSION_MISMATCH',
+              'importState() received a mismatched defined schemaVersion without allowSchemaVersionMismatch',
             ],
             ['EAV_TRANSACTION_ALREADY_ACTIVE', 'Transaction begin() called while already active'],
             [

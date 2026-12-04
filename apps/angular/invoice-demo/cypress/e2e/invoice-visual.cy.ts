@@ -164,6 +164,8 @@ describe('Invoice Demo: Visual', () => {
     it('clears validation error when deleting the invalid item', () => {
       cy.get('[data-eav-action="clear-items"]').click();
       cy.get('[data-eav-action="add-item"]').click();
+      cy.get('[data-eav-action="add-item"]').click();
+      cy.get('eav-collection tbody tr').eq(1).find('[data-eav-field$=".description"]').type('Support').blur();
       cy.get('eav-collection tbody tr').first().find('[data-eav-field$=".description"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');

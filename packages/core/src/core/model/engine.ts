@@ -11,6 +11,7 @@ import type {
   CompileOptions,
   ExportedEngineState,
   FieldExplanation,
+  ImportStateOptions,
 } from './state';
 import type { EavSchema, EngineValue, IBlackboard } from './value';
 
@@ -47,5 +48,5 @@ export interface IEavEngine {
   explain(path: string): FieldExplanation;
   exportCollectionRows?(): Record<string, readonly CollectionRowEntry[]>;
   exportState(): ExportedEngineState;
-  importState(state: ExportedEngineState): ChangeSet;
+  importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet;
 }

@@ -178,6 +178,7 @@ interface EavPlugin {
   within the same transaction and stop with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes.
 - `afterTransaction` runs only after a committed transaction with non-empty changes (`runTransaction()` is the single source of truth, including `collectionRowsChanged`). It is skipped on rollback or no-op transactions.
 - `EngineHistory` checks `exportCollectionRows()` against the previous snapshot's `rowKeys` when value, deletion, and error deltas are empty so value-less collection edits checkpoint without recording duplicate snapshots on metadata-only visibility flips.
+- `compile()` transforms authoring schemas and runs `validateSchemaDefinition()` before mutating engine state, and restores the prior compiled state, blackboard snapshot, visibility snapshot, and `schemaVersion` if compilation throws (and Angular `EavEngineService.compile()` swaps the compiled engine only after candidate compilation succeeds).
 - `batch()`, `execute()`, `compile()`, `importState()`, `undo()`, and `redo()` throw
   `REENTRANT_TRANSACTION` when called during `emit()`. Re-entrant `dispatch()` calls during `emit()`
   queue FIFO up to `maxReentrantQueueDepth` and throw `REENTRANT_TRANSACTION` if the bound is
@@ -247,9 +248,12 @@ interface FieldVisibilityRule {
   results, while `validateField()`, `validateAll()`, and `getValidationResults()` keep full results
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
-  `<EavForm>` awaits that result before calling `onValidSubmit` or `onInvalidSubmit`.
-- `ValidationSummary` contains `valid`, `results: ValidationResult[]`, and
-  `errorsByPath: Record<string, string[]>`.
+  `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
+- `ValidationSummary` contains `valid`, `ready`, `results: ValidationResult[]`,
+  `errorsByPath: Record<string, string[]>`, and `evaluationErrors: Record<string, EvalError>`.
+  `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
+  blackboard error nodes (`node.kind === 'error'`) and `ready` is `valid` with no
+  `evaluationErrors`.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
 
@@ -386,6 +390,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_RECOMPILE_INSIDE_BATCH` | `EavEngine.compile()` is called while a `batch()` transaction is open. |
 | `EAV_ENGINE_NOT_COMPILED` | Public engine or history operation is called before `compile()`. |
 | `EAV_UNSUPPORTED_STATE_VERSION` | `importState()` receives an unsupported snapshot version. |
+| `EAV_SCHEMA_VERSION_MISMATCH` | `importState()` receives a snapshot whose defined `schemaVersion` differs from `engine.getSchemaVersion()` without `{ allowSchemaVersionMismatch: true }`. |
 | `EAV_TRANSACTION_ALREADY_ACTIVE` | `TransactionCoordinator.begin()`, `TransactionCoordinator.beginPreview()`, or `EavEngine.preview()` is called while a transaction is active. |
 | `EAV_NO_ACTIVE_TRANSACTION` | Transaction operation is called without an active transaction. |
 | `EAV_READONLY_BLACKBOARD` | Direct `set()` or `delete()` is attempted on the read-only public blackboard view. |

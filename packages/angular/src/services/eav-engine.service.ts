@@ -23,6 +23,7 @@ import {
   FunctionCallback,
   FunctionRegistrationOptions,
   IBlackboard,
+  ImportStateOptions,
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
@@ -216,18 +217,15 @@ export class EavEngineService implements OnDestroy {
 
   /** Initialize the engine with a flat EavSchema or versioned AuthoringSchema */
   public compile(schema: EavSchema | AuthoringSchema, options?: EavCompileOptions): void {
-    this.disposeCurrentEngine();
-    this.rowKeySignals.clear();
-
     const { engineOptions: callEngineOptions, ...compileOptions } = options ?? {};
     const engineOptions: EngineOptions | undefined =
       this.defaultEngineOptions || callEngineOptions
         ? { ...this.defaultEngineOptions, ...callEngineOptions }
         : undefined;
-    const engine = new EavEngine(engineOptions);
-    const validation = new EavValidation(engine);
+    const candidateEngine = new EavEngine(engineOptions);
+    const candidateValidation = new EavValidation(candidateEngine);
     for (const fn of this.pendingFunctions.values()) {
-      engine.registerFunction(
+      candidateEngine.registerFunction(
         fn.name,
         fn.arity,
         fn.evaluate,
@@ -235,38 +233,51 @@ export class EavEngineService implements OnDestroy {
       );
     }
     for (const [name, fn] of this.pendingValidators) {
-      validation.registerValidator(name, fn);
+      candidateValidation.registerValidator(name, fn);
     }
     for (const plugin of this.pendingPlugins) {
-      engine.registerPlugin(plugin);
+      candidateEngine.registerPlugin(plugin);
     }
 
-    if (isAuthoringSchema(schema)) {
-      const result = new SchemaTransform(compileOptions).transform(schema);
-      this.uiSchema = result.uiSchema;
-      engine.compile(result.coreSchema, {
-        ...compileOptions,
-        schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
-      });
-    } else {
-      this.uiSchema = undefined;
-      engine.compile(schema, options ? compileOptions : undefined);
+    let candidateUiSchema: AuthoringSchema | undefined;
+    try {
+      if (isAuthoringSchema(schema)) {
+        const result = new SchemaTransform(compileOptions).transform(schema);
+        candidateUiSchema = result.uiSchema;
+        candidateEngine.compile(result.coreSchema, {
+          ...compileOptions,
+          schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
+        });
+      } else {
+        candidateUiSchema = undefined;
+        candidateEngine.compile(schema, options ? compileOptions : undefined);
+      }
+    } catch (error) {
+      candidateValidation.destroy();
+      candidateEngine.destroy();
+      throw error;
     }
 
-    engine.subscribe((changeSet: ChangeSet) => {
+    this.disposeCurrentEngine();
+    this.rowKeySignals.clear();
+    this.cachedSchema = null;
+    this.cachedSchemaRevision = -1;
+    this.uiSchema = candidateUiSchema;
+
+    candidateEngine.subscribe((changeSet: ChangeSet) => {
       this.changeSubject.next(changeSet);
       this.updateState();
     });
 
-    this.unsubValidation = validation.subscribeToValidations((results) => {
+    this.unsubValidation = candidateValidation.subscribeToValidations((results) => {
       this.validations.set(results);
       this.validationSubject.next(results);
     });
 
-    this.engine = engine;
-    this.validation = validation;
+    this.engine = candidateEngine;
+    this.validation = candidateValidation;
 
-    const initialValidations = validation.getValidationResults();
+    const initialValidations = candidateValidation.getValidationResults();
     this.validations.set(initialValidations);
     this.validationSubject.next(initialValidations);
     this.updateState();
@@ -507,8 +518,8 @@ export class EavEngineService implements OnDestroy {
     return this.engine?.exportState() ?? null;
   }
 
-  public importState(state: ExportedEngineState): void {
-    this.requireEngine().importState(state);
+  public importState(state: ExportedEngineState, options?: ImportStateOptions): void {
+    this.requireEngine().importState(state, options);
   }
 
   /** Underlying engine for advanced integrations (read-only access preferred). */

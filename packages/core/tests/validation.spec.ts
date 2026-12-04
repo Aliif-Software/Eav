@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { CommandOrigin, CommandType, ValidationRuleName } from '../src/constants';
+import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
@@ -1174,6 +1174,42 @@ describe('validation and hidden fields', () => {
 
     unsubState();
     unsubValidation();
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('tracks visible blackboard evaluation errors in ValidationSummary.ready while keeping valid strictly rule-based', async () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    engine.compile({
+      showRatio: { value: true },
+      divisor: { value: 0 },
+      ratio: {
+        rule: '10 / divisor',
+        visibility: {
+          rule: 'showRatio == true',
+          onHide: HiddenValueBehavior.Preserve,
+        },
+      },
+    });
+
+    const summaryWithError = await validation.getValidationSummary();
+    expect(summaryWithError.valid).toBe(true);
+    expect(summaryWithError.ready).toBe(false);
+    expect(summaryWithError.evaluationErrors['ratio']?.code).toBe(ErrorCode.EvalDivisionByZero);
+
+    // Hiding the error node excludes it from submission readiness.
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'showRatio',
+      payload: false,
+      origin: CommandOrigin.User,
+    });
+    const hiddenSummary = await validation.getValidationSummary();
+    expect(hiddenSummary.valid).toBe(true);
+    expect(hiddenSummary.ready).toBe(true);
+    expect(hiddenSummary.evaluationErrors).toEqual({});
+
     validation.destroy();
     engine.destroy();
   });

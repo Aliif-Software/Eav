@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { CommandOrigin, CommandType } from '../src/constants';
+import { CommandOrigin, CommandType, ErrorCode } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
+import { EavProtocolError } from '../src/core/errors';
 import { HiddenValueBehavior } from '../src/core/model';
 
 describe('EavEngine explain / export / import', () => {
@@ -239,5 +240,59 @@ describe('EavEngine explain / export / import', () => {
     });
 
     legacyEngine.destroy();
+  });
+
+  it('rejects mismatched defined schemaVersion by default unless allowSchemaVersionMismatch is enabled', () => {
+    const versionedEngine = new EavEngine();
+    versionedEngine.compile(
+      {
+        price: { value: 10 },
+        qty: { value: 2 },
+        total: { rule: 'price * qty' },
+      },
+      { schemaVersion: '2.0' },
+    );
+
+    const mismatchedState = {
+      version: 1 as const,
+      schemaVersion: '1.0',
+      values: { price: 99, qty: 5, total: 495 },
+      errors: {},
+    };
+
+    try {
+      versionedEngine.importState(mismatchedState);
+      expect.unreachable('Expected importState to reject mismatched schemaVersion');
+    } catch (error) {
+      expect(error).toBeInstanceOf(EavProtocolError);
+      expect((error as EavProtocolError).code).toBe(ErrorCode.SchemaVersionMismatch);
+    }
+
+    // Existing compiled values stay intact after rejected import.
+    expect(versionedEngine.getBlackboard().get('price')).toEqual({ kind: 'value', value: 10 });
+    expect(versionedEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 20 });
+
+    // Explicit opt-in override allows restoring compatible values across versions.
+    versionedEngine.importState(mismatchedState, { allowSchemaVersionMismatch: true });
+    expect(versionedEngine.getBlackboard().get('price')).toEqual({ kind: 'value', value: 99 });
+    expect(versionedEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 495 });
+
+    // Matching defined schemaVersion and unversioned snapshots import cleanly by default.
+    versionedEngine.importState({
+      version: 1,
+      schemaVersion: '2.0',
+      values: { price: 12, qty: 3 },
+      errors: {},
+    });
+    expect(versionedEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 36 });
+
+    versionedEngine.importState({
+      version: 1,
+      values: { price: 5, qty: 4 },
+      errors: {},
+    });
+    expect(versionedEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 20 });
+
+    versionedEngine.destroy();
   });
 });

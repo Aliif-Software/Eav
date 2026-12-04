@@ -58,8 +58,7 @@ function measureReactFormScale(fieldCount: number) {
   expect(formShellRenders).toBe(1);
   expect(rendersAfterMount).toBe(fieldCount);
 
-  const input = document.getElementById('eav-field-f0');
-  if (!input) throw new Error('Expected #eav-field-f0');
+  const input = screen.getByLabelText('f0');
   const editStart = performance.now();
   fireEvent.change(input, { target: { value: '42' } });
   const editMs = performance.now() - editStart;

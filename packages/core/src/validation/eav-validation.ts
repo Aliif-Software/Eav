@@ -2,7 +2,7 @@ import { ErrorCode, ValidationRuleName } from '../constants';
 import type { EavEngine } from '../core/engine';
 import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-internal';
 import { EavProtocolError } from '../core/errors';
-import type { ChangeSet, EavField, EavSchema, EngineValue } from '../core/model';
+import type { ChangeSet, EavField, EavSchema, EngineValue, EvalError } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
 import { cloneValue, valuesEqual } from '../core/transaction';
 import {
@@ -44,8 +44,10 @@ export interface ValidationResult {
 
 export interface ValidationSummary {
   valid: boolean;
+  ready: boolean;
   results: ValidationResult[];
   errorsByPath: Record<string, string[]>;
+  evaluationErrors: Record<string, EvalError>;
 }
 
 export interface AsyncValidationSource {
@@ -323,10 +325,23 @@ export class EavValidation {
         errorsByPath[result.path] = result.errors.map((error) => error.message);
       }
     }
+    const evaluationErrors: Record<string, EvalError> = {};
+    if (this.engine.isCompiled()) {
+      const snapshot = this.engine.getBlackboard().snapshot();
+      for (const [path, node] of Object.entries(snapshot)) {
+        if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
+          evaluationErrors[path] = node.error;
+        }
+      }
+    }
+    const valid = results.every((result) => result.valid);
+    const ready = valid && Object.keys(evaluationErrors).length === 0;
     return {
-      valid: results.every((result) => result.valid),
+      valid,
+      ready,
       results,
       errorsByPath,
+      evaluationErrors,
     };
   }
 

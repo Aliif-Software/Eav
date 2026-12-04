@@ -9,6 +9,7 @@ import { NgModule, createEnvironmentInjector, createNgModule } from '@angular/co
 import { describe, expect, it } from 'vitest';
 
 import { EavEngineService, provideEavEngine } from '../src/services/eav-engine.service';
+import { EavFormService, provideEavForm } from '../src/services/eav-form.service';
 import { EavHistoryService, provideEavHistory } from '../src/services/eav-history.service';
 
 @NgModule()
@@ -83,6 +84,40 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
     } finally {
       injector.destroy();
       rootModuleRef.destroy();
+    }
+  });
+
+  it('scopes form DOM ID prefixes per root injector for deterministic SSR hydration', () => {
+    const requestOneRoot = createNgModule(SsrRootModule);
+    const requestOneFirstFormInjector = createEnvironmentInjector(
+      [...provideEavForm()],
+      requestOneRoot.injector,
+    );
+    const requestOneSecondFormInjector = createEnvironmentInjector(
+      [...provideEavForm()],
+      requestOneRoot.injector,
+    );
+
+    const requestTwoRoot = createNgModule(SsrRootModule);
+    const requestTwoFirstFormInjector = createEnvironmentInjector(
+      [...provideEavForm()],
+      requestTwoRoot.injector,
+    );
+
+    try {
+      const req1Form1 = requestOneFirstFormInjector.get(EavFormService);
+      const req1Form2 = requestOneSecondFormInjector.get(EavFormService);
+      const req2Form1 = requestTwoFirstFormInjector.get(EavFormService);
+
+      expect(req1Form1.getFieldIdPrefix()).toBe('eav-form-1');
+      expect(req1Form2.getFieldIdPrefix()).toBe('eav-form-2');
+      expect(req2Form1.getFieldIdPrefix()).toBe('eav-form-1');
+    } finally {
+      requestOneFirstFormInjector.destroy();
+      requestOneSecondFormInjector.destroy();
+      requestOneRoot.destroy();
+      requestTwoFirstFormInjector.destroy();
+      requestTwoRoot.destroy();
     }
   });
 });

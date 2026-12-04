@@ -176,11 +176,35 @@ export class InvoiceDemoComponent {
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
   private readonly finalizeAttempted = signal(false);
 
-  readonly validationError = computed<string | null>(() =>
-    this.finalizeAttempted() && this.formService.invalid()
-      ? 'Please fix the highlighted errors before finalizing.'
-      : null,
-  );
+  readonly evaluationErrorMessage = computed<string | null>(() => {
+    const state = this.engineState();
+    for (const [path, node] of Object.entries(state)) {
+      if (
+        typeof node === 'object' &&
+        node !== null &&
+        'kind' in node &&
+        node.kind === 'error' &&
+        'error' in node &&
+        typeof node.error === 'object' &&
+        node.error !== null &&
+        'message' in node.error &&
+        'code' in node.error &&
+        this.formService.isFieldVisibleSafe(path)
+      ) {
+        return `Calculation error on ${path}: ${String(node.error.message)} (${String(node.error.code)})`;
+      }
+    }
+    return null;
+  });
+
+  readonly validationError = computed<string | null>(() => {
+    if (!this.finalizeAttempted()) return null;
+    const evalError = this.evaluationErrorMessage();
+    if (evalError) return evalError;
+    if (this.itemCount() < 1) return 'At least one line item is required';
+    if (this.formService.invalid()) return 'Please fix the highlighted errors before finalizing.';
+    return null;
+  });
 
   readonly historyPageSize = 10;
   readonly historyCurrentPage = signal(0);
@@ -238,7 +262,11 @@ export class InvoiceDemoComponent {
 
   finalize(): void {
     this.finalizeAttempted.set(true);
-    if (this.formService.invalid()) {
+    if (
+      this.formService.invalid() ||
+      this.evaluationErrorMessage() !== null ||
+      this.itemCount() < 1
+    ) {
       this.formService.markAllTouched();
       return;
     }

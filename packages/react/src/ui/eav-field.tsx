@@ -1,5 +1,5 @@
 import { ValidationRuleName } from '@aliifsoftware/eav-core';
-import { useState, type ComponentType } from 'react';
+import { useId, useState, type ComponentType } from 'react';
 
 import { useEavField } from '../use-eav-field';
 import { EavCheckboxField } from './eav-checkbox-field';
@@ -102,6 +102,7 @@ export function EavField({
     ) ?? false;
 
   const field = useEavField(rawEngine, path, validation);
+  const generatedId = useId();
   const [interacted, setInteracted] = useState(false);
   const [rawDraft, setRawDraft] = useState<string | null>(null);
 
@@ -138,7 +139,7 @@ export function EavField({
   }
 
   const safeId = path.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const inputId = id ?? `eav-field-${safeId}`;
+  const inputId = id ?? `${generatedId}-eav-field-${safeId}`;
   const errorId = `${inputId}-error`;
   const hintId = `${inputId}-hint`;
   const shouldGateErrors = showErrorsOnTouchOnly && !interacted && !submitted;

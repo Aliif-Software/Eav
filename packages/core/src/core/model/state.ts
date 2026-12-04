@@ -50,6 +50,11 @@ export interface ExportedEngineState {
   rowKeys?: Record<string, readonly CollectionRowEntry[]>;
 }
 
+/** Options controlling exported state restoration compatibility checks. */
+export interface ImportStateOptions {
+  readonly allowSchemaVersionMismatch?: boolean;
+}
+
 /** Diagnostic snapshot for a single field path. */
 export interface FieldExplanation {
   path: string;

@@ -7,8 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.6] - 2026-12-05
+
+### Upgrading from 0.1.0-rc.5
+
+- `EngineLimit.MaxDecimalMagnitude` in `@aliifsoftware/eav-core` is lowered from `1e15` to `1e9`, so inputs or decimal intermediates above `1e9` now fail with `ErrorCode.EvalNumericOverflow`.
+- `importState()` now rejects snapshots whose defined `schemaVersion` differs from the compiled schema with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
+- `<EavForm>` now gates `onValidSubmit` on `ValidationSummary.ready` (`valid` with zero active visible `ValidationSummary.evaluationErrors`), routing visible blackboard calculation errors to `onInvalidSubmit`.
+- `@aliifsoftware/eav-angular` components replace demo Tailwind utility classes and `data-cy` attributes with `.eav-*` classes backed by `--eav-color-*` CSS variables and `data-eav-field` / `data-eav-action` attributes.
+
+### Added
+
+- `ErrorCode.SchemaVersionMismatch` (`EAV_SCHEMA_VERSION_MISMATCH`) and `ImportStateOptions` (`allowSchemaVersionMismatch`) in `@aliifsoftware/eav-core`, `useEavEngine()`, and `EavEngineService`, plus `ValidationSummary.evaluationErrors` and `ValidationSummary.ready` (`valid` with zero active visible blackboard evaluation errors).
+- Root-scoped `EavFormIdSequence` service in `@aliifsoftware/eav-angular` (`providedIn: 'root'`) so SSR requests start deterministically at `eav-form-1` while multiple forms within the same application still receive unique DOM ID prefixes.
+- `ApiErrorCode.EvaluationFailed` (`EVALUATION_FAILED`) HTTP `400` response in `apps/edge/rules-api` when `!summary.ready`.
+
 ### Changed
 
+- Made `EavEngine.compile()` and Angular `EavEngineService.compile()` atomic so invalid schemas or compile-time cycle errors leave prior compiled state, blackboard values, visibility snapshots, and `schemaVersion` intact.
+- Added `invoiceDate` format validation (`MATCH`), `itemCount >= 1`, and `PrecisionMode.Decimal` plus `0..1` bounds on `taxRate` and `discountRate` in `apps/shared/invoice-schema.ts`, and aligned root and core README decimal magnitude limits (`1e9`).
+- Scoped generated field DOM IDs per form instance in `@aliifsoftware/eav-react` (`useId()`) and `@aliifsoftware/eav-angular` (`EavFormService.getFieldIdPrefix()` via root-scoped `EavFormIdSequence`).
 - Lowered `EngineLimit.MaxDecimalMagnitude` in `@aliifsoftware/eav-core` from `1e15` to `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) and enforced that bound across `ScaledBigIntDecimalAdapter.toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, sums, and averages return `NaN` and surface `ErrorCode.EvalNumericOverflow` instead of truncating IEEE-754 mantissa bits.
 - Separated `useEavEngineLifecycle()` from whole-store `useSyncExternalStore` subscriptions in `@aliifsoftware/eav-react` so `<EavForm>` with static JSX children does not subscribe or re-render on ordinary field edits, converted `snapshot` and `visibility` on `UseEavEngineResult` into version-cached lazy getters, added standard CSS system-color fallbacks (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) to UI token styles, and added a 1,000 / 10,000 / 50,000 field render-count and latency benchmark.
 - Replaced demo-only Tailwind utility classes and `data-cy` attributes in `@aliifsoftware/eav-angular` components with component-owned `.eav-*` CSS rules using `--eav-color-*` variables backed by standard CSS system-color fallbacks and semantic `data-eav-field` / `data-eav-action` attributes.
@@ -17,9 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moved `useId()` in `@aliifsoftware/eav-react` `EavField` unconditionally before early visibility and custom renderer returns so toggling field visibility preserves hook order and `input.id`.
 - Added `EngineLifecycleObserver.onAfterSilentCommit()` in `@aliifsoftware/eav-core` so validation-only `PatchMetadata` commits notify `EavValidation.subscribeToValidations()` once with updated results without emitting fake state `ChangeSet`s or duplicating notifications on value-plus-validation patches.
 - Fixed `EavCollectionComponent` in `@aliifsoftware/eav-angular` by adding `type="button"` to the empty-state add button, skipping nested `collection` fields inside `addItem()` / `defaultItemValue()`, and computing `currentPage` reactively so Undo, Redo, and `importState()` never leave pagination on an empty out-of-range page.
 - Fixed the React invoice demo to display dynamic `taxRate`, submit via `<EavForm>` (`type="submit"` + `onValidSubmit` / `onInvalidSubmit`), and reset customer fields and `discountRate` on `+ New Invoice`; removed non-null assertions in `@aliifsoftware/eav-react`, `DocsPanel.tsx`, and `docs-panel.component.ts`.
+- Gated submission and invoice finalization on `ValidationSummary.ready` and active visible blackboard error checks in React `<EavForm>`, `apps/react/invoice-demo`, `apps/angular/invoice-demo`, and `apps/edge/rules-api`.
 
 ## [0.1.0-rc.5] - 2026-12-04
 

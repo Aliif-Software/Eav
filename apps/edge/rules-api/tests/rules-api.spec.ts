@@ -233,6 +233,36 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
     expect(discountBody.error.code).toBe(ApiErrorCode.ValidationFailed);
     expect(discountBody.error.errorsByPath['discountRate']).toContain('Maximum discount is 50%');
+
+    const numericOverflow = await postJson('/evaluate', {
+      items: [{ description: 'Enterprise', quantity: 2, unitPrice: 600000000 }],
+    });
+    expect(numericOverflow.status).toBe(HttpStatus.BadRequest);
+    const overflowBody = (await numericOverflow.json()) as {
+      error: { code: string; evaluationErrors: Record<string, { code: string }> };
+    };
+    expect(overflowBody.error.code).toBe(ApiErrorCode.EvaluationFailed);
+    expect(overflowBody.error.evaluationErrors['items[0].lineTotal']?.code).toBe(
+      ErrorCode.EvalNumericOverflow,
+    );
+
+    const invalidDateAndTaxAndEmptyItems = await postJson('/evaluate', {
+      invoiceDate: '01/15/2026',
+      items: [],
+      inputs: { taxRate: 1.5 },
+    });
+    expect(invalidDateAndTaxAndEmptyItems.status).toBe(HttpStatus.BadRequest);
+    const multiBody = (await invalidDateAndTaxAndEmptyItems.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(multiBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(multiBody.error.errorsByPath['invoiceDate']).toContain(
+      'Invoice date must use YYYY-MM-DD format',
+    );
+    expect(multiBody.error.errorsByPath['itemCount']).toContain(
+      'At least one line item is required',
+    );
+    expect(multiBody.error.errorsByPath['taxRate']).toContain('Tax rate cannot exceed 100%');
   });
 
   it('uses PrecisionMode.Decimal and applies invoiceDate cleanly per request without stale caching', async () => {

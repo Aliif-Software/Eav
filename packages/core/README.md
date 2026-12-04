@@ -78,7 +78,7 @@ Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineO
 
 ## Numeric Precision Boundary
 
-Pass `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions` (or set `precision: PrecisionMode.Decimal` on individual fields) to evaluate financial and currency expressions through `ScaledBigIntDecimalAdapter` (six decimal places in `BigInt` intermediates, rejecting magnitudes above `1e15`). Because values are stored and returned as JS `number` values, results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`.
+Pass `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions` (or set `precision: PrecisionMode.Decimal` on individual fields) to evaluate financial and currency expressions through `ScaledBigIntDecimalAdapter` (`EngineLimit.ScaledDecimalPlaces = 6`, rejecting inputs or intermediates above `EngineLimit.MaxDecimalMagnitude` = `1e9` with `ErrorCode.EvalNumericOverflow`). Because scaled `BigInt` intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JS `number` values remain exact to six decimal places across `[-1e9, 1e9]`. Store values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Validation
 
