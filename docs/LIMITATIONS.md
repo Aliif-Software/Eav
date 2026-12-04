@@ -1,10 +1,11 @@
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.4` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.5` packages.
 
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
+- **Strict String Concatenation:** `CONCAT` requires string arguments. Convert numbers or booleans explicitly with `TEXT(...)` (which rejects `null`, arrays, and non-finite numbers with `EVAL_TYPE_MISMATCH`).
 - **Negative Indices:** Negative array indices are not supported.
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.

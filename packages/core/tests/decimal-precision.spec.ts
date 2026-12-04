@@ -54,7 +54,7 @@ describe('decimal-precision', () => {
   });
 
   it('applies EngineOptions.defaultPrecision across rules, visibility, validations, and collections while honoring field overrides', () => {
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       defaultPrecision: PrecisionMode.Decimal,
     });
     const validation = new EavValidation(engine);

@@ -285,7 +285,7 @@ describe('EavEngine.preview()', () => {
   it('reports changes, errors, deletedPaths, visibilityChanges, derived commands, and Reset cascades without mutating state', () => {
     let txnSeq = 0;
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       clock: () => 1_700_000_000_000,
       idGenerator: () => `txn-${++txnSeq}`,
       onTrace: (event) => traces.push(event),
@@ -422,6 +422,7 @@ describe('EavEngine.preview()', () => {
     const rowsBefore = engine.getCollectionRows('items');
     expect(rowsBefore).toEqual([{ key: 'items#1', index: 0 }]);
 
+    const revisionBefore = engine.getSchemaRevision();
     const appendPreview = engine.preview([
       {
         type: CommandType.AppendItem,
@@ -432,6 +433,7 @@ describe('EavEngine.preview()', () => {
     ]);
     expect(appendPreview.changes['items[1].amount']).toBe(75);
     expect(appendPreview.changes['total']).toBe(100);
+    expect(engine.getSchemaRevision()).toBe(revisionBefore);
 
     // Schema, rows, totals, and rowKeySeq must be completely unchanged
     expect(engine.getCollectionRows('items')).toEqual([{ key: 'items#1', index: 0 }]);
@@ -449,6 +451,7 @@ describe('EavEngine.preview()', () => {
     expect(removePreview.deletedPaths).toEqual(['items[0].amount']);
     expect(removePreview.changes['total']).toBe(0);
     expect(removePreview.visibilityChanges).toEqual({ hasItems: false });
+    expect(engine.getSchemaRevision()).toBe(revisionBefore);
 
     expect(engine.getCollectionRows('items')).toEqual([{ key: 'items#1', index: 0 }]);
     expect(engine.getBlackboard().get('items[0].amount')).toEqual({ kind: 'value', value: 25 });
@@ -467,6 +470,7 @@ describe('EavEngine.preview()', () => {
       },
     ]);
     expect(patchPreview.changes).toEqual({});
+    expect(engine.getSchemaRevision()).toBe(revisionBefore);
     expect(validation.validateField('items[0].amount').valid).toBe(true);
 
     // Next real append receives items#2 (rowKeySeq was not leaked by preview)
@@ -613,6 +617,126 @@ describe('EavEngine.preview()', () => {
     expect(Object.is(sliceAAfterPatch, sliceABefore)).toBe(false);
     expect(sliceAAfterPatch.isValid).toBe(false);
     expect(sliceAAfterPatch.error).toBe('Must exceed 100');
+
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('isolates custom validators and slice identity across structural preview() and rolled-back batches', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    const titleValidator = vi.fn((val) => typeof val === 'string' && val.length > 0);
+    const qtyValidator = vi.fn((val) => typeof val === 'number' && val > 0);
+    validation.registerValidator('nonEmptyTitle', titleValidator);
+    validation.registerValidator('positiveQty', qtyValidator);
+
+    engine.compile({
+      title: {
+        value: 'Order',
+        validations: [{ rule: 'nonEmptyTitle', message: 'Title required' }],
+      },
+      note: { value: 'ok' },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: {
+              value: 2,
+              validations: [{ rule: 'positiveQty', message: 'Qty must be positive' }],
+            },
+          },
+        },
+      },
+    });
+    engine.appendItem('items', { qty: 3 });
+
+    const sliceTitleBefore = validation.getFieldSlice('title');
+    const sliceRowBefore = validation.getFieldSlice('items[0].qty');
+    titleValidator.mockClear();
+    qtyValidator.mockClear();
+
+    const removePreview = engine.preview([
+      { type: CommandType.RemoveItem, path: 'items', index: 0, origin: CommandOrigin.User },
+    ]);
+    expect(removePreview.deletedPaths).toContain('items[0].qty');
+
+    const patchPreview = engine.preview([
+      {
+        type: CommandType.PatchMetadata,
+        path: 'note',
+        payload: { rule: '1' },
+        origin: CommandOrigin.System,
+      },
+    ]);
+    expect(patchPreview.changes['note']).toBe(1);
+
+    expect(titleValidator).not.toHaveBeenCalled();
+    expect(qtyValidator).not.toHaveBeenCalled();
+    expect(Object.is(validation.getFieldSlice('title'), sliceTitleBefore)).toBe(true);
+    expect(Object.is(validation.getFieldSlice('items[0].qty'), sliceRowBefore)).toBe(true);
+
+    // Next unrelated commit triggers zero leftover validator calls after preview()
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'note',
+      payload: 'after-preview',
+      origin: CommandOrigin.User,
+    });
+    expect(titleValidator).not.toHaveBeenCalled();
+    expect(qtyValidator).not.toHaveBeenCalled();
+
+    // Rolled-back RemoveItem batch clears pendingDirtyPaths via onRollback()
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.RemoveItem,
+          path: 'items',
+          index: 0,
+          origin: CommandOrigin.User,
+        });
+        throw new Error('force remove rollback');
+      }),
+    ).toThrow('force remove rollback');
+    expect(qtyValidator).not.toHaveBeenCalled();
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'note',
+      payload: 'after-remove-rollback',
+      origin: CommandOrigin.User,
+    });
+    expect(qtyValidator).not.toHaveBeenCalled();
+    expect(titleValidator).not.toHaveBeenCalled();
+    expect(Object.is(validation.getFieldSlice('title'), sliceTitleBefore)).toBe(true);
+    expect(validation.getFieldSlice('items[0].qty')).toEqual(sliceRowBefore);
+
+    // Rolled-back PatchMetadata batch restores schema and clears pending dirty paths before next commit
+    expect(() =>
+      engine.batch((dispatch) => {
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'title',
+          payload: {
+            validations: [
+              { rule: 'nonEmptyTitle', message: 'Title required' },
+              { rule: 'value != ""', message: 'Must not be empty' },
+            ],
+          },
+          origin: CommandOrigin.System,
+        });
+        throw new Error('force patch rollback');
+      }),
+    ).toThrow('force patch rollback');
+    titleValidator.mockClear();
+    qtyValidator.mockClear();
+
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'note',
+      payload: 'after-patch-rollback',
+      origin: CommandOrigin.User,
+    });
+    expect(titleValidator).not.toHaveBeenCalled();
+    expect(qtyValidator).not.toHaveBeenCalled();
 
     validation.destroy();
     engine.destroy();

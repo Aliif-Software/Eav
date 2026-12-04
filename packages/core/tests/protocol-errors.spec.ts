@@ -262,6 +262,8 @@ describe('Unified EavProtocolError contract', () => {
       'not-an-object',
       [],
       { type: 'BOGUS', path: 'a' },
+      { type: 'toString', path: 'a' },
+      { type: 'constructor', path: 'a' },
       { type: CommandType.SetValue, payload: 2, origin: CommandOrigin.User },
       { type: CommandType.SetValue, path: '   ', payload: 2, origin: CommandOrigin.User },
       { type: CommandType.SetValue, path: 'a', payload: 2, origin: 'BOGUS' },
@@ -289,6 +291,23 @@ describe('Unified EavProtocolError contract', () => {
       expectProtocolError(() => engine.preview([cmd as ActionCommand]), ErrorCode.InvalidCommand);
     }
 
+    const invalidPatchMetadataPayloads = [
+      { rule: 123 },
+      { visibility: null },
+      { visibility: { rule: 'a > 0' } },
+      { precision: 'SCIENTIFIC' },
+      { validations: 'bad' },
+    ];
+    for (const payload of invalidPatchMetadataPayloads) {
+      const cmd = {
+        type: CommandType.PatchMetadata,
+        path: 'a',
+        payload,
+      } as unknown as ActionCommand;
+      expectProtocolError(() => engine.dispatch(cmd), ErrorCode.CompileInvalidMetadata);
+      expectProtocolError(() => engine.preview([cmd]), ErrorCode.CompileInvalidMetadata);
+    }
+
     expectProtocolError(
       () => engine.execute('not-an-array' as unknown as ActionCommand[]),
       ErrorCode.InvalidCommand,
@@ -304,10 +323,12 @@ describe('Unified EavProtocolError contract', () => {
     // Standalone TransactionCoordinator also rejects unknown command types
     const coordinator = new TransactionCoordinator(new InMemoryBlackboard());
     coordinator.begin();
-    expectProtocolError(
-      () => coordinator.applyCommand({ type: 'BOGUS', path: 'a' } as unknown as ActionCommand),
-      ErrorCode.InvalidCommand,
-    );
+    for (const badType of ['BOGUS', 'toString', 'constructor']) {
+      expectProtocolError(
+        () => coordinator.applyCommand({ type: badType, path: 'a' } as unknown as ActionCommand),
+        ErrorCode.InvalidCommand,
+      );
+    }
     coordinator.rollback();
     engine.destroy();
   });
@@ -584,5 +605,162 @@ describe('Unified EavProtocolError contract', () => {
       ),
       { numRuns: 50 },
     );
+  });
+
+  it('rejects collection fields that define value or rule at compile time', () => {
+    const topValueEngine = new EavEngine();
+    expectProtocolError(
+      () =>
+        topValueEngine.compile({
+          items: {
+            value: [],
+            collection: { itemSchema: { qty: { value: 1 } } },
+          },
+        }),
+      ErrorCode.CompileInvalidMetadata,
+    );
+
+    const topRuleEngine = new EavEngine();
+    expectProtocolError(
+      () =>
+        topRuleEngine.compile({
+          items: {
+            rule: '1',
+            collection: { itemSchema: { qty: { value: 1 } } },
+          },
+        }),
+      ErrorCode.CompileInvalidMetadata,
+    );
+
+    const nestedEngine = new EavEngine();
+    expectProtocolError(
+      () =>
+        nestedEngine.compile({
+          groups: {
+            collection: {
+              itemSchema: {
+                items: {
+                  value: [],
+                  collection: { itemSchema: { qty: { value: 1 } } },
+                },
+              },
+            },
+          },
+        }),
+      ErrorCode.CompileInvalidMetadata,
+    );
+  });
+
+  it('rejects undeclared-path writes, deletes, path resets, and scalar writes to collection roots across entrypoints', () => {
+    const engine = new EavEngine();
+    engine.compile({
+      'order.price': { value: 10 },
+      'order.total': { rule: 'order.price * 2' },
+      items: { collection: { itemSchema: { qty: { value: 1 } } } },
+    });
+
+    const beforeExport = engine.exportState();
+    const beforeSnapshot = engine.getBlackboard().snapshot();
+
+    const rejectedCommands: ActionCommand[] = [
+      {
+        type: CommandType.SetValue,
+        path: 'ghostField',
+        payload: 42,
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.SetValue,
+        path: 'items',
+        payload: 'scalar',
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.Delete,
+        path: 'ghostField',
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.Delete,
+        path: 'items',
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.Reset,
+        path: 'ghostField',
+        payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.Reset,
+        path: 'items',
+        payload: { scope: ResetScope.Path, mode: ResetMode.Delete },
+        origin: CommandOrigin.User,
+      },
+      {
+        type: CommandType.PatchMetadata,
+        path: 'items',
+        payload: { value: [] },
+        origin: CommandOrigin.System,
+      },
+      {
+        type: CommandType.PatchMetadata,
+        path: 'items',
+        payload: { rule: '1' },
+        origin: CommandOrigin.System,
+      },
+    ];
+
+    for (const cmd of rejectedCommands) {
+      expectProtocolError(() => engine.dispatch(cmd), ErrorCode.InvalidCommand);
+      expectProtocolError(() => engine.execute([cmd]), ErrorCode.InvalidCommand);
+      expectProtocolError(
+        () =>
+          engine.batch((dispatch) => {
+            dispatch({
+              type: CommandType.SetValue,
+              path: 'order.price',
+              payload: 99,
+              origin: CommandOrigin.User,
+            });
+            dispatch(cmd);
+          }),
+        ErrorCode.InvalidCommand,
+      );
+      expectProtocolError(() => engine.preview([cmd]), ErrorCode.InvalidCommand);
+    }
+
+    expect(engine.exportState()).toEqual(beforeExport);
+    expect(engine.getBlackboard().snapshot()).toEqual(beforeSnapshot);
+
+    // Dotted parent subtree resets remain supported when leaf paths live in flat schema
+    engine.dispatch({
+      type: CommandType.SetValue,
+      path: 'order.price',
+      payload: 25,
+      origin: CommandOrigin.User,
+    });
+    const resetCs = engine.dispatch({
+      type: CommandType.Reset,
+      path: 'order',
+      payload: { scope: ResetScope.Subtree, mode: ResetMode.ToSchemaDefault },
+      origin: CommandOrigin.User,
+    });
+    expect(resetCs.deletedPaths).not.toContain('order');
+    expect(engine.getBlackboard().get('order.price')).toEqual({ kind: 'value', value: 10 });
+    expect(engine.getBlackboard().get('order.total')).toEqual({ kind: 'value', value: 20 });
+
+    // Collection subtree reset matches bracket paths while leaving collection root intact
+    engine.appendItem('items', { qty: 5 });
+    const collectionResetCs = engine.dispatch({
+      type: CommandType.Reset,
+      path: 'items',
+      payload: { scope: ResetScope.Subtree, mode: ResetMode.ToSchemaDefault },
+      origin: CommandOrigin.User,
+    });
+    expect(collectionResetCs.deletedPaths).not.toContain('items');
+    expect(engine.getBlackboard().get('items[0].qty')).toEqual({ kind: 'value', value: 1 });
+
+    engine.destroy();
   });
 });

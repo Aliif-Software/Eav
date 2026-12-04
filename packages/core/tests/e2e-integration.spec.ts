@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 
 import { EavEngine } from '../src/core/engine';
-import { EavSchema } from '../src/core/model';
+import { EavSchema, type EngineValue } from '../src/core/model';
 import { AsyncValidationService } from '../src/validation/async-validation';
 import { EavValidation } from '../src/validation/eav-validation';
 
@@ -12,9 +12,14 @@ import { EavValidation } from '../src/validation/eav-validation';
  * concurrent operations.
  */
 
+interface SnapshotEntry {
+  readonly kind?: string;
+  readonly value?: EngineValue;
+}
+
 // Helper to get engine state
-function getEngineState(engine: EavEngine): Record<string, any> {
-  return engine.getBlackboard().snapshot();
+function getEngineState(engine: EavEngine): Record<string, SnapshotEntry> {
+  return engine.getBlackboard().snapshot() as Record<string, SnapshotEntry>;
 }
 
 describe('E2E Integration', () => {

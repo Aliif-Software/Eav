@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { AstNodeType, ErrorCode } from '../src/constants';
-import { ValueNode } from '../src/core/model';
+import type { EngineValue, ValueNode } from '../src/core/model';
 import { FunctionRegistry } from '../src/core/registry';
 import { BinaryExpressionNode } from '../src/parser/ast';
 import { Evaluator } from '../src/parser/evaluator';
@@ -20,10 +20,10 @@ describe('Evaluator', () => {
     parser = new Parser();
   });
 
-  const createContext = (values: Record<string, unknown>): Record<string, ValueNode> => {
+  const createContext = (values: Record<string, EngineValue>): Record<string, ValueNode> => {
     const context: Record<string, ValueNode> = {};
     for (const [key, value] of Object.entries(values)) {
-      context[key] = { kind: 'value', value: value as any };
+      context[key] = { kind: 'value', value };
     }
     return context;
   };
@@ -711,22 +711,24 @@ describe('Evaluator', () => {
 
   describe('handler map coverage', () => {
     it('should return error for unknown AST node type', () => {
-      const unknownNode = { type: 'UnknownNode' } as unknown as BinaryExpressionNode;
-      const result = evaluator.evaluate(unknownNode, {});
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
-        expect(result.error.message).toBe('Unknown AST node type');
+      for (const badType of ['UnknownNode', 'toString', 'constructor']) {
+        const unknownNode = { type: badType } as unknown as BinaryExpressionNode;
+        const result = evaluator.evaluate(unknownNode, {});
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error.code).toBe(ErrorCode.EvalInvalidArguments);
+          expect(result.error.message).toBe('Unknown AST node type');
+        }
       }
     });
 
     it('should return error for unknown binary operator', () => {
-      const node: BinaryExpressionNode = {
+      const node = {
         type: AstNodeType.BinaryExpression,
-        operator: '^^' as any,
+        operator: '^^' as BinaryExpressionNode['operator'],
         left: { type: AstNodeType.Literal, value: 1 },
         right: { type: AstNodeType.Literal, value: 2 },
-      };
+      } satisfies BinaryExpressionNode;
       const result = evaluator.evaluate(node, {});
       expect(result.ok).toBe(false);
       if (!result.ok) {
@@ -748,6 +750,85 @@ describe('Evaluator', () => {
         const result = evaluator.evaluate({ type: AstNodeType.Identifier, name }, {});
         expect(result.ok).toBe(false);
       }
+    });
+
+    it('evaluates TEXT, UPPER, LOWER, DATE_ADD, and keeps CONCAT strict', () => {
+      const ctx = createContext({
+        count: 3,
+        zero: -0,
+        flag: true,
+        label: 'Alif Tax',
+        arr: [1, 2],
+        startDate: '2026-02-28',
+        leapDate: '2024-02-28',
+        nullVal: null,
+      });
+
+      expect(evaluateExpression('TEXT(count)', ctx)).toEqual({ ok: true, value: '3' });
+      expect(evaluateExpression('TEXT(zero)', ctx)).toEqual({ ok: true, value: '0' });
+      expect(evaluateExpression('TEXT(flag)', ctx)).toEqual({ ok: true, value: 'true' });
+      expect(evaluateExpression('TEXT(label)', ctx)).toEqual({ ok: true, value: 'Alif Tax' });
+      expect(evaluateExpression('TEXT(nullVal)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
+      expect(evaluateExpression('TEXT(arr)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
+
+      expect(evaluateExpression('UPPER(label)', ctx)).toEqual({ ok: true, value: 'ALIF TAX' });
+      expect(evaluateExpression('LOWER(label)', ctx)).toEqual({ ok: true, value: 'alif tax' });
+      expect(evaluateExpression('UPPER(count)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
+      expect(evaluateExpression('LOWER(flag)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
+
+      expect(evaluateExpression('CONCAT("count-", TEXT(LEN(arr)))', ctx)).toEqual({
+        ok: true,
+        value: 'count-2',
+      });
+      expect(evaluateExpression('CONCAT("count-", count)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
+
+      expect(evaluateExpression('DATE_ADD(startDate, 1)', ctx)).toEqual({
+        ok: true,
+        value: '2026-03-01',
+      });
+      expect(evaluateExpression('DATE_ADD(leapDate, 1)', ctx)).toEqual({
+        ok: true,
+        value: '2024-02-29',
+      });
+      expect(evaluateExpression('DATE_ADD("2026-03-01", -1)', ctx)).toEqual({
+        ok: true,
+        value: '2026-02-28',
+      });
+      expect(evaluateExpression('DATE_ADD("2026-02-29", 1)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalInvalidArgument },
+      });
+      expect(evaluateExpression('DATE_ADD(startDate, 1.5)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalInvalidArgument },
+      });
+      expect(evaluateExpression('DATE_ADD("9999-12-31", 1)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalInvalidArgument },
+      });
+      expect(evaluateExpression('DATE_ADD("0000-01-01", -1)', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalInvalidArgument },
+      });
+      expect(evaluateExpression('DATE_ADD(startDate, "1")', ctx)).toMatchObject({
+        ok: false,
+        error: { code: ErrorCode.EvalTypeMismatch },
+      });
     });
 
     it('evaluates IF lazily', () => {

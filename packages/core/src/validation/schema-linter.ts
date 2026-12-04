@@ -165,6 +165,30 @@ function lintExpressionDependencies(params: {
   }
 }
 
+function lintCollectionAndRedundantValue(
+  path: string,
+  field: EavField,
+  issues: SchemaLintIssue[],
+): void {
+  if (field.collection && (field.value !== undefined || field.rule !== undefined)) {
+    issues.push({
+      severity: 'error',
+      code: SchemaLintCode.InvalidCollectionField,
+      path,
+      message: `Collection field "${path}" cannot define "value" or "rule"`,
+    });
+    return;
+  }
+  if (field.value !== undefined && field.rule !== undefined) {
+    issues.push({
+      severity: 'warning',
+      code: SchemaLintCode.RedundantFieldValue,
+      path,
+      message: `Field "${path}" defines both "value" and "rule"; "rule" overwrites "value" at compile time`,
+    });
+  }
+}
+
 function lintField(
   path: string,
   field: EavField,
@@ -178,6 +202,7 @@ function lintField(
   defaultPrecision: PrecisionMode | undefined,
 ): void {
   const allDeps: string[] = [];
+  lintCollectionAndRedundantValue(path, field, issues);
 
   if (field.rule !== undefined) {
     if (field.rule.trim() === '') {
@@ -271,6 +296,7 @@ function lintCollectionItemSchema(
 ): void {
   for (const [itemKey, itemField] of Object.entries(itemSchema)) {
     const itemPath = `${collectionPath}[*].${itemKey}`;
+    lintCollectionAndRedundantValue(itemPath, itemField, issues);
 
     if (itemField.rule !== undefined) {
       if (itemField.rule.trim() === '') {

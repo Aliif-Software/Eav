@@ -39,7 +39,11 @@ export const FunctionName = {
   Len: 'LEN',
   Trim: 'TRIM',
   Match: 'MATCH',
+  Text: 'TEXT',
+  Upper: 'UPPER',
+  Lower: 'LOWER',
   DateDiff: 'DATE_DIFF',
+  DateAdd: 'DATE_ADD',
   Today: 'TODAY',
 } as const;
 export type FunctionName = (typeof FunctionName)[keyof typeof FunctionName];

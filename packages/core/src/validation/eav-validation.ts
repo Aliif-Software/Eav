@@ -5,7 +5,11 @@ import { EavProtocolError } from '../core/errors';
 import type { ChangeSet, EavField, EavSchema, EngineValue } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
 import { cloneValue, valuesEqual } from '../core/transaction';
-import { extractDependencies, wildcardPatternToRegex } from '../graph/dependency-graph';
+import {
+  extractCalledFunctions,
+  extractDependencies,
+  wildcardPatternToRegex,
+} from '../graph/dependency-graph';
 import type { ParseResult } from '../parser/ast';
 
 export type CustomValidatorFn = (
@@ -91,6 +95,7 @@ export class EavValidation {
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
+  private readonly impureValidationPaths = new Set<string>();
   private readonly validationReverseDeps = new Map<string, Set<string>>();
   private readonly validationWildcardReverseDeps = new Map<
     string,
@@ -137,6 +142,7 @@ export class EavValidation {
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
         this.syncResultCache.delete(path);
+        this.impureValidationPaths.delete(path);
         this.fieldSliceCache.delete(path);
         this.pendingDirtyPaths.delete(path);
         this.pendingCandidatePaths.delete(path);
@@ -148,6 +154,10 @@ export class EavValidation {
             this.fieldSliceCache.delete(cachedPath);
           }
         }
+      },
+      onRollback: () => {
+        this.pendingDirtyPaths.clear();
+        this.pendingCandidatePaths.clear();
       },
       onBeforeImportState: () => {
         this.asyncValidationSource?.cancelAllPending?.();
@@ -181,7 +191,7 @@ export class EavValidation {
         this.updateValidationRulesForPath(path, field, schema);
         this.syncResultCache.delete(path);
         const rules = this.validationRules.get(path);
-        if (rules && rules.length > 0) {
+        if (rules && rules.length > 0 && !this.impureValidationPaths.has(path)) {
           this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
         }
       }
@@ -197,13 +207,15 @@ export class EavValidation {
     if (!rules || rules.length === 0) {
       return { path, valid: true, errors: [], warnings: [] };
     }
-    const cached = this.syncResultCache.get(path);
-    if (cached) {
-      return cached;
+    if (!this.impureValidationPaths.has(path)) {
+      const cached = this.syncResultCache.get(path);
+      if (cached) {
+        return cached;
+      }
     }
 
     const result = this.computeSyncValidation(path, rules);
-    if (this.engine.isCompiled()) {
+    if (this.engine.isCompiled() && !this.impureValidationPaths.has(path)) {
       this.syncResultCache.set(path, result);
     }
     return result;
@@ -344,14 +356,7 @@ export class EavValidation {
 
   /** Pushes merged validation results to subscribers without emitting a state ChangeSet (I5). */
   notifyValidationListeners(): void {
-    const results = this.getValidationResults();
-    for (const listener of Array.from(this.validationListeners)) {
-      try {
-        listener(results);
-      } catch (error) {
-        console.error('Validation listener error:', error);
-      }
-    }
+    this.emitValidationResults(this.getValidationResults());
   }
 
   destroy(): void {
@@ -367,6 +372,7 @@ export class EavValidation {
     this.validationListeners.clear();
     this.fieldSliceCache.clear();
     this.syncResultCache.clear();
+    this.impureValidationPaths.clear();
     this.validationReverseDeps.clear();
     this.validationWildcardReverseDeps.clear();
     this.validationDepsByTarget.clear();
@@ -405,6 +411,7 @@ export class EavValidation {
     this.validationWildcardReverseDeps.clear();
     this.validationDepsByTarget.clear();
     this.syncResultCache.clear();
+    this.impureValidationPaths.clear();
     this.pendingDirtyPaths.clear();
     this.pendingCandidatePaths.clear();
     for (const [path, field] of Object.entries(schema)) {
@@ -412,9 +419,19 @@ export class EavValidation {
     }
     if (this.engine.isCompiled()) {
       for (const [path, rules] of this.validationRules) {
+        if (this.impureValidationPaths.has(path)) continue;
         this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
       }
     }
+  }
+
+  private hasImpureCall(parseResult: ParseResult): boolean {
+    if (!parseResult.ok) return false;
+    const registry = this.engine.getFunctionRegistry();
+    for (const callee of extractCalledFunctions(parseResult.node)) {
+      if (registry.get(callee)?.pure === false) return true;
+    }
+    return false;
   }
 
   private updateValidationRulesForPath(
@@ -423,11 +440,13 @@ export class EavValidation {
     schema: Readonly<EavSchema>,
   ): void {
     this.unregisterValidationDependencies(path);
+    this.impureValidationPaths.delete(path);
     if (!field.validations || field.validations.length === 0) {
       this.validationRules.delete(path);
       return;
     }
 
+    let isImpure = false;
     const rules: ValidationRule[] = field.validations.map((v) => {
       const isNamedValidator = this.customValidators.has(v.rule.trim());
       if (isNamedValidator) {
@@ -439,6 +458,9 @@ export class EavValidation {
         };
       }
       const ast = this.host.parseExpression(v.rule);
+      if (this.hasImpureCall(ast)) {
+        isImpure = true;
+      }
       return {
         path,
         rule: v.rule,
@@ -448,6 +470,12 @@ export class EavValidation {
         ...(ast.ok ? { rawDependencies: extractDependencies(ast.node) } : {}),
       };
     });
+    if (!isImpure && field.visibility?.rule) {
+      isImpure = this.hasImpureCall(this.host.parseExpression(field.visibility.rule));
+    }
+    if (isImpure) {
+      this.impureValidationPaths.add(path);
+    }
     this.validationRules.set(path, rules);
     this.registerValidationDependenciesForField(path, field, schema, rules);
   }
@@ -600,6 +628,7 @@ export class EavValidation {
     }
 
     for (const path of affected) {
+      if (this.impureValidationPaths.has(path)) continue;
       const rules = this.validationRules.get(path);
       if (!rules || rules.length === 0) {
         this.syncResultCache.delete(path);
@@ -660,13 +689,16 @@ export class EavValidation {
 
   private runValidations(): void {
     if (this.validationListeners.size === 0) return;
+    this.emitValidationResults(this.getValidationResults());
+  }
 
-    const results = this.getValidationResults();
+  private emitValidationResults(results: ValidationResult[]): void {
+    const logger = this.host.getLogger();
     for (const listener of Array.from(this.validationListeners)) {
       try {
         listener(results);
       } catch (error) {
-        console.error('Validation listener error:', error);
+        logger.error?.('Validation listener error:', error);
       }
     }
   }

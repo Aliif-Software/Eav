@@ -140,8 +140,8 @@ export function importEngineState(
     const currentSchema = host.getSchema();
 
     for (const [path, value] of Object.entries(state.values)) {
-      const field = currentSchema[path];
-      if (field && !field.rule) {
+      const field = Object.hasOwn(currentSchema, path) ? currentSchema[path] : undefined;
+      if (field && !field.rule && !field.collection) {
         dispatch({
           type: CommandType.SetValue,
           path,

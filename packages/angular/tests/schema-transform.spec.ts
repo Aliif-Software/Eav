@@ -222,7 +222,7 @@ describe('SchemaTransform', () => {
         version: '1.0',
         fields: {
           'Invalid.Key': { type: 'text', value: 'x' },
-        } as any,
+        },
       };
 
       expect(() => transform.transform(authoring)).toThrow('Invalid field key');
@@ -233,7 +233,7 @@ describe('SchemaTransform', () => {
         version: '1.0',
         fields: {
           'Invalid[Key]': { type: 'text', value: 'x' },
-        } as any,
+        },
       };
 
       expect(() => transform.transform(authoring)).toThrow('Invalid field key');

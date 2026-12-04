@@ -94,6 +94,8 @@ export const SchemaLintCode = {
   InvalidValidationSyntax: 'INVALID_VALIDATION_SYNTAX',
   ImpureFunctionCall: 'IMPURE_FUNCTION_CALL',
   NonDecimalRound: 'NON_DECIMAL_ROUND',
+  InvalidCollectionField: 'INVALID_COLLECTION_FIELD',
+  RedundantFieldValue: 'REDUNDANT_FIELD_VALUE',
 } as const;
 export type SchemaLintCode = (typeof SchemaLintCode)[keyof typeof SchemaLintCode];
 

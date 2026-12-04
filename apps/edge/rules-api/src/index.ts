@@ -240,7 +240,7 @@ function executeInvoiceRules(
       : {}),
   };
 
-  const engine = new EavEngine(undefined, undefined, options);
+  const engine = new EavEngine(options);
   try {
     const transformed = new SchemaTransform().transform(createInvoiceSchema(payload.invoiceDate));
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });

@@ -8,6 +8,7 @@ import {
   extractDependencies,
   PrecisionPolicy,
   EavSchema,
+  type ChangeSet,
 } from '../src';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 
@@ -61,7 +62,7 @@ describe('E2E Integration', () => {
 
       engine.compile(schema);
 
-      const changesets: any[] = [];
+      const changesets: ChangeSet[] = [];
       const unsubscribe = engine.subscribe((cs) => changesets.push(cs));
 
       engine.dispatch({
@@ -72,7 +73,7 @@ describe('E2E Integration', () => {
       });
 
       expect(changesets).toHaveLength(1);
-      expect(changesets[0].changes['Price']).toBe(200);
+      expect(changesets[0]?.changes['Price']).toBe(200);
 
       unsubscribe();
     });

@@ -307,4 +307,67 @@ describe('lintSchema', () => {
       expect(overrideWarnings[0]?.path).toBe('explicitStandard');
     });
   });
+
+  describe('collection and redundant value checks', () => {
+    it('reports errors when collection fields define value or rule', () => {
+      const topValueResult = lintSchema({
+        items: {
+          value: [],
+          collection: { itemSchema: { qty: { value: 1 } } },
+        },
+      });
+      expect(topValueResult.ok).toBe(false);
+      expect(topValueResult.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            severity: 'error',
+            code: SchemaLintCode.InvalidCollectionField,
+            path: 'items',
+          }),
+        ]),
+      );
+
+      const nestedRuleResult = lintSchema({
+        groups: {
+          collection: {
+            itemSchema: {
+              items: {
+                rule: '1',
+                collection: { itemSchema: { qty: { value: 1 } } },
+              },
+            },
+          },
+        },
+      });
+      expect(nestedRuleResult.ok).toBe(false);
+      expect(nestedRuleResult.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            severity: 'error',
+            code: SchemaLintCode.InvalidCollectionField,
+            path: 'groups[*].items',
+          }),
+        ]),
+      );
+    });
+
+    it('emits RedundantFieldValue warnings when a field defines both value and rule', () => {
+      const result = lintSchema({
+        a: { value: 2 },
+        b: { value: 99, rule: 'a * 3' },
+        items: {
+          collection: {
+            itemSchema: {
+              qty: { value: 1 },
+              lineTotal: { value: 0, rule: 'qty * 5' },
+            },
+          },
+        },
+      });
+
+      expect(result.ok).toBe(true);
+      const warnings = result.issues.filter((i) => i.code === SchemaLintCode.RedundantFieldValue);
+      expect(warnings.map((w) => w.path).sort()).toEqual(['b', 'items[*].lineTotal']);
+    });
+  });
 });

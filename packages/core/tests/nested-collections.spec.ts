@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { CommandOrigin, CommandType } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior } from '../src/core/model';
+import type { DependencyGraph } from '../src/graph/dependency-graph';
+
+interface EngineGraphProbe {
+  readonly dependencyGraph: DependencyGraph;
+}
+
+function getDependencyGraph(engine: EavEngine): DependencyGraph {
+  return (engine as unknown as EngineGraphProbe).dependencyGraph;
+}
 
 describe('nested collections', () => {
   it('recomputes aggregates after nested item mutations', () => {
@@ -34,7 +43,7 @@ describe('nested collections', () => {
     engine.appendItem('groups[0].items', { amount: 20 });
     expect(engine.getBlackboard().get('groupTotal')).toMatchObject({ kind: 'value', value: 30 });
 
-    const graph = (engine as any).dependencyGraph;
+    const graph = getDependencyGraph(engine);
     expect(graph.getDependencies('groupTotal')).toContain('groups[*].items[*].amount');
 
     engine.removeItem('groups[0].items', 0);
@@ -188,7 +197,7 @@ describe('nested collections', () => {
     engine.appendItem('groups[0].items', { amount: 10 });
     engine.appendItem('groups[1].items', { amount: 20 });
 
-    const graph = (engine as any).dependencyGraph;
+    const graph = getDependencyGraph(engine);
     const edges: string[] = graph.getDependencies('groupTotal');
     expect(edges).toContain('groups[0].items[0].amount');
     expect(edges).toContain('groups[1].items[0].amount');

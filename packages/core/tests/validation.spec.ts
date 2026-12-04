@@ -564,12 +564,12 @@ describe('AsyncValidationService', () => {
     it('should debounce and validate latest value', async () => {
       const validatedValues: number[] = [];
 
-      const validator = async ({ value }: { value: number }) => {
-        validatedValues.push(value);
+      const validator = async ({ value }: { value: unknown }) => {
+        validatedValues.push(Number(value));
         return { path: 'test', valid: true };
       };
 
-      asyncService.registerAsyncValidator('Price', validator as any);
+      asyncService.registerAsyncValidator('Price', validator);
 
       // Rapid fire validations
       asyncService.validateAsync('Price', 1);
@@ -588,16 +588,16 @@ describe('AsyncValidationService', () => {
     });
 
     it('should return neutral result for superseded request', async () => {
-      const validator = async ({ value }: { value: number }) => {
+      const validator = async ({ value }: { value: unknown }) => {
         await new Promise((r) => setTimeout(r, value === 1 ? 80 : 10));
         return {
           path: 'Price',
           valid: value !== 1,
-          message: value === 1 ? 'stale error' : undefined,
+          ...(value === 1 ? { message: 'stale error' } : {}),
         };
       };
 
-      asyncService.registerAsyncValidator('Price', validator as any);
+      asyncService.registerAsyncValidator('Price', validator);
 
       const first = asyncService.validateAsync('Price', 1);
       const second = asyncService.validateAsync('Price', 2);
@@ -629,7 +629,7 @@ describe('AsyncValidationService', () => {
 
       const result = await asyncService.validateAsync('Price', -1);
       expect(result.valid).toBe(false);
-      expect(result.errors[0]!.message).toBe('Price must be positive');
+      expect(result.errors[0]?.message).toBe('Price must be positive');
     });
 
     it('should treat async invalid response without message as error', async () => {
@@ -638,7 +638,7 @@ describe('AsyncValidationService', () => {
 
       const result = await asyncService.validateAsync('Price', 123);
       expect(result.valid).toBe(false);
-      expect(result.errors[0]!.message).toBe('Async validation failed');
+      expect(result.errors[0]?.message).toBe('Async validation failed');
     });
   });
 
@@ -654,7 +654,7 @@ describe('AsyncValidationService', () => {
         return { path: 'test', valid: true };
       };
 
-      asyncService.registerAsyncValidator('Price', validator as any);
+      asyncService.registerAsyncValidator('Price', validator);
 
       const validationPromise = asyncService.validateAsync('Price', 100);
 
@@ -1081,6 +1081,27 @@ describe('validation and hidden fields', () => {
 
     engine.removeItem('items', 1);
     expect(validation.getValidationState('orderTag')?.valid).toBe(false);
+
+    validation.destroy();
+    engine.destroy();
+  });
+
+  it('bypasses syncResultCache for impure TODAY() validation rules when clock advances', () => {
+    let nowMs = Date.UTC(2026, 5, 15, 23, 59, 0);
+    const engine = new EavEngine({ clock: () => nowMs });
+    const validation = new EavValidation(engine);
+
+    engine.compile({
+      dueDate: {
+        value: '2026-06-15',
+        validations: [{ rule: 'DATE_DIFF(value, TODAY()) >= 0', message: 'Cannot be in the past' }],
+      },
+    });
+
+    expect(validation.validateField('dueDate').valid).toBe(true);
+
+    nowMs = Date.UTC(2026, 5, 16, 0, 1, 0);
+    expect(validation.validateField('dueDate').valid).toBe(false);
 
     validation.destroy();
     engine.destroy();

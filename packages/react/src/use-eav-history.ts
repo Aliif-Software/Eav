@@ -4,7 +4,7 @@ import {
   type HistorySnapshot,
   type MigrationPolicy,
 } from '@aliifsoftware/eav-core';
-import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 
 import { useEavEngineContext } from './ui/eav-form';
 
@@ -33,7 +33,15 @@ export function useEavHistory(engine?: EavEngine): UseEavHistoryResult {
     throw new Error('useEavHistory requires an engine or an enclosing <EavForm>.');
   }
 
-  const history = useMemo(() => new EngineHistory(target), [target]);
+  const [state, setState] = useState(() => ({
+    target,
+    history: new EngineHistory(target),
+  }));
+  let history = state.history;
+  if (state.target !== target) {
+    history = new EngineHistory(target);
+    setState({ target, history });
+  }
 
   const subscribe = useCallback(
     (onStoreChange: () => void) => history.subscribe(onStoreChange),

@@ -151,7 +151,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
 
   it('keeps visibility errors non-throwing and surfaces them through onTrace', () => {
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       onTrace: (event) => traces.push(event),
     });
 
@@ -202,13 +202,13 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
       },
     };
 
-    const tracedEngine = new EavEngine(undefined, undefined, {
+    const tracedEngine = new EavEngine({
       ...commonOptions,
       onTrace: (event) => traces.push(event),
     });
 
     let plainSeq = 0;
-    const plainEngine = new EavEngine(undefined, undefined, {
+    const plainEngine = new EavEngine({
       clock: () => 1_700_000_000_000,
       idGenerator: () => {
         plainSeq += 1;
@@ -292,7 +292,7 @@ describe('Structured diagnostics and opt-in evaluation tracing', () => {
 
   it('does not count removing an existing row from an empty itemSchema as a skipped no-op', () => {
     const traces: EvaluationTraceEvent[] = [];
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       onTrace: (event) => traces.push(event),
     });
     engine.compile({

@@ -41,7 +41,7 @@ import {
   TimeZone,
 } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngine(undefined, undefined, {
+const engine = new EavEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
   timeZone: TimeZone.Utc,
 });

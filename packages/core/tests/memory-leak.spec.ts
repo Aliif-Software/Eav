@@ -3,6 +3,24 @@ import { describe, expect, test, vi } from 'vitest';
 import { CommandOrigin, CommandType } from '../src/constants';
 import { InMemoryBlackboard } from '../src/core/blackboard';
 import { EavEngine } from '../src/core/engine';
+import type { ChangeSet, EavSchema, IBlackboard } from '../src/core/model';
+import type { TransactionCoordinator } from '../src/core/transaction';
+import type { DependencyGraph } from '../src/graph/dependency-graph';
+
+interface EngineTestInternals {
+  readonly listeners: Set<(cs: ChangeSet) => void>;
+  readonly compiledFields: Map<string, unknown>;
+  readonly schema: EavSchema;
+  readonly compiled: boolean;
+  readonly transactionCoordinator: TransactionCoordinator;
+  readonly blackboard: IBlackboard;
+  readonly frameManager: { pendingValuePaths(): string[] };
+  readonly dependencyGraph: DependencyGraph;
+}
+
+function getEngineInternals(engine: EavEngine): EngineTestInternals {
+  return engine as unknown as EngineTestInternals;
+}
 
 describe('memory leak tests', () => {
   describe('subscription cleanup', () => {
@@ -11,7 +29,7 @@ describe('memory leak tests', () => {
       engine.compile({ Field: { value: 1 } });
 
       // Track subscription count
-      const initialListenerCount = (engine as any).listeners.size;
+      const initialListenerCount = getEngineInternals(engine).listeners.size;
       expect(initialListenerCount).toBe(0);
 
       // Subscribe multiple times
@@ -19,16 +37,16 @@ describe('memory leak tests', () => {
       const unsubscribe2 = engine.subscribe(() => {});
       const unsubscribe3 = engine.subscribe(() => {});
 
-      expect((engine as any).listeners.size).toBe(3);
+      expect(getEngineInternals(engine).listeners.size).toBe(3);
 
       // Unsubscribe one
       unsubscribe1();
-      expect((engine as any).listeners.size).toBe(2);
+      expect(getEngineInternals(engine).listeners.size).toBe(2);
 
       // Unsubscribe rest
       unsubscribe2();
       unsubscribe3();
-      expect((engine as any).listeners.size).toBe(0);
+      expect(getEngineInternals(engine).listeners.size).toBe(0);
 
       engine.destroy();
     });
@@ -42,12 +60,12 @@ describe('memory leak tests', () => {
       engine.subscribe(() => {});
       engine.subscribe(() => {});
 
-      expect((engine as any).listeners.size).toBe(3);
+      expect(getEngineInternals(engine).listeners.size).toBe(3);
 
       // Destroy should clear all
       engine.destroy();
 
-      expect((engine as any).listeners.size).toBe(0);
+      expect(getEngineInternals(engine).listeners.size).toBe(0);
     });
 
     test('listeners receive no events after unsubscribe', () => {
@@ -60,9 +78,9 @@ describe('memory leak tests', () => {
       // Verify callback is called
       engine.dispatch({
         path: 'Field',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 2,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
       expect(callback).toHaveBeenCalledTimes(1);
 
@@ -123,7 +141,7 @@ describe('memory leak tests', () => {
         A: { value: 1 },
         B: { value: 2 },
       });
-      const firstCompileSize = (engine as any).compiledFields.size;
+      const firstCompileSize = getEngineInternals(engine).compiledFields.size;
       expect(firstCompileSize).toBe(2);
 
       // Recompile with different schema
@@ -132,12 +150,12 @@ describe('memory leak tests', () => {
         Y: { value: 20 },
         Z: { value: 30 },
       });
-      const secondCompileSize = (engine as any).compiledFields.size;
+      const secondCompileSize = getEngineInternals(engine).compiledFields.size;
       expect(secondCompileSize).toBe(3);
 
       // Old fields should be gone
-      expect((engine as any).compiledFields.has('A')).toBe(false);
-      expect((engine as any).compiledFields.has('B')).toBe(false);
+      expect(getEngineInternals(engine).compiledFields.has('A')).toBe(false);
+      expect(getEngineInternals(engine).compiledFields.has('B')).toBe(false);
 
       engine.destroy();
     });
@@ -154,24 +172,24 @@ describe('memory leak tests', () => {
       engine.subscribe(() => {});
       engine.dispatch({
         path: 'A',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 5,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       // Verify state exists
-      expect((engine as any).compiledFields.size).toBeGreaterThan(0);
-      expect((engine as any).listeners.size).toBeGreaterThan(0);
-      expect((engine as any).schema).toBeTruthy();
+      expect(getEngineInternals(engine).compiledFields.size).toBeGreaterThan(0);
+      expect(getEngineInternals(engine).listeners.size).toBeGreaterThan(0);
+      expect(getEngineInternals(engine).schema).toBeTruthy();
 
       // Destroy
       engine.destroy();
 
       // All state cleared
-      expect((engine as any).compiledFields.size).toBe(0);
-      expect((engine as any).listeners.size).toBe(0);
-      expect((engine as any).schema).toEqual({});
-      expect((engine as any).compiled).toBe(false);
+      expect(getEngineInternals(engine).compiledFields.size).toBe(0);
+      expect(getEngineInternals(engine).listeners.size).toBe(0);
+      expect(getEngineInternals(engine).schema).toEqual({});
+      expect(getEngineInternals(engine).compiled).toBe(false);
     });
 
     test('multiple compile/destroy cycles do not accumulate state', () => {
@@ -189,20 +207,20 @@ describe('memory leak tests', () => {
 
         engine.dispatch({
           path: 'Field',
-          type: 'SET_VALUE',
+          type: CommandType.SetValue,
           payload: i * 10,
-          origin: 'USER',
+          origin: CommandOrigin.User,
         });
 
         // Verify internal state before destroy
-        expect((engine as any).compiledFields.size).toBe(2);
-        expect((engine as any).listeners.size).toBe(1);
+        expect(getEngineInternals(engine).compiledFields.size).toBe(2);
+        expect(getEngineInternals(engine).listeners.size).toBe(1);
 
         engine.destroy();
 
         // Verify state cleared
-        expect((engine as any).compiledFields.size).toBe(0);
-        expect((engine as any).listeners.size).toBe(0);
+        expect(getEngineInternals(engine).compiledFields.size).toBe(0);
+        expect(getEngineInternals(engine).listeners.size).toBe(0);
       }
     });
   });
@@ -212,7 +230,7 @@ describe('memory leak tests', () => {
       const engine = new EavEngine();
       engine.compile({ Field: { value: 1 } });
 
-      const coordinator = (engine as any).transactionCoordinator;
+      const coordinator = getEngineInternals(engine).transactionCoordinator;
 
       // Initially inactive
       expect(coordinator.isActive()).toBe(false);
@@ -220,9 +238,9 @@ describe('memory leak tests', () => {
       // Dispatch triggers transaction
       engine.dispatch({
         path: 'Field',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 2,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       // After dispatch, transaction should be cleaned up
@@ -235,8 +253,8 @@ describe('memory leak tests', () => {
       const engine = new EavEngine();
       engine.compile({ Field: { value: 1 } });
 
-      const coordinator = (engine as any).transactionCoordinator;
-      const bb = (engine as any).blackboard;
+      const coordinator = getEngineInternals(engine).transactionCoordinator;
+      const bb = getEngineInternals(engine).blackboard;
 
       // Initial value
       const fieldBefore = bb.get('Field');
@@ -245,9 +263,9 @@ describe('memory leak tests', () => {
       // Transaction is cleaned up after dispatch
       engine.dispatch({
         path: 'Field',
-        type: 'SET_VALUE',
+        type: CommandType.SetValue,
         payload: 999,
-        origin: 'USER',
+        origin: CommandOrigin.User,
       });
 
       // Value should be updated
@@ -265,7 +283,7 @@ describe('memory leak tests', () => {
       engine.compile({ Field: { value: 1 } });
 
       // Before transaction
-      expect((engine as any).frameManager.pendingValuePaths()).toEqual([]);
+      expect(getEngineInternals(engine).frameManager.pendingValuePaths()).toEqual([]);
 
       // Dispatch
       engine.dispatch({
@@ -276,7 +294,7 @@ describe('memory leak tests', () => {
       });
 
       // After transaction, pending context cleared
-      expect((engine as any).frameManager.pendingValuePaths()).toEqual([]);
+      expect(getEngineInternals(engine).frameManager.pendingValuePaths()).toEqual([]);
 
       engine.destroy();
     });
@@ -344,7 +362,7 @@ describe('memory leak tests', () => {
         C: { rule: 'B + 1' },
       });
 
-      const graph1 = (engine as any).dependencyGraph;
+      const graph1 = getEngineInternals(engine).dependencyGraph;
 
       // Verify B has dependency on A
       expect(graph1.getDependencies('B')).toContain('A');
@@ -355,7 +373,7 @@ describe('memory leak tests', () => {
         X: { value: 10 },
       });
 
-      const graph2 = (engine as any).dependencyGraph;
+      const graph2 = getEngineInternals(engine).dependencyGraph;
 
       // Old dependencies should be gone
       expect(graph2.getDependencies('B')).toEqual([]);
@@ -376,7 +394,7 @@ describe('memory leak tests', () => {
         B: { rule: 'A + 1' },
       });
 
-      const graph = (engine as any).dependencyGraph;
+      const graph = getEngineInternals(engine).dependencyGraph;
 
       // Verify B has dependency on A
       expect(graph.getDependencies('B')).toContain('A');
@@ -408,7 +426,7 @@ describe('memory leak tests', () => {
       engine.appendItem('items', { qty: 1 });
       engine.appendItem('items', { qty: 2 });
 
-      const graph = (engine as any).dependencyGraph;
+      const graph = getEngineInternals(engine).dependencyGraph;
       expect(graph.getDependencies('grandTotal')).toEqual(
         expect.arrayContaining(['items[0].lineTotal', 'items[1].lineTotal']),
       );
@@ -437,7 +455,8 @@ describe('memory leak tests', () => {
       for (let i = 0; i < 1000; i++) engine.appendItem('items', { qty: 1 });
       for (let i = 999; i >= 0; i--) engine.removeItem('items', i);
 
-      const edges: string[] = (engine as any).dependencyGraph.getDependencies('grandTotal');
+      const edges: string[] =
+        getEngineInternals(engine).dependencyGraph.getDependencies('grandTotal');
       expect(edges.filter((path) => /^items\[\d+\]/.test(path))).toEqual([]);
       expect(engine.getBlackboard().get('grandTotal')).toMatchObject({ kind: 'value', value: 0 });
 

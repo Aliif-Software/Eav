@@ -1,5 +1,13 @@
 import type { ASTNode, ParseResult } from '../parser/ast';
-import type { ChangeSet, EavField, EavSchema, EngineValue, EvalResult, ValueNode } from './model';
+import type {
+  ChangeSet,
+  EavField,
+  EavSchema,
+  EngineLogger,
+  EngineValue,
+  EvalResult,
+  ValueNode,
+} from './model';
 
 /**
  * Internal symbol seam for composed core runtimes (such as `EavValidation`) to observe engine
@@ -13,6 +21,7 @@ export interface EngineLifecycleObserver {
   onFieldCompiled?(path: string, field: EavField): void;
   onFieldRemoved?(path: string): void;
   onSchemaRestored?(schema: Readonly<EavSchema>): void;
+  onRollback?(): void;
   onBeforeImportState?(): void;
   onBeforeEmit?(changeSet: ChangeSet): void;
   onDestroy?(): void;
@@ -29,6 +38,7 @@ export interface EngineInternalHost {
   ): EvalResult<EngineValue>;
   getRawBlackboardNode(path: string): ValueNode | undefined;
   getReadonlySchema(): Readonly<EavSchema>;
+  getLogger(): EngineLogger;
 }
 
 export interface EngineWithInternalHost {

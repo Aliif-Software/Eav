@@ -649,19 +649,33 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       return;
     }
 
-    const prefix = command.path + '.';
-    const paths = new Set<string>([command.path]);
+    const dotPrefix = `${command.path}.`;
+    const bracketPrefix = `${command.path}[`;
+    const matchesSubtree = (path: string): boolean =>
+      path.startsWith(dotPrefix) || path.startsWith(bracketPrefix);
+
     const snapshot = this.blackboard.snapshot();
-    for (const path of Object.keys(snapshot)) {
-      if (path.startsWith(prefix)) paths.add(path);
-    }
-    for (const path of this.pendingChanges().keys()) {
-      if (path.startsWith(prefix)) paths.add(path);
-    }
+    const pending = this.pendingChanges();
     const schema = this.getSchema?.();
+    const rootField =
+      schema && Object.hasOwn(schema, command.path) ? schema[command.path] : undefined;
+    const rootInSchema =
+      rootField !== undefined && rootField.rule === undefined && rootField.collection === undefined;
+    const rootInState = Object.hasOwn(snapshot, command.path) || pending.has(command.path);
+
+    const paths = new Set<string>();
+    if (rootInSchema || rootInState) {
+      paths.add(command.path);
+    }
+    for (const path of Object.keys(snapshot)) {
+      if (matchesSubtree(path)) paths.add(path);
+    }
+    for (const path of pending.keys()) {
+      if (matchesSubtree(path)) paths.add(path);
+    }
     if (schema) {
       for (const path of Object.keys(schema)) {
-        if (path.startsWith(prefix)) paths.add(path);
+        if (matchesSubtree(path)) paths.add(path);
       }
     }
     for (const path of paths) this.resetSinglePath(path, mode);
@@ -670,11 +684,15 @@ export class TransactionCoordinator implements ITransactionCoordinator {
   private resetSinglePath(path: string, mode: ResetModeType): void {
     const schema = this.getSchema?.();
     const field = schema && Object.hasOwn(schema, path) ? schema[path] : undefined;
-    if (field?.rule !== undefined) {
+    if (field?.rule !== undefined || field?.collection !== undefined) {
       return;
     }
+    const existsInState =
+      this.blackboard.get(path) !== undefined || this.pendingChanges().has(path);
     if (mode === ResetMode.Delete) {
-      this.deletedPaths().add(path);
+      if (existsInState) {
+        this.deletedPaths().add(path);
+      }
       this.pendingChanges().delete(path);
       this.requireFrame().resetPaths.delete(path);
       return;
@@ -684,7 +702,9 @@ export class TransactionCoordinator implements ITransactionCoordinator {
       this.deletedPaths().delete(path);
       this.requireFrame().resetPaths.add(path);
     } else {
-      this.deletedPaths().add(path);
+      if (existsInState) {
+        this.deletedPaths().add(path);
+      }
       this.pendingChanges().delete(path);
       this.requireFrame().resetPaths.add(path);
     }

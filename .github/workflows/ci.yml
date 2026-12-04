@@ -29,6 +29,7 @@ jobs:
       - run: pnpm run benchmark
       - run: pnpm run build
       - run: pnpm run verify:pack
+      - run: pnpm run docs:check
 
   e2e:
     runs-on: ubuntu-latest

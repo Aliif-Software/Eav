@@ -8,18 +8,22 @@ import {
   ResetMode,
   ResetScope,
 } from '../src/constants';
+import { InMemoryBlackboard } from '../src/core/blackboard';
 import { EavEngine } from '../src/core/engine';
-import { HiddenValueBehavior } from '../src/core/model';
 import {
   ArityKind,
   EavSchema,
+  type EngineLogger,
   FunctionName,
+  HiddenValueBehavior,
   PrecisionMode,
   SetValueCommand,
   DeleteCommand,
   ResetCommand,
   PatchMetadataCommand,
 } from '../src/core/model';
+import { FunctionRegistry } from '../src/core/registry';
+import { EavValidation } from '../src/validation/eav-validation';
 
 describe('EavEngine', () => {
   let engine: EavEngine;
@@ -473,6 +477,38 @@ describe('EavEngine', () => {
       expect(engine.getBlackboard().get('X')).toEqual({ kind: 'value', value: 7 });
     });
 
+    it('should deep-clone array defaults in getSchema() so external mutation cannot mutate engine internals', () => {
+      engine.destroy();
+      engine = new EavEngine();
+      engine.compile({
+        tags: { value: ['alpha', 'beta'] },
+      });
+
+      const exportedSchema = engine.getSchema();
+      const exportedTags = exportedSchema['tags']?.value;
+      expect(Array.isArray(exportedTags)).toBe(true);
+      (exportedTags as string[]).push('mutated');
+
+      expect(engine.getSchema()['tags']?.value).toEqual(['alpha', 'beta']);
+
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'tags',
+        payload: ['changed'],
+        origin: CommandOrigin.User,
+      });
+      engine.dispatch({
+        type: CommandType.Reset,
+        path: 'tags',
+        payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
+        origin: CommandOrigin.User,
+      });
+      expect(engine.getBlackboard().get('tags')).toEqual({
+        kind: 'value',
+        value: ['alpha', 'beta'],
+      });
+    });
+
     it('should rollback PATCH_METADATA side effects on batch failure', () => {
       engine.destroy();
       engine = new EavEngine();
@@ -745,7 +781,7 @@ describe('EavEngine', () => {
     });
 
     it('bounds the reentrant dispatch queue to avoid infinite listener loops', () => {
-      const bounded = new EavEngine(undefined, undefined, { maxReentrantQueueDepth: 2 });
+      const bounded = new EavEngine({ maxReentrantQueueDepth: 2 });
       bounded.compile({ Price: { value: 100 } });
       let reentrantError = '';
 
@@ -1146,5 +1182,112 @@ describe('EavEngine', () => {
         'groups[0].items[0].bad': { rule: '$parent.missing + 1' },
       }),
     ).toThrow(ErrorCode.CompileUndefinedIdentifier);
+  });
+
+  it('routes warnings and errors through injected EngineLogger and accepts custom blackboard and registry in EngineOptions', () => {
+    const warnings: string[] = [];
+    const errors: Array<{ message: string; err: unknown }> = [];
+    const logger: EngineLogger = {
+      warn: (message) => warnings.push(message),
+      error: (message, err) => errors.push({ message, err }),
+    };
+
+    const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const customBlackboard = new InMemoryBlackboard();
+      const customRegistry = FunctionRegistry.createWithBuiltins();
+      customRegistry.registerFunction(
+        'DOUBLE_IT',
+        { kind: ArityKind.Exact, count: 1 },
+        ([val]) => Number(val) * 2,
+      );
+
+      const customEngine = new EavEngine({
+        blackboard: customBlackboard,
+        registry: customRegistry,
+        logger,
+        onTrace: () => {
+          throw new Error('trace boom');
+        },
+      });
+      const validation = new EavValidation(customEngine);
+
+      customEngine.compile({
+        x: { value: 3 },
+        y: { rule: 'DOUBLE_IT(x)' },
+      });
+      expect(customBlackboard.get('y')).toEqual({ kind: 'value', value: 6 });
+
+      customEngine.registerPlugin({
+        name: 'late-throwing-plugin',
+        init: () => {},
+        afterTransaction: () => {
+          throw new Error('plugin boom');
+        },
+        onDestroy: () => {},
+      });
+      customEngine.subscribe(() => {
+        throw new Error('listener boom');
+      });
+      validation.subscribeToValidations(() => {
+        throw new Error('validation boom');
+      });
+
+      customEngine.dispatch({
+        type: CommandType.SetValue,
+        path: 'x',
+        payload: 5,
+        origin: CommandOrigin.User,
+      });
+
+      expect(warnings).toEqual(['Registering plugin after compile() may miss initial state']);
+      expect(errors).toHaveLength(4);
+      expect(errors.map((e) => e.message)).toEqual(
+        expect.arrayContaining([
+          'Evaluation trace listener error:',
+          'Validation listener error:',
+          'Plugin afterTransaction error:',
+          'ChangeSet listener error:',
+        ]),
+      );
+
+      // Empty logger suppresses console output completely
+      const silentEngine = new EavEngine({ logger: {} });
+      silentEngine.compile({ a: { value: 1 } });
+      silentEngine.registerPlugin({
+        name: 'late-silent',
+        init: () => {},
+        onDestroy: () => {},
+      });
+      silentEngine.subscribe(() => {
+        throw new Error('suppressed');
+      });
+      silentEngine.dispatch({
+        type: CommandType.SetValue,
+        path: 'a',
+        payload: 2,
+        origin: CommandOrigin.User,
+      });
+
+      expect(consoleWarnSpy).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).not.toHaveBeenCalled();
+
+      silentEngine.destroy();
+      validation.destroy();
+      customEngine.destroy();
+    } finally {
+      consoleWarnSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    }
+  });
+
+  it('throws TypeError on legacy multi-argument EavEngine constructor calls', () => {
+    const LegacyCtor = EavEngine as unknown as new (...args: unknown[]) => EavEngine;
+    expect(() => new LegacyCtor(undefined, undefined, {})).toThrow(TypeError);
+    expect(() => new LegacyCtor(undefined, undefined)).toThrow(
+      'EavEngine accepts a single options object: new EavEngine(options?)',
+    );
   });
 });

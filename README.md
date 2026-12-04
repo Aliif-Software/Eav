@@ -21,7 +21,7 @@ EAV evaluates cascading calculations, collection aggregates, conditional visibil
 ```typescript
 import { CommandOrigin, CommandType, EavEngine, TimeZone } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngine(undefined, undefined, {
+const engine = new EavEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
   timeZone: TimeZone.Utc,
   idGenerator: () => 'tx-1',
@@ -47,7 +47,7 @@ Custom functions must be registered before calling `compile()`.
 
 ## Determinism and Replay Contract
 
-- `EavEngine` accepts `EngineOptions` (`clock`, `timeZone`, `idGenerator`, `onTrace`) as the third constructor parameter.
+- `EavEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
@@ -62,7 +62,7 @@ JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 ===
 import { EavEngine, PrecisionMode } from '@aliifsoftware/eav-core';
 
 // Apply fixed-point decimal math to every field by default (fields can still override per path)
-const engine = new EavEngine(undefined, undefined, {
+const engine = new EavEngine({
   defaultPrecision: PrecisionMode.Decimal,
 });
 engine.compile({
@@ -143,7 +143,7 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.4` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.5` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 

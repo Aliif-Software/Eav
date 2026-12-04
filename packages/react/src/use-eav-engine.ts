@@ -141,7 +141,7 @@ export function useEavEngine(
   options?: UseEavEngineOptions,
 ): UseEavEngineResult {
   const [{ engine, validation }] = useState(() => {
-    const createdEngine = new EavEngine(undefined, undefined, options?.engineOptions);
+    const createdEngine = new EavEngine(options?.engineOptions);
     const createdValidation = new EavValidation(createdEngine);
     registerEngineValidation(createdEngine, createdValidation);
     return { engine: createdEngine, validation: createdValidation };

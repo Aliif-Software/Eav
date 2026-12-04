@@ -27,7 +27,7 @@ EAV evaluates cascading calculations, collection aggregates, conditional visibil
 ```typescript
 import { CommandOrigin, CommandType, EavEngine, TimeZone } from '@aliifsoftware/eav-core';
 
-const engine = new EavEngine(undefined, undefined, {
+const engine = new EavEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
   timeZone: TimeZone.Utc,
   idGenerator: () => 'tx-1',
@@ -53,7 +53,7 @@ Custom functions must be registered before calling `compile()`.
 
 ## Determinism and Replay Contract
 
-- `EavEngine` accepts `EngineOptions` (`clock`, `timeZone`, `idGenerator`, `onTrace`) as the third constructor parameter.
+- `EavEngine` accepts `EngineOptions` (`blackboard`, `registry`, `clock`, `timeZone`, `idGenerator`, `onTrace`, `logger`, `defaultPrecision`).
 - `timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). Browser apps that need local calendar dates can pass `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values (including `transactionId` and `timestamp`) and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads from the configured `clock` and formats `YYYY-MM-DD` in the configured `timeZone` whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions). It does not subscribe to wall-clock changes; bind an explicit date input field (such as `effectiveDate`) when you want reactive date updates.
@@ -68,7 +68,7 @@ JavaScript numbers use IEEE-754 binary floating-point by default (`0.1 + 0.2 ===
 import { EavEngine, PrecisionMode } from '@aliifsoftware/eav-core';
 
 // Apply fixed-point decimal math to every field by default (fields can still override per path)
-const engine = new EavEngine(undefined, undefined, {
+const engine = new EavEngine({
   defaultPrecision: PrecisionMode.Decimal,
 });
 engine.compile({
@@ -149,7 +149,7 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.4` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.5` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 
@@ -444,7 +444,8 @@ interface FieldVisibilityRule {
   `EavValidation` instance (`new AsyncValidationService(validation)`).
 - Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
   `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
-  (`visibility-runtime.ts`), and `engine-state-io.ts` so `EavEngine` stays an orchestrator.
+  (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
+  `engine-state-io.ts` so `EavEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -533,12 +534,13 @@ interface FieldVisibilityRule {
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
-- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, and string and date helpers.
+- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`.
+- `validateSchemaDefinition()` rejects `collection` fields that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), including nested `itemSchema` fields, and `lintSchema()` emits `SchemaLintCode.InvalidCollectionField` errors and `SchemaLintCode.RedundantFieldValue` warnings.
+- `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths (`!Object.hasOwn(schema, path)`) and collection roots with `ErrorCode.InvalidCommand`, while keeping `ResetScope.Subtree` working across dotted prefixes.
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EngineOptions` accepts optional `clock?: () => number` (default `() => Date.now()`),
-  `timeZone?: string` (default `TimeZone.Utc`, `'UTC'`), and `idGenerator?: () => string`.
+- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and
@@ -614,7 +616,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
-| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, or invalid command arguments. |
+| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
 
 ## 5. Working agreements
@@ -648,7 +650,7 @@ Computation engine for rule compilation, dependency tracking, and transactional 
 
 ```typescript
 class EavEngine implements IEavEngine, IExecutionEngine {
-  constructor(blackboard?: IBlackboard, registry?: IFunctionRegistry, options?: EngineOptions)
+  constructor(options?: EngineOptions)
 
   registerFunction(
     name: string,
@@ -687,7 +689,14 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   importState(state: ExportedEngineState): ChangeSet
 }
 
+interface EngineLogger {
+  warn?(message: string): void;
+  error?(message: string, error?: unknown): void;
+}
+
 interface EngineOptions {
+  readonly blackboard?: IBlackboard;
+  readonly registry?: IFunctionRegistry;
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
@@ -696,6 +705,7 @@ interface EngineOptions {
   readonly timeZone?: string;
   readonly idGenerator?: () => string;
   readonly onTrace?: (event: EvaluationTraceEvent) => void;
+  readonly logger?: EngineLogger;
 }
 
 interface FunctionRegistrationOptions {
@@ -709,6 +719,7 @@ Custom functions must be registered before calling `compile()`. `FunctionArity` 
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
+- `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal listener or trace error logs across `EavEngine` and `EavValidation` (pass `{}` for silent logging). `EngineOptions.blackboard` and `EngineOptions.registry` override the default `InMemoryBlackboard` and per-engine `FunctionRegistry.createWithBuiltins()`.
 - `preview(commands)` evaluates `commands` inside an isolated transaction frame (including plugin `deriveCommands`, dependent recomputation, `HiddenValueBehavior.Reset` cascades, and incremental `visibilityChanges`), returns the resulting `ChangeSet`, and rolls back completely without writing to the blackboard, mutating `visibilityCache` or `rowKeySeq`, consuming `idGenerator`, notifying subscribers or `EngineHistory`, invoking `afterTransaction` or `onTrace`, or cancelling in-flight async validations. Calling `preview()` during `emit()` throws `EavProtocolError` with `ErrorCode.ReentrantTransaction`, and calling it inside an active transaction throws `ErrorCode.TransactionAlreadyActive`.
 - `importState(state)` ensures missing collection rows exist, prunes excess rows (including empty-`itemSchema` rows), restores editable values from `state.values`, resets or deletes absent non-rule scalar and surviving collection row fields using schema defaults, recomputes dependents, and restores collection `rowKeys`.
 
@@ -749,7 +760,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, results, errorsByPath }`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -782,7 +793,7 @@ interface SchemaLintOptions {
 function lintSchema(schema: EavSchema, options?: SchemaLintOptions): SchemaLintResult;
 ```
 
-Emits `SchemaLintCode.ImpureFunctionCall` warnings for calls to `TODAY()` or custom `pure: false` functions, and `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` is called on rules whose effective precision (`field.precision ?? options?.defaultPrecision`) is not `PrecisionMode.Decimal`.
+Emits `SchemaLintCode.ImpureFunctionCall` warnings for calls to `TODAY()` or custom `pure: false` functions, `SchemaLintCode.NonDecimalRound` warnings when `ROUND(...)` is called on rules whose effective precision (`field.precision ?? options?.defaultPrecision`) is not `PrecisionMode.Decimal`, `SchemaLintCode.RedundantFieldValue` warnings when a field defines both `value` and `rule`, and `SchemaLintCode.InvalidCollectionField` errors when a `collection` field defines `value` or `rule`.
 
 Performs static analysis on an `EavSchema` without requiring engine compilation. Checks empty rules, syntax errors, undefined dependencies, value and visibility dependency cycles, unused computed fields, and calls to functions declared with `pure: false` across calculation rules, visibility rules, validation expressions, and nested `collection.itemSchema` definitions (including lazy branches such as `IF` and `COALESCE`).
 
@@ -882,7 +893,7 @@ type ActionCommand =
   | RemoveItemCommand;   // REMOVE_ITEM
 ```
 
-Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime. Unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, and invalid `RESET` or `REMOVE_ITEM` arguments throw `EavProtocolError` with `ErrorCode.InvalidCommand`. Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or modify/clear the rule with `PATCH_METADATA`.
+Every command entering `dispatch()`, `execute()`, `batch()`, `preview()`, or plugin `deriveCommands` is validated at runtime. Unknown command types, blank paths, invalid origins, non-finite numbers, sparse arrays, non-`EngineValue` payloads, invalid `RESET` or `REMOVE_ITEM` arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting undeclared paths or collection roots, and `PATCH_METADATA` adding `value` or `rule` to a collection root throw `EavProtocolError` with `ErrorCode.InvalidCommand`. Direct `SET_VALUE`, `DELETE`, and path-scoped `RESET` commands targeting a computed (rule-bearing) field throw `EavProtocolError` with `ErrorCode.ReadOnlyComputedField`. Update computed fields through their inputs, reset an enclosing subtree with `ResetScope.Subtree`, or modify/clear the rule with `PATCH_METADATA`.
 
 ### `ChangeSet`, `EvalError`, and `EvaluationTraceEvent`
 
@@ -979,8 +990,9 @@ interface EavPlugin {
 | `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
+| `TEXT` / `UPPER` / `LOWER` | 1 | Converts a finite `number`, `boolean`, or `string` to `string` (`TEXT`, rejecting `null` and arrays with `EVAL_TYPE_MISMATCH`), and uppercases or lowercases a `string` |
 | `LEN` / `TRIM` / `MATCH` | 1, 1, 2 | String length, trimming, and regular expression match |
-| `DATE_DIFF` / `TODAY` | 2, 0 | Day difference between UTC ISO dates, and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). Marked `pure: false`. `TODAY()` reads the configured clock whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions) and does not subscribe to wall-clock changes |
+| `DATE_DIFF` / `DATE_ADD` / `TODAY` | 2, 2, 0 | Day difference between UTC ISO dates, adding integer days to a UTC ISO `YYYY-MM-DD` date (`DATE_ADD`), and today as `YYYY-MM-DD` formatted from `EngineOptions.clock` in `EngineOptions.timeZone` (default `TimeZone.Utc`, `UTC`). `TODAY` is marked `pure: false` and reads the configured clock whenever an expression containing it is evaluated without subscribing to wall-clock changes |
 | `SQRT` / `POWER` / `MOD` / `CEIL` / `FLOOR` | 1 or 2 | Standard math operations |
 | `CONCAT` / `CONTAINS` | Variadic / 2 | String concatenation and substring/array membership check |
 
@@ -1226,11 +1238,12 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.4` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.5` packages.
 
 ## Expression Language
 
 - **Array Indexing:** Rules cannot compute dynamic array indices at runtime (e.g. `items[i].price`). Use wildcard expressions (`items[*].lineTotal`) with aggregate functions (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`) or static indices (`items[0].price`).
+- **Strict String Concatenation:** `CONCAT` requires string arguments. Convert numbers or booleans explicitly with `TEXT(...)` (which rejects `null`, arrays, and non-finite numbers with `EVAL_TYPE_MISMATCH`).
 - **Negative Indices:** Negative array indices are not supported.
 - **Comparison Chaining:** Comparisons are non-associative; chained expressions such as `a > b > c` are rejected at compile time. Combine comparisons with logical operators (`a > b && b > c`).
 - **Function Registration Order:** Custom functions must be registered on the engine before `compile()` is called. The function registry freezes at compile time so rule validation is deterministic.
@@ -1320,16 +1333,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.5] - 2026-12-04
+
+### Upgrading from `0.1.0-rc.4`
+
+- `EavEngine` now takes a single `new EavEngine(options?: EngineOptions)` signature. Replace `new EavEngine(undefined, undefined, options)` with `new EavEngine(options)`, and pass custom `blackboard` or `registry` instances inside `EngineOptions`.
+- Schemas can no longer define `value` or `rule` on a `collection` field (including inside nested `itemSchema` definitions), and runtime `SetValue`, `Delete`, path-scoped `Reset`, and collection-root `PatchMetadata` with `value` or `rule` require declared non-collection schema paths (`ErrorCode.InvalidCommand`).
+
+### Added
+
+- `TEXT`, `UPPER`, `LOWER`, and `DATE_ADD` built-in functions in `@aliifsoftware/eav-core`, keeping `CONCAT` strictly string-only.
+- `EngineLogger` interface and `EngineOptions.logger` (defaulting to `console`, shared with `EavValidation` via `ENGINE_INTERNAL_HOST.getLogger()`), plus `SchemaLintCode.InvalidCollectionField` and `SchemaLintCode.RedundantFieldValue` lint diagnostics.
+
 ### Changed
 
-- `EavValidation` now caches synchronous per-path outcomes in `syncResultCache` with reverse dependency edges across rule dependencies, visibility dependencies, and wildcard collection prefixes so `onBeforeEmit()` recomputes only affected validated paths before notifying `subscribeToValidations()` listeners.
+- **BREAKING:** Folded optional `blackboard` and `registry` into `EngineOptions` so `EavEngine` uses a single `new EavEngine(options?: EngineOptions)` constructor across `@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, and `@aliifsoftware/eav-react`.
+- **BREAKING:** `validateSchemaDefinition()` now rejects `collection` fields (including nested `itemSchema` fields) that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), and `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths and collection roots plus `PatchMetadata` adding `value` or `rule` to a collection root (`ErrorCode.InvalidCommand`).
+- Replaced the long command `if/else` chain in `EavEngine.applyCommandWithRecomputation()` with a typed `CommandType` handler table guarded by `Object.hasOwn`, and removed the redundant `switch` wrapper around `Evaluator.nodeEvaluators` with an `Object.hasOwn` guard.
+- Added `pnpm run docs:check` to the `test` job in `.github/workflows/ci.yml` and removed all remaining `any` annotations across `packages/*/tests/` and `apps/`.
+- `EavValidation` now caches synchronous per-path outcomes in `syncResultCache` with reverse dependency edges across rule dependencies, visibility dependencies, and wildcard collection prefixes so `onBeforeEmit()` recomputes only affected validated paths while bypassing the cache for `pure: false` functions such as `TODAY()`.
 
 ### Fixed
 
 - `useEavEngine()` in `@aliifsoftware/eav-react` keeps `useState` pure and guards one-time extension registration and `initialSchema` compilation with a module-level `WeakSet<EavEngine>`, preventing double `plugin.init()` and `plugin.onCompile()` calls under React `<StrictMode>` without adding `useEffect` disposal.
+- `EavEngine.preview()` now snapshots and restores `schemaRevision` across structural rollbacks alongside `rowKeySeq`.
+- Guarded `importEngineState()` with `Object.hasOwn` and skipped collection roots and prototype keys in `state.values`.
+- Isolated `EavValidation` lifecycle observer notifications (`onFieldCompiled`, `onFieldRemoved`, `onSchemaRestored`) from `EavEngine.preview()` and cleared pending validation dirty sets on outermost real transaction rollbacks via `onRollback`.
+- Hardened `validatePatchMetadataCommand()` runtime type validation (`rule`, `visibility`, `precision`, `validations`), guarded `applyPatchMetadataCommand()` with `Object.hasOwn`, and deep-cloned `field.value` in `cloneField()`.
+- Fixed `ResetScope.Subtree` to match `${path}.` and `${path}[` prefixes while skipping collection roots and absent blackboard entries so container prefixes no longer produce phantom `deletedPaths`.
+- Guarded `EavValidation.registerValidator()` against writing `pure: false` validation paths into `syncResultCache`, and switched `useEavHistory()` in `@aliifsoftware/eav-react` from `useMemo` to `useState`.
 
 ### Tests
 
+- Added unit tests covering `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, strict `CONCAT`, collection `value`/`rule` rejection, `RedundantFieldValue` lint warnings, undeclared-path and collection-root `PatchMetadata` command rejections across `dispatch()`, `execute()`, `batch()`, and `preview()`, `preview()` `schemaRevision` preservation, `TODAY()` cache bypass in `EavValidation`, `Object.hasOwn` evaluator node guards, and custom/silent `EngineLogger` behavior.
 - Added `fast-check` property invariants for nested parent and child collection `AppendItem`, `RemoveItem`, `SetValue`, forced batch rollbacks, and `exportState()` / `importState()` round-trips in `packages/core/tests/protocol.fast-check.spec.ts`, plus randomized malformed and read-only command boundary checks across `dispatch()`, `execute()`, `batch()`, and `preview()` in `packages/core/tests/protocol-errors.spec.ts`.
 
 ## [0.1.0-rc.4] - 2026-12-03
@@ -1666,7 +1702,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.4` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0-rc.5` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas

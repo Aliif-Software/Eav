@@ -228,7 +228,8 @@ interface FieldVisibilityRule {
   `EavValidation` instance (`new AsyncValidationService(validation)`).
 - Core runtime responsibilities are split across `TransactionFrameManager` (`transaction.ts`),
   `CollectionRowRegistry` (`collection-runtime.ts`), `VisibilityStateStore`
-  (`visibility-runtime.ts`), and `engine-state-io.ts` so `EavEngine` stays an orchestrator.
+  (`visibility-runtime.ts`), `engine-compiler.ts`, `engine-evaluation.ts`, and
+  `engine-state-io.ts` so `EavEngine` stays an orchestrator.
 - `required` means not null, not undefined, and not empty string. It accepts `0` and `false` in
   Core, Angular, React, and the linter. `requiredTrue` checks `value === true` for consent boxes
   and must be registered in all four places, including the named validator skip list in
@@ -317,12 +318,13 @@ interface FieldVisibilityRule {
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
-- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, and string and date helpers.
+- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`.
+- `validateSchemaDefinition()` rejects `collection` fields that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), including nested `itemSchema` fields, and `lintSchema()` emits `SchemaLintCode.InvalidCollectionField` errors and `SchemaLintCode.RedundantFieldValue` warnings.
+- `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths (`!Object.hasOwn(schema, path)`) and collection roots with `ErrorCode.InvalidCommand`, while keeping `ResetScope.Subtree` working across dotted prefixes.
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EngineOptions` accepts optional `clock?: () => number` (default `() => Date.now()`),
-  `timeZone?: string` (default `TimeZone.Utc`, `'UTC'`), and `idGenerator?: () => string`.
+- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and
@@ -398,7 +400,7 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_MIGRATION_ERROR` | State migration fails due to missing source version, duplicate step, or incomplete path. |
 | `EAV_INVALID_SCHEMA_VERSION` | `SchemaTransform.transform()` receives an authoring schema with a missing or blank `version`. |
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
-| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, or invalid command arguments. |
+| `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
 
 ## 5. Working agreements

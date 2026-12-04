@@ -224,7 +224,7 @@ export class EavEngineService implements OnDestroy {
       this.defaultEngineOptions || callEngineOptions
         ? { ...this.defaultEngineOptions, ...callEngineOptions }
         : undefined;
-    const engine = new EavEngine(undefined, undefined, engineOptions);
+    const engine = new EavEngine(engineOptions);
     const validation = new EavValidation(engine);
     for (const fn of this.pendingFunctions.values()) {
       engine.registerFunction(

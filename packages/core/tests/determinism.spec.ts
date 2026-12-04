@@ -48,12 +48,12 @@ describe('Determinism contract', () => {
     ];
 
     const startMs = Date.UTC(2026, 5, 15, 1, 30, 0);
-    const engineA = new EavEngine(undefined, undefined, {
+    const engineA = new EavEngine({
       clock: createSteppingClock(startMs, 1000),
       timeZone: TimeZone.Utc,
       idGenerator: createSequenceIdGenerator('txn'),
     });
-    const engineB = new EavEngine(undefined, undefined, {
+    const engineB = new EavEngine({
       clock: createSteppingClock(startMs, 1000),
       timeZone: TimeZone.Utc,
       idGenerator: createSequenceIdGenerator('txn'),
@@ -89,7 +89,7 @@ describe('Determinism contract', () => {
     const lateUtcMs = Date.UTC(2026, 5, 15, 22, 30, 0);
 
     const readToday = (epochMs: number, timeZone?: string): unknown => {
-      const engine = new EavEngine(undefined, undefined, {
+      const engine = new EavEngine({
         clock: () => epochMs,
         ...(timeZone !== undefined ? { timeZone } : {}),
       });
@@ -121,7 +121,7 @@ describe('Determinism contract', () => {
     for (const badZone of ['', '   ', ' UTC ', 'Mars/Olympus_Mons', 'Invalid/Zone']) {
       let thrown: unknown;
       try {
-        new EavEngine(undefined, undefined, { timeZone: badZone });
+        new EavEngine({ timeZone: badZone });
       } catch (err) {
         thrown = err;
       }
@@ -131,7 +131,7 @@ describe('Determinism contract', () => {
   });
 
   it('returns EvalInvalidArgument if an injected clock produces a non-finite timestamp', () => {
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       clock: () => Number.NaN,
       timeZone: TimeZone.Utc,
     });
@@ -149,7 +149,7 @@ describe('Determinism contract', () => {
 
   it('does not implicitly recalculate TODAY() when the injected clock advances across midnight', () => {
     let nowMs = Date.UTC(2026, 5, 15, 23, 59, 0);
-    const engine = new EavEngine(undefined, undefined, {
+    const engine = new EavEngine({
       clock: () => nowMs,
       timeZone: TimeZone.Utc,
     });

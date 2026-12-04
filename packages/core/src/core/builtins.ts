@@ -553,6 +553,56 @@ export const matchDefinition: FunctionDefinition = {
   },
 };
 
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function createStringTransformDefinition(
+  name: FunctionName,
+  transform: (value: string) => string,
+): FunctionDefinition {
+  return {
+    name,
+    mode: FunctionMode.Eager,
+    arity: { kind: ArityKind.Exact, count: 1 },
+    evaluate: (args) => {
+      const value = valueAt(args, 0);
+      if (typeof value !== 'string') return typeMismatch(name, value, 'string');
+      return { ok: true, value: transform(value) };
+    },
+  };
+}
+
+export const textDefinition: FunctionDefinition = {
+  name: FunctionName.Text,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 1 },
+  evaluate: (args) => {
+    const value = valueAt(args, 0);
+    if (typeof value === 'string') return { ok: true, value };
+    if (typeof value === 'boolean') return { ok: true, value: String(value) };
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        return typeMismatch(FunctionName.Text, value, 'finite number, boolean, or string');
+      }
+      return { ok: true, value: Object.is(value, -0) ? '0' : String(value) };
+    }
+    return typeMismatch(FunctionName.Text, value, 'number, boolean, or string');
+  },
+};
+
+export const upperDefinition: FunctionDefinition = createStringTransformDefinition(
+  FunctionName.Upper,
+  (value) => value.toUpperCase(),
+);
+
+export const lowerDefinition: FunctionDefinition = createStringTransformDefinition(
+  FunctionName.Lower,
+  (value) => value.toLowerCase(),
+);
+
 export const dateDiffDefinition: FunctionDefinition = {
   name: FunctionName.DateDiff,
   mode: FunctionMode.Eager,
@@ -566,12 +616,7 @@ export const dateDiffDefinition: FunctionDefinition = {
         error: { code: ErrorCode.EvalTypeMismatch, message: 'DATE_DIFF expected two strings' },
       };
     }
-    const isValidDate = (value: string): boolean => {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-      const parsed = new Date(`${value}T00:00:00Z`);
-      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-    };
-    if (!isValidDate(left) || !isValidDate(right)) {
+    if (!isValidIsoDate(left) || !isValidIsoDate(right)) {
       return {
         ok: false,
         error: {
@@ -583,6 +628,53 @@ export const dateDiffDefinition: FunctionDefinition = {
     const leftTime = Date.parse(`${left}T00:00:00Z`);
     const rightTime = Date.parse(`${right}T00:00:00Z`);
     return numericResult((leftTime - rightTime) / DateConstant.MsPerDay);
+  },
+};
+
+export const dateAddDefinition: FunctionDefinition = {
+  name: FunctionName.DateAdd,
+  mode: FunctionMode.Eager,
+  arity: { kind: ArityKind.Exact, count: 2 },
+  evaluate: (args) => {
+    const dateStr = valueAt(args, 0);
+    const days = valueAt(args, 1);
+    if (typeof dateStr !== 'string') {
+      return typeMismatch(FunctionName.DateAdd, dateStr, 'string');
+    }
+    if (typeof days !== 'number') {
+      return typeMismatch(FunctionName.DateAdd, days, 'number');
+    }
+    if (!isValidIsoDate(dateStr)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: `${FunctionName.DateAdd} received an invalid date`,
+        },
+      };
+    }
+    if (!Number.isSafeInteger(days)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: `${FunctionName.DateAdd} expected an integer day offset`,
+        },
+      };
+    }
+    const targetMs = Date.parse(`${dateStr}T00:00:00Z`) + days * DateConstant.MsPerDay;
+    const shifted = new Date(targetMs);
+    const year = shifted.getUTCFullYear();
+    if (Number.isNaN(year) || year < 0 || year > 9999) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArgument,
+          message: `${FunctionName.DateAdd} resulting date is out of supported YYYY-MM-DD range`,
+        },
+      };
+    }
+    return { ok: true, value: formatUtcIsoDate(targetMs) };
   },
 };
 
@@ -632,6 +724,10 @@ export const allBuiltins: readonly FunctionDefinition[] = [
   lenDefinition,
   trimDefinition,
   matchDefinition,
+  textDefinition,
+  upperDefinition,
+  lowerDefinition,
   dateDiffDefinition,
+  dateAddDefinition,
   todayDefinition,
 ];

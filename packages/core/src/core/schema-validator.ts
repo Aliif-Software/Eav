@@ -10,17 +10,19 @@ import {
 import { extractDependencies } from '../graph/dependency-graph';
 import type { Parser } from '../parser/parser';
 import { EavProtocolError } from './errors';
-import type {
-  ActionCommand,
-  EavField,
-  EavSchema,
-  EngineValue,
-  EvalError,
-  IBlackboard,
-  PatchMetadataCommand,
-  ValueNode,
+import {
+  type ActionCommand,
+  type EavField,
+  type EavSchema,
+  type EngineValue,
+  type EvalError,
+  HiddenValueBehavior,
+  type IBlackboard,
+  type PatchMetadataCommand,
+  PrecisionMode,
+  type ValueNode,
 } from './model';
-import { cloneEvalError } from './transaction';
+import { cloneEvalError, cloneValue } from './transaction';
 import type { CompiledField } from './visibility-runtime';
 
 const PARENT_INDEX_BINDING_PATTERN = /^\$parent\d*\.index$/;
@@ -110,6 +112,20 @@ export function resolveDependencyInSchema(dep: string, schema: EavSchema): boole
   return true;
 }
 
+function validateFieldStructure(path: string, field: EavField): void {
+  if (!field.collection) return;
+  if (field.value !== undefined || field.rule !== undefined) {
+    throw new EavProtocolError(
+      ErrorCode.CompileInvalidMetadata,
+      `COMPILE_INVALID_METADATA: Collection field at "${path}" cannot define "value" or "rule"`,
+    );
+  }
+  if (!field.collection.itemSchema) return;
+  for (const [itemKey, itemField] of Object.entries(field.collection.itemSchema)) {
+    validateFieldStructure(`${path}[*].${itemKey}`, itemField);
+  }
+}
+
 /** Validate all rules and static dependencies in a schema prior to compilation. */
 export function validateSchemaDefinition(
   schema: EavSchema,
@@ -119,6 +135,7 @@ export function validateSchemaDefinition(
   const fieldPaths = new Set(Object.keys(schema));
 
   for (const [path, field] of Object.entries(schema)) {
+    validateFieldStructure(path, field);
     if (field.rule !== undefined) {
       if (field.rule === '' || field.rule.trim() === '') {
         throw new EavProtocolError(
@@ -161,6 +178,9 @@ const VALID_COMMAND_ORIGINS = new Set<string>(Object.values(CommandOrigin));
 const VALID_RESET_SCOPES = new Set<string>(Object.values(ResetScope));
 const VALID_RESET_MODES = new Set<string>(Object.values(ResetMode));
 const VALID_FIELD_METADATA_KEYS = new Set<string>(Object.values(FieldMetadataKey));
+const VALID_HIDDEN_BEHAVIORS = new Set<string>(Object.values(HiddenValueBehavior));
+const VALID_PRECISION_MODES = new Set<string>(Object.values(PrecisionMode));
+const VALID_VALIDATION_SEVERITIES = new Set<string>(['error', 'warning']);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -223,7 +243,19 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
           `Command "${CommandType.SetValue}" at "${path}" requires a finite primitive or array EngineValue payload`,
         );
       }
-      const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+      if (!Object.hasOwn(schema, path)) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot write undeclared path "${path}". Declare it in the schema or use ${CommandType.PatchMetadata}.`,
+        );
+      }
+      const field = schema[path];
+      if (field?.collection !== undefined) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot write a scalar value to collection field "${path}". Use ${CommandType.AppendItem} or ${CommandType.RemoveItem}.`,
+        );
+      }
       if (field?.rule !== undefined) {
         throw new EavProtocolError(
           ErrorCode.ReadOnlyComputedField,
@@ -233,7 +265,19 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
       return;
     }
     case CommandType.Delete: {
-      const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+      if (!Object.hasOwn(schema, path)) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot delete undeclared path "${path}".`,
+        );
+      }
+      const field = schema[path];
+      if (field?.collection !== undefined) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Cannot delete collection field "${path}" directly. Use ${CommandType.RemoveItem} to remove rows.`,
+        );
+      }
       if (field?.rule !== undefined) {
         throw new EavProtocolError(
           ErrorCode.ReadOnlyComputedField,
@@ -274,7 +318,19 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
         }
       }
       if (scope === ResetScope.Path) {
-        const field = Object.hasOwn(schema, path) ? schema[path] : undefined;
+        if (!Object.hasOwn(schema, path)) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Cannot reset undeclared path "${path}".`,
+          );
+        }
+        const field = schema[path];
+        if (field?.collection !== undefined) {
+          throw new EavProtocolError(
+            ErrorCode.InvalidCommand,
+            `Cannot reset collection field "${path}" directly.`,
+          );
+        }
         if (field?.rule !== undefined) {
           throw new EavProtocolError(
             ErrorCode.ReadOnlyComputedField,
@@ -300,10 +356,24 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
           );
         }
       }
-      if (payload['value'] !== undefined && !isValidEngineValue(payload['value'])) {
+      if (
+        payload[FieldMetadataKey.Value] !== undefined &&
+        !isValidEngineValue(payload[FieldMetadataKey.Value])
+      ) {
         throw new EavProtocolError(
           ErrorCode.InvalidCommand,
           `Command "${CommandType.PatchMetadata}" at "${path}" requires a finite primitive or array EngineValue`,
+        );
+      }
+      const existingField = Object.hasOwn(schema, path) ? schema[path] : undefined;
+      if (
+        existingField?.collection !== undefined &&
+        (payload[FieldMetadataKey.Value] !== undefined ||
+          payload[FieldMetadataKey.Rule] !== undefined)
+      ) {
+        throw new EavProtocolError(
+          ErrorCode.InvalidCommand,
+          `Collection field "${path}" cannot accept "${FieldMetadataKey.Value}" or "${FieldMetadataKey.Rule}" via ${CommandType.PatchMetadata}`,
         );
       }
       const validationError = validatePatchMetadataCommand(typedCommand, parser);
@@ -348,49 +418,102 @@ export function validateCommand(command: unknown, schema: EavSchema, parser: Par
   }
 }
 
-/** Validate a PATCH_METADATA command's rule and visibility rule syntax. */
+function compileMetadataError(path: string, message: string): EvalError {
+  return {
+    code: ErrorCode.CompileInvalidMetadata,
+    message,
+    path,
+    phase: EvalPhase.Compile,
+  };
+}
+
+/** Validate a PATCH_METADATA command's payload field shapes and rule syntax. */
 export function validatePatchMetadataCommand(
   command: PatchMetadataCommand,
   parser: Parser,
 ): EvalError | null {
   const { payload } = command;
-  if (payload.rule !== undefined) {
-    if (payload.rule === '' || payload.rule.trim() === '') {
-      return {
-        code: ErrorCode.CompileInvalidMetadata,
-        message: `Empty rule in PATCH_METADATA at path "${command.path}"`,
-        path: command.path,
-        phase: EvalPhase.Compile,
-      };
+  const rawRule: unknown = payload.rule;
+  if (rawRule !== undefined) {
+    if (typeof rawRule !== 'string' || rawRule.trim() === '') {
+      return compileMetadataError(
+        command.path,
+        `Empty or non-string rule in PATCH_METADATA at path "${command.path}"`,
+      );
     }
-    const parseResult = parser.parse(payload.rule);
+    const parseResult = parser.parse(rawRule);
     if (!parseResult.ok) {
-      return {
-        code: ErrorCode.CompileInvalidMetadata,
-        message: `Invalid rule syntax: ${parseResult.error.message}`,
-        path: command.path,
-        phase: EvalPhase.Compile,
-      };
+      return compileMetadataError(
+        command.path,
+        `Invalid rule syntax: ${parseResult.error.message}`,
+      );
     }
   }
 
-  if (payload.visibility !== undefined) {
-    if (!payload.visibility.rule || payload.visibility.rule.trim() === '') {
-      return {
-        code: ErrorCode.CompileInvalidMetadata,
-        message: `Empty visibility rule in PATCH_METADATA at path "${command.path}"`,
-        path: command.path,
-        phase: EvalPhase.Compile,
-      };
+  const rawVisibility: unknown = payload.visibility;
+  if (rawVisibility !== undefined) {
+    if (!isPlainRecord(rawVisibility)) {
+      return compileMetadataError(
+        command.path,
+        `Invalid visibility object in PATCH_METADATA at path "${command.path}"`,
+      );
     }
-    const parseResult = parser.parse(payload.visibility.rule);
+    const visRule = rawVisibility['rule'];
+    if (typeof visRule !== 'string' || visRule.trim() === '') {
+      return compileMetadataError(
+        command.path,
+        `Empty or non-string visibility rule in PATCH_METADATA at path "${command.path}"`,
+      );
+    }
+    const onHide = rawVisibility['onHide'];
+    if (typeof onHide !== 'string' || !VALID_HIDDEN_BEHAVIORS.has(onHide)) {
+      return compileMetadataError(
+        command.path,
+        `Invalid visibility onHide behavior in PATCH_METADATA at path "${command.path}"`,
+      );
+    }
+    const parseResult = parser.parse(visRule);
     if (!parseResult.ok) {
-      return {
-        code: ErrorCode.CompileInvalidMetadata,
-        message: `Invalid visibility rule syntax: ${parseResult.error.message}`,
-        path: command.path,
-        phase: EvalPhase.Compile,
-      };
+      return compileMetadataError(
+        command.path,
+        `Invalid visibility rule syntax: ${parseResult.error.message}`,
+      );
+    }
+  }
+
+  const rawPrecision: unknown = payload.precision;
+  if (
+    rawPrecision !== undefined &&
+    (typeof rawPrecision !== 'string' || !VALID_PRECISION_MODES.has(rawPrecision))
+  ) {
+    return compileMetadataError(
+      command.path,
+      `Invalid precision mode in PATCH_METADATA at path "${command.path}"`,
+    );
+  }
+
+  const rawValidations: unknown = payload.validations;
+  if (rawValidations !== undefined) {
+    if (!Array.isArray(rawValidations)) {
+      return compileMetadataError(
+        command.path,
+        `Invalid validations list in PATCH_METADATA at path "${command.path}"`,
+      );
+    }
+    for (const entry of rawValidations) {
+      if (
+        !isPlainRecord(entry) ||
+        typeof entry['rule'] !== 'string' ||
+        typeof entry['message'] !== 'string' ||
+        (entry['severity'] !== undefined &&
+          (typeof entry['severity'] !== 'string' ||
+            !VALID_VALIDATION_SEVERITIES.has(entry['severity'])))
+      ) {
+        return compileMetadataError(
+          command.path,
+          `Invalid validation rule entry in PATCH_METADATA at path "${command.path}"`,
+        );
+      }
     }
   }
 
@@ -401,6 +524,9 @@ export function cloneField(field: EavField): EavField {
   const clone: EavField = {
     ...field,
   };
+  if (field.value !== undefined) {
+    clone.value = cloneValue(field.value);
+  }
   if (field.validations) {
     clone.validations = field.validations.map((validation) => ({ ...validation }));
   }

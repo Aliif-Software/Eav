@@ -64,6 +64,12 @@ export interface FieldExplanation {
   validations: FieldValidationRule[];
 }
 
+/** Opt-in logger used by `EavEngine` and `EavValidation` instead of writing directly to `console`. */
+export interface EngineLogger {
+  warn?(message: string): void;
+  error?(message: string, error?: unknown): void;
+}
+
 /** Opt-in per-transaction execution trace emitted to `EngineOptions.onTrace`. */
 export interface EvaluationTraceEvent {
   readonly transactionId: string;

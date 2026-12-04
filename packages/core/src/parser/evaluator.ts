@@ -107,34 +107,20 @@ export class Evaluator implements IEvaluator {
   };
 
   private evaluateNodeUnchecked(node: ASTNode, context: EvalContext): EvalResult<EngineValue> {
-    switch (node.type) {
-      case AstNodeType.Literal:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.Identifier:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.UnaryExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.BinaryExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.MemberExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.IndexExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.WildcardExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.CallExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      case AstNodeType.ConditionalExpression:
-        return this.nodeEvaluators[node.type](node, context);
-      default:
-        return {
-          ok: false,
-          error: {
-            code: ErrorCode.EvalInvalidArguments,
-            message: `Unknown AST node type`,
-          },
-        };
+    if (!Object.hasOwn(this.nodeEvaluators, node.type)) {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalInvalidArguments,
+          message: 'Unknown AST node type',
+        },
+      };
     }
+    const evaluate = this.nodeEvaluators[node.type] as (
+      target: ASTNode,
+      ctx: EvalContext,
+    ) => EvalResult<EngineValue>;
+    return evaluate(node, context);
   }
 
   private evaluateLiteral(node: LiteralNode): EvalResult<EngineValue> {

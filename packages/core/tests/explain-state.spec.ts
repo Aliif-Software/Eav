@@ -202,4 +202,42 @@ describe('EavEngine explain / export / import', () => {
     unsub();
     emptyColEngine.destroy();
   });
+
+  it('ignores collection root keys and prototype keys in legacy imported values', () => {
+    const legacyEngine = new EavEngine();
+    legacyEngine.compile({
+      note: { value: '' },
+      items: {
+        collection: {
+          itemSchema: {
+            qty: { value: 1 },
+            total: { rule: 'qty * 10' },
+          },
+        },
+      },
+    });
+
+    legacyEngine.importState({
+      version: 1,
+      values: {
+        note: 'restored',
+        items: [],
+        toString: 'x',
+        'items[0].qty': 4,
+        'items[0].total': 999,
+      },
+      errors: {},
+    });
+
+    expect(legacyEngine.getBlackboard().get('note')).toEqual({ kind: 'value', value: 'restored' });
+    expect(legacyEngine.getBlackboard().get('items')).toBeUndefined();
+    expect(legacyEngine.getBlackboard().get('toString')).toBeUndefined();
+    expect(legacyEngine.getBlackboard().get('items[0].qty')).toEqual({ kind: 'value', value: 4 });
+    expect(legacyEngine.getBlackboard().get('items[0].total')).toEqual({
+      kind: 'value',
+      value: 40,
+    });
+
+    legacyEngine.destroy();
+  });
 });
