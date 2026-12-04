@@ -225,17 +225,25 @@ export class DocsPanelComponent {
     initialValue: this.route.snapshot.paramMap,
   });
 
+  private readonly fallbackPage = docsPages[0] ?? {
+    slug: 'overview',
+    group: '',
+    title: 'Overview',
+    summary: '',
+    sections: [],
+  };
+
   readonly pageSlug = computed(() => this.params().get('page') ?? 'overview');
   readonly page = computed(
-    () => docsPages.find((item) => item.slug === this.pageSlug()) ?? docsPages[0]!,
+    () => docsPages.find((item) => item.slug === this.pageSlug()) ?? this.fallbackPage,
   );
   readonly previousPage = computed(() => {
     const index = docsPages.indexOf(this.page());
-    return index > 0 ? docsPages[index - 1]! : null;
+    return index > 0 ? (docsPages[index - 1] ?? null) : null;
   });
   readonly nextPage = computed(() => {
     const index = docsPages.indexOf(this.page());
-    return index >= 0 && index < docsPages.length - 1 ? docsPages[index + 1]! : null;
+    return index >= 0 && index < docsPages.length - 1 ? (docsPages[index + 1] ?? null) : null;
   });
   readonly groups = docsGroups.map((name) => ({
     name,

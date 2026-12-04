@@ -47,7 +47,7 @@ export interface EavRootNodeEntry {
       >
         <fieldset [disabled]="disabled()" class="eav-form-fieldset">
           <ng-content>
-            <div class="space-y-6">
+            <div class="eav-form-fields">
               @for (entry of rootEntries(); track entry.key) {
                 <eav-node [path]="entry.key" [field]="entry.field" [level]="0" />
               }
@@ -67,6 +67,11 @@ export interface EavRootNodeEntry {
         margin: 0;
         padding: 0;
         min-inline-size: 0;
+      }
+      .eav-form-fields {
+        display: flex;
+        flex-direction: column;
+        gap: 1.5rem;
       }
     `,
   ],

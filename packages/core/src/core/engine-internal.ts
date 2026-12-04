@@ -24,6 +24,7 @@ export interface EngineLifecycleObserver {
   onRollback?(): void;
   onBeforeImportState?(): void;
   onBeforeEmit?(changeSet: ChangeSet): void;
+  onAfterSilentCommit?(changeSet: ChangeSet): void;
   onDestroy?(): void;
 }
 

@@ -1,5 +1,17 @@
-import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
-import { EavField, useEavHistory, type UseEavEngineResult } from '@aliifsoftware/eav-react';
+import {
+  CommandOrigin,
+  CommandType,
+  PrecisionMode,
+  ResetMode,
+  ResetScope,
+  type ValidationSummary,
+} from '@aliifsoftware/eav-core';
+import {
+  EavField,
+  EavForm,
+  useEavHistory,
+  type UseEavEngineResult,
+} from '@aliifsoftware/eav-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { EngineStatePanel } from './components/EngineStatePanel';
@@ -7,16 +19,67 @@ import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
 import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
 import { LineItemsTable } from './components/LineItemsTable';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
+import { invoiceSchema } from './invoice.schema';
 
-export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
+const EDITABLE_RESET_PATHS = [
+  'customerName',
+  'customerEmail',
+  'invoiceDate',
+  'discountRate',
+  'taxRate',
+] as const;
+
+function readSummary(eav: UseEavEngineResult): InvoiceSummary {
+  return {
+    customerName: String(eav.getValue('customerName') ?? ''),
+    invoiceDate: String(eav.getValue('invoiceDate') ?? ''),
+    itemCount: Number(eav.getValue('itemCount') ?? 0),
+    subtotal: Number(eav.getValue('subtotal') ?? 0),
+    discountRate: Number(eav.getValue('discountRate') ?? 0),
+    discountAmount: Number(eav.getValue('discountAmount') ?? 0),
+    taxableAmount: Number(eav.getValue('taxableAmount') ?? 0),
+    taxRate: Number(eav.getValue('taxRate') ?? 0),
+    taxAmount: Number(eav.getValue('taxAmount') ?? 0),
+    total: Number(eav.getValue('total') ?? 0),
+  };
+}
+
+function clearEngineItems(eav: UseEavEngineResult): void {
+  const descending = [...eav.engine.getCollectionRows('items')]
+    .map((row) => row.index)
+    .sort((a, b) => b - a);
+  if (descending.length === 0) return;
+  eav.batch((dispatch) => {
+    for (const index of descending) {
+      dispatch({
+        type: CommandType.RemoveItem,
+        path: 'items',
+        index,
+        origin: CommandOrigin.User,
+      });
+    }
+  });
+}
+
+function InvoiceWorkspaceBody({
+  eav,
+  isFinalized,
+  validationError,
+  finalizedInvoices,
+  snapshot,
+  onClearValidationError,
+  onResetInvoice,
+}: {
+  eav: UseEavEngineResult;
+  isFinalized: boolean;
+  validationError: string | null;
+  finalizedInvoices: FinalizedInvoice[];
+  snapshot: FinalizedInvoice | null;
+  onClearValidationError: () => void;
+  onResetInvoice: (eav: UseEavEngineResult, clearHistory: () => void) => void;
+}) {
   const history = useEavHistory(eav.engine);
   const seededRef = useRef(false);
-  const nextIdRef = useRef(1);
-
-  const [isFinalized, setIsFinalized] = useState(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
-  const [finalizedInvoices, setFinalizedInvoices] = useState<FinalizedInvoice[]>([]);
-  const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
 
   const seedSampleItems = useCallback(() => {
     eav.batch((dispatch) => {
@@ -39,17 +102,13 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
     }
   }, [eav.compiled, seedSampleItems]);
 
-  const values: InvoiceSummary = {
-    customerName: String(eav.getValue('customerName') ?? ''),
-    invoiceDate: String(eav.getValue('invoiceDate') ?? ''),
-    itemCount: Number(eav.getValue('itemCount') ?? 0),
-    subtotal: Number(eav.getValue('subtotal') ?? 0),
-    discountRate: Number(eav.getValue('discountRate') ?? 0),
-    discountAmount: Number(eav.getValue('discountAmount') ?? 0),
-    taxableAmount: Number(eav.getValue('taxableAmount') ?? 0),
-    taxAmount: Number(eav.getValue('taxAmount') ?? 0),
-    total: Number(eav.getValue('total') ?? 0),
-  };
+  useEffect(() => {
+    if (validationError && eav.validations.every((result) => result.valid)) {
+      onClearValidationError();
+    }
+  }, [eav.validations, onClearValidationError, validationError]);
+
+  const values = readSummary(eav);
   const summary = isFinalized && snapshot ? snapshot : values;
   const displayedEngineState: Record<string, unknown> =
     isFinalized && snapshot
@@ -59,50 +118,6 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
       : eav.snapshot;
   const discountVisible = eav.visibility['discountRate'] !== false;
   const showDiscount = isFinalized ? summary.discountAmount > 0 : discountVisible;
-
-  const clearAllItems = useCallback(() => {
-    const descending = [...eav.engine.getCollectionRows('items')]
-      .map((row) => row.index)
-      .sort((a, b) => b - a);
-    if (descending.length === 0) return;
-    eav.batch((dispatch) => {
-      for (const index of descending) {
-        dispatch({
-          type: CommandType.RemoveItem,
-          path: 'items',
-          index,
-          origin: CommandOrigin.User,
-        });
-      }
-    });
-  }, [eav.batch, eav.engine]);
-
-  const finalize = async () => {
-    const validationSummary = await eav.validation.getValidationSummary();
-    if (!validationSummary.valid) {
-      const firstError = Object.values(validationSummary.errorsByPath)[0]?.[0];
-      setValidationError(firstError ?? 'Please fix the highlighted errors before finalizing.');
-      return;
-    }
-    setValidationError(null);
-
-    const record: FinalizedInvoice = {
-      id: nextIdRef.current++,
-      ...values,
-      finalizedAt: new Date().toLocaleTimeString(),
-    };
-    setFinalizedInvoices((prev) => [record, ...prev]);
-    setSnapshot(record);
-    setIsFinalized(true);
-    clearAllItems();
-  };
-
-  const resetInvoice = () => {
-    setIsFinalized(false);
-    setSnapshot(null);
-    setValidationError(null);
-    seedSampleItems();
-  };
 
   return (
     <div>
@@ -163,14 +178,14 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
                 </section>
               ) : null}
 
-              <LineItemsTable engine={eav.engine} onClearAll={clearAllItems} />
+              <LineItemsTable engine={eav.engine} onClearAll={() => clearEngineItems(eav)} />
             </>
           ) : null}
 
           <InvoiceHistoryTable
             invoices={finalizedInvoices}
             isFinalized={isFinalized}
-            onNewInvoice={resetInvoice}
+            onNewInvoice={() => onResetInvoice(eav, history.clear)}
           />
         </div>
 
@@ -181,12 +196,90 @@ export function InvoiceWorkspace({ eav }: { eav: UseEavEngineResult }) {
               showDiscount={showDiscount}
               isFinalized={isFinalized}
               validationError={validationError}
-              onFinalize={finalize}
             />
             <EngineStatePanel state={displayedEngineState} version={eav.schemaVersion} />
           </div>
         </aside>
       </div>
     </div>
+  );
+}
+
+export function InvoiceWorkspace() {
+  const nextIdRef = useRef(1);
+  const [isFinalized, setIsFinalized] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [finalizedInvoices, setFinalizedInvoices] = useState<FinalizedInvoice[]>([]);
+  const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
+
+  const handleValidSubmit = useCallback((api: UseEavEngineResult) => {
+    setValidationError(null);
+    const record: FinalizedInvoice = {
+      id: nextIdRef.current++,
+      ...readSummary(api),
+      finalizedAt: new Date().toLocaleTimeString(),
+    };
+    setFinalizedInvoices((prev) => [record, ...prev]);
+    setSnapshot(record);
+    setIsFinalized(true);
+    clearEngineItems(api);
+  }, []);
+
+  const handleInvalidSubmit = useCallback(
+    (_api: UseEavEngineResult, validationSummary: ValidationSummary) => {
+      const firstError = Object.values(validationSummary.errorsByPath)[0]?.[0];
+      setValidationError(firstError ?? 'Please fix the highlighted errors before finalizing.');
+    },
+    [],
+  );
+
+  const clearValidationError = useCallback(() => {
+    setValidationError(null);
+  }, []);
+
+  const resetInvoice = useCallback((api: UseEavEngineResult, clearHistory: () => void) => {
+    setIsFinalized(false);
+    setSnapshot(null);
+    setValidationError(null);
+    api.batch((dispatch) => {
+      for (const path of EDITABLE_RESET_PATHS) {
+        dispatch({
+          type: CommandType.Reset,
+          path,
+          payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
+          origin: CommandOrigin.System,
+        });
+      }
+      for (const item of sampleItems) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: item,
+          origin: CommandOrigin.System,
+        });
+      }
+    });
+    clearHistory();
+  }, []);
+
+  return (
+    <EavForm
+      schema={invoiceSchema}
+      options={{ engineOptions: { defaultPrecision: PrecisionMode.Decimal } }}
+      onValidSubmit={handleValidSubmit}
+      onInvalidSubmit={handleInvalidSubmit}
+    >
+      {(eav) => (
+        <InvoiceWorkspaceBody
+          eav={eav}
+          isFinalized={isFinalized}
+          validationError={validationError}
+          finalizedInvoices={finalizedInvoices}
+          snapshot={snapshot}
+          onClearValidationError={clearValidationError}
+          onResetInvoice={resetInvoice}
+        />
+      )}
+    </EavForm>
   );
 }

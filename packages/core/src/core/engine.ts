@@ -552,7 +552,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           this.logger.error?.('Evaluation trace listener error:', traceError);
         }
       }
-      if (hasChanges) this.emit(changeSet);
+      if (hasChanges) {
+        this.emit(changeSet);
+      } else {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          observer.onAfterSilentCommit?.(changeSet);
+        }
+      }
       return changeSet;
     } catch (error) {
       if (this.transactionCoordinator.isActive()) {

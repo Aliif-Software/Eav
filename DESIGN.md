@@ -309,12 +309,7 @@ interface FieldVisibilityRule {
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a real fixed point backend with six decimal places and `BigInt`
-  intermediate values. `MAX_DECIMAL_MAGNITUDE` is `1e15` and rejects larger inputs in O(1). Values
-  returned to callers are JS `number`, so they keep about 15 significant digits in total. Results
-  are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers
-  up to `Number.MAX_SAFE_INTEGER`. Authors who need exact results beyond that boundary keep values
-  as strings or scaled integers in their own storage.
+- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced in `toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, or aggregates return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`. Because scaled intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JS `number` values stay exact to six decimal places across `[-1e9, 1e9]`. Authors needing wider range or arbitrary decimal scale store strings or scaled integers in application storage.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.

@@ -73,10 +73,10 @@ describe('NumericAdapter', () => {
     if (!overflow.ok) expect(overflow.error.code).toBe(ErrorCode.EvalNumericOverflow);
   });
 
-  it('adds large decimal magnitudes without a safe integer ceiling', () => {
+  it('adds decimal magnitudes safely within 1e9 bounds without mantissa drift', () => {
     const adapter = new ScaledBigIntDecimalAdapter();
-    expect(adapter.add(10_000_000_000, 250_000_000.25)).toBe(10_250_000_000.25);
-    expect(adapter.mul(1e12, 0.025)).toBe(25_000_000_000);
+    expect(adapter.add(100_000_000, 250_000_000.25)).toBe(350_000_000.25);
+    expect(adapter.mul(1e8, 0.025)).toBe(2_500_000);
   });
 
   it('parses exponent notation and rounds half away from zero with string math', () => {
@@ -111,15 +111,15 @@ describe('NumericAdapter', () => {
     expect(evaluate('ROUND(1.12345678, 8)')).toEqual({ ok: true, value: 1.12345678 });
   });
 
-  it('accumulates decimal aggregates exactly above one billion', () => {
+  it('accumulates decimal aggregates exactly within 1e9 bounds', () => {
     const parser = new Parser();
     const evaluator = new Evaluator(
       FunctionRegistry.createWithBuiltins(),
       new ScaledBigIntDecimalAdapter(),
     );
-    const parsed = parser.parse('SUM(10000000000, 0.1, 0.2)');
+    const parsed = parser.parse('SUM(900000000, 0.1, 0.2)');
     if (!parsed.ok) throw new Error(parsed.error.message);
-    expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value: 10000000000.3 });
+    expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value: 900000000.3 });
   });
 
   it('rounds values below half a scaled unit to zero', () => {
@@ -142,9 +142,9 @@ describe('NumericAdapter', () => {
     expect(adapter.add(5e-7, 0)).toBe(0.000001);
   });
 
-  it('accumulates many small decimals onto a large base in BigInt', () => {
+  it('accumulates many small decimals onto a large base in BigInt without IEEE-754 drift', () => {
     const itemCount = 100;
-    const expression = `SUM(100000000000000${', 0.01'.repeat(itemCount)})`;
+    const expression = `SUM(100000000${', 0.01'.repeat(itemCount)})`;
     const parser = new Parser();
     const evaluator = new Evaluator(
       FunctionRegistry.createWithBuiltins(),
@@ -152,7 +152,7 @@ describe('NumericAdapter', () => {
     );
     const parsed = parser.parse(expression);
     if (!parsed.ok) throw new Error(parsed.error.message);
-    expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value: 100000000000001 });
+    expect(evaluator.evaluate(parsed.node, {})).toEqual({ ok: true, value: 100000001 });
   });
 
   it('reports the expected operand type for decimal SUM_IF errors', () => {
@@ -178,5 +178,60 @@ describe('NumericAdapter', () => {
     });
     expect(badPredicate.ok).toBe(false);
     if (!badPredicate.ok) expect(badPredicate.error.message).toContain('expected boolean');
+  });
+
+  it('enforces the 1e9 decimal magnitude ceiling across inputs, multiplication, division, SUM, and AVG', () => {
+    const adapter = new ScaledBigIntDecimalAdapter();
+    expect(adapter.add(1e9, 0)).toBe(1e9);
+    expect(adapter.add(-1e9, 0)).toBe(-1e9);
+    expect(Number.isNaN(adapter.add(1e9 + 1, 0))).toBe(true);
+    expect(Number.isNaN(adapter.add(-1e9 - 1, 0))).toBe(true);
+    expect(Number.isNaN(adapter.add(1e9, 1))).toBe(true);
+    expect(Number.isNaN(adapter.sub(-1e9, 1))).toBe(true);
+    expect(Number.isNaN(adapter.mul(1e9, 1e9))).toBe(true);
+    expect(Number.isNaN(adapter.div(1e9, 0.000001))).toBe(true);
+    expect(Number.isNaN(adapter.sum([6e8, 6e8]))).toBe(true);
+    expect(Number.isNaN(adapter.avg([6e8, 6e8]))).toBe(true);
+
+    const parser = new Parser();
+    const evaluator = new Evaluator(
+      FunctionRegistry.createWithBuiltins(),
+      new ScaledBigIntDecimalAdapter(),
+    );
+    const evaluate = (expression: string) => {
+      const parsed = parser.parse(expression);
+      if (!parsed.ok) throw new Error(parsed.error.message);
+      return evaluator.evaluate(parsed.node, {});
+    };
+
+    expect(evaluate('1000000000 + 0')).toEqual({ ok: true, value: 1e9 });
+    expect(evaluate('-1000000000 + 0')).toEqual({ ok: true, value: -1e9 });
+
+    for (const overflowExpr of [
+      '1000000001 + 0',
+      '1000000000 + 1',
+      '1000000000 * 1000000000',
+      '1000000000 / 0.000001',
+      'SUM(600000000, 600000000)',
+      'AVG(600000000, 600000000)',
+    ]) {
+      const result = evaluate(overflowExpr);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe(ErrorCode.EvalNumericOverflow);
+      }
+    }
+  });
+
+  it('rounds positive and negative half-away-from-zero boundaries consistently at 6-decimal scale', () => {
+    const adapter = new ScaledBigIntDecimalAdapter();
+    expect(adapter.add(0.0000005, 0)).toBe(0.000001);
+    expect(adapter.add(-0.0000005, 0)).toBe(-0.000001);
+    expect(adapter.add(0.00000049, 0)).toBe(0);
+    expect(adapter.add(-0.00000049, 0)).toBe(0);
+    expect(adapter.round(1.005, 2)).toBe(1.01);
+    expect(adapter.round(-1.005, 2)).toBe(-1.01);
+    expect(adapter.round(2.5, 0)).toBe(3);
+    expect(adapter.round(-2.5, 0)).toBe(-3);
   });
 });

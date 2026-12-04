@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
-import { EavControlBase } from './eav-control-base';
+import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
 
 /** Strongly typed control component for radio button groups (`FieldTree<string, string>`). */
 @Component({
@@ -9,22 +9,23 @@ import { EavControlBase } from './eav-control-base';
   standalone: true,
   imports: [FormField],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [EAV_CONTROL_STYLES],
   template: `
     @if (controlField(); as cf) {
       <div
-        class="flex flex-wrap items-center gap-4"
+        class="eav-radio-group"
         role="radiogroup"
-        [attr.data-cy]="fieldName() + '-input'"
+        [attr.data-eav-field]="fieldName()"
         [attr.aria-invalid]="hasError()"
         [attr.aria-describedby]="describedBy()"
       >
         @for (opt of resolvedOptions(); track opt.value) {
-          <label class="inline-flex items-center gap-2 text-sm text-foreground">
+          <label class="eav-radio-option">
             <input
               type="radio"
               [formField]="cf"
               [value]="toStringValue(opt.value)"
-              class="h-4 w-4 border-line text-brand focus:ring-brand/20"
+              class="eav-radio-input"
             />
             <span>{{ opt.label }}</span>
           </label>

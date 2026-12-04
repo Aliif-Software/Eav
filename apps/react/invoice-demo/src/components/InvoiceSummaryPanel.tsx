@@ -5,13 +5,11 @@ export function InvoiceSummaryPanel({
   showDiscount,
   isFinalized,
   validationError,
-  onFinalize,
 }: {
   summary: InvoiceSummary;
   showDiscount: boolean;
   isFinalized: boolean;
   validationError: string | null;
-  onFinalize: () => void | Promise<void>;
 }) {
   return (
     <div>
@@ -38,7 +36,7 @@ export function InvoiceSummaryPanel({
           </span>
         </div>
         <div className="flex justify-between text-sm">
-          <span className="text-dim">Tax (8%)</span>
+          <span className="text-dim">Tax ({Math.round(summary.taxRate * 100)}%)</span>
           <span className="font-mono font-medium text-foreground">
             ${fmtMoney(summary.taxAmount)}
           </span>
@@ -59,8 +57,7 @@ export function InvoiceSummaryPanel({
 
         {!isFinalized ? (
           <button
-            type="button"
-            onClick={onFinalize}
+            type="submit"
             className="w-full h-10 text-sm font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
           >
             Finalize Invoice

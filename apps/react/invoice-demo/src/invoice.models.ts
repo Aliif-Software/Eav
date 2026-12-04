@@ -9,6 +9,7 @@ export interface FinalizedInvoice {
   discountRate: number;
   discountAmount: number;
   taxableAmount: number;
+  taxRate: number;
   taxAmount: number;
   total: number;
   finalizedAt: string;

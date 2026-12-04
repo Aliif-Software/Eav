@@ -65,7 +65,11 @@ export function EavCheckboxField({
         </span>
       </label>
       {hasError && error ? (
-        <span id={errorId} role="alert" style={{ color: 'var(--eav-color-danger)', fontSize: 12 }}>
+        <span
+          id={errorId}
+          role="alert"
+          style={{ color: 'var(--eav-color-danger, currentColor)', fontSize: 12 }}
+        >
           {error}
         </span>
       ) : hint && hintId ? (

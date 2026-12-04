@@ -6,7 +6,7 @@ import {
   EavNodeComponent,
   provideEavForm,
 } from '@aliifsoftware/eav-angular/runtime';
-import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
+import { CommandOrigin, CommandType, ResetMode, ResetScope } from '@aliifsoftware/eav-core';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -144,9 +144,7 @@ export class InvoiceDemoComponent {
 
   constructor() {
     afterNextRender(() => {
-      if (typeof window === 'undefined' || !(window as unknown as { Cypress?: unknown }).Cypress) {
-        this.addSampleItems();
-      }
+      this.addSampleItems();
       this.history.clear();
     });
   }
@@ -265,6 +263,22 @@ export class InvoiceDemoComponent {
     this.snapshot.set(null);
     this.finalizeAttempted.set(false);
     this.historyCurrentPage.set(0);
+    this.engineService.batch((dispatch) => {
+      for (const path of [
+        'customerName',
+        'customerEmail',
+        'invoiceDate',
+        'discountRate',
+        'taxRate',
+      ]) {
+        dispatch({
+          type: CommandType.Reset,
+          path,
+          payload: { scope: ResetScope.Path, mode: ResetMode.ToSchemaDefault },
+          origin: CommandOrigin.System,
+        });
+      }
+    });
     this.addSampleItems();
     this.history.clear();
   }

@@ -525,12 +525,7 @@ interface FieldVisibilityRule {
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
   `buildEvaluationContextForPath()` binds `$parent` and `$index`; `canonicalizeItemDependencies()`
   resolves those scoped names to concrete paths.
-- `NumericAdapter` uses a real fixed point backend with six decimal places and `BigInt`
-  intermediate values. `MAX_DECIMAL_MAGNITUDE` is `1e15` and rejects larger inputs in O(1). Values
-  returned to callers are JS `number`, so they keep about 15 significant digits in total. Results
-  are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers
-  up to `Number.MAX_SAFE_INTEGER`. Authors who need exact results beyond that boundary keep values
-  as strings or scaled integers in their own storage.
+- `NumericAdapter` uses a fixed-point `BigInt` backend with six decimal places (`ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. `EngineLimit.MaxDecimalMagnitude` is `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), enforced in `toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, or aggregates return `NaN` and surface `EVAL_NUMERIC_OVERFLOW`. Because scaled intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JS `number` values stay exact to six decimal places across `[-1e9, 1e9]`. Authors needing wider range or arbitrary decimal scale store strings or scaled integers in application storage.
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
@@ -1000,7 +995,7 @@ Numeric operators and ordered comparisons fail with `EVAL_NULL_OPERAND` on `null
 
 Fields with `precision: DECIMAL` use `ScaledBigIntDecimalAdapter`. Other fields use `Ieee754Adapter`. Both implement `NumericAdapter`.
 
-The decimal adapter keeps six decimal places in `BigInt` intermediates and rejects magnitudes above `1e15`. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep exact values beyond that boundary as strings or scaled integers in application storage.
+The decimal adapter performs fixed-point arithmetic using six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding on division and decimal scaling. It enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) on all inputs, intermediate results (`mul`, `div`, `add`, `sub`, `SUM`, `AVG`), and scaled conversions so values stay safely within `Number.MAX_SAFE_INTEGER`. Any input or intermediate exceeding `1e9` returns `NaN` from the adapter and surfaces `ErrorCode.EvalNumericOverflow` in `Evaluator`. Values returned to callers are JavaScript `number`s (IEEE-754 double precision, up to 15 significant digits total, exact to six decimals up to `1e9`). Keep values requiring wider range or exact arbitrary precision as strings or scaled integers in application storage.
 
 `CONTAINS(haystack, needle)` accepts a string haystack with a string needle for substring checks, and an array haystack with a value for membership. A string haystack with a non-string needle fails with `EVAL_TYPE_MISMATCH`.
 
@@ -1147,7 +1142,7 @@ import { EavCollection, EavField, EavForm, useEavEngine, useEavField } from '@al
 </EavForm>
 ```
 
-`<EavForm>` uses `useSyncExternalStore` with one snapshot per committed transaction and splits stable `EavEngineContext` (`useEavEngineContext()`), `EavTextResolverContext` (`useEavTextResolver()`), and `EavFormSubmitContext` from volatile `EavFormContext` (`useEavFormContext()`). Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens. Components use those tokens with no inline color literals.
+`<EavForm>` separates engine lifecycle (`useEavEngineLifecycle`) from whole-store subscriptions so static JSX children never re-render on ordinary field edits; only render-prop children (`typeof children === 'function'`) subscribe to whole-store updates, and `snapshot` and `visibility` on `UseEavEngineResult` are lazy getters cached per store version so neither `getBlackboard().snapshot()` nor `evaluateVisibility()` executes unless read. Built-in `<EavField>`, `<EavCollection>`, `<EavNode>`, and `useEavHistory()` subscribe to the stable engine context so unrelated field edits cause zero extra renders in sibling fields. Pass an optional `textResolver?: EavTextResolver` prop to `<EavForm>` (or `<EavField>`) to localize labels, hints, validation messages, and option labels reactively. Import `@aliifsoftware/eav-react/styles.css` for the `--eav-*` design tokens; components fall back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) with no inline color literals.
 
 `<EavNode path="..." labels={{ add, remove }}/>` renders a schema subtree recursively, including objects, collections, and leaf fields. The `labels` prop is optional and defaults to English `Add` and `Remove`. `useEavEngine(schema?, options?)` and `<EavForm options={...}>` accept `UseEavEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and schema-transform options) registered before `compile()` freezes the function registry, and `UseEavEngineResult` exposes `engine` (`EavEngine`), `validation` (`EavValidation`), and `registerFunction()`. `useEavEngine()` cleans up store subscriptions through `useSyncExternalStore` and keeps metadata in `WeakMap`s with no `useEffect` disposal hook, so bare engines GC cleanly while remaining safe under `<StrictMode>` and React 19 `<Activity mode="hidden">`; callers attaching `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook. `useEavField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`getFieldSlice(path)`). `useEavCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys. `useEavHistory(engine?)` wraps `EngineHistory` through `useSyncExternalStore`, with `canUndo`, `canRedo`, `depth`, `undo`, `redo`, `clear`, and `migrate`.
 
@@ -1261,8 +1256,8 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
-- The decimal adapter accepts magnitudes up to `1e15` and rejects larger inputs. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep values that need more exactness as strings or scaled integers in application storage.
+- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed-point arithmetic with six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
+- The decimal adapter enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) across all inputs, `BigInt` intermediates (`add`, `sub`, `mul`, `div`, `SUM`, `AVG`), and formatted outputs, surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`. Because scaled intermediates remain safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values (up to 15 significant digits total) are exact to six decimal places throughout the entire supported `[-1e9, 1e9]` range. Keep values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Plugins
 
@@ -1277,7 +1272,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## React Adapter (`@aliifsoftware/eav-react`)
 
-- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code does not ship inline color literals.
+- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
 
 ## Reporting Issues
 
@@ -1332,6 +1327,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- Lowered `EngineLimit.MaxDecimalMagnitude` in `@aliifsoftware/eav-core` from `1e15` to `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) and enforced that bound across `ScaledBigIntDecimalAdapter.toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, sums, and averages return `NaN` and surface `ErrorCode.EvalNumericOverflow` instead of truncating IEEE-754 mantissa bits.
+- Separated `useEavEngineLifecycle()` from whole-store `useSyncExternalStore` subscriptions in `@aliifsoftware/eav-react` so `<EavForm>` with static JSX children does not subscribe or re-render on ordinary field edits, converted `snapshot` and `visibility` on `UseEavEngineResult` into version-cached lazy getters, added standard CSS system-color fallbacks (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) to UI token styles, and added a 1,000 / 10,000 / 50,000 field render-count and latency benchmark.
+- Replaced demo-only Tailwind utility classes and `data-cy` attributes in `@aliifsoftware/eav-angular` components with component-owned `.eav-*` CSS rules using `--eav-color-*` variables backed by standard CSS system-color fallbacks and semantic `data-eav-field` / `data-eav-action` attributes.
+- Enabled `PrecisionMode.Decimal` on shared invoice monetary fields and across the Edge API (`defaultPrecision: PrecisionMode.Decimal`), React demo, and Angular demo; attached `EavValidation`, request size/array/key limits (`413` / `400`), and cached `SchemaTransform` output with dynamic per-request `invoiceDate` injection in `apps/edge/rules-api`.
+- Removed the `window.Cypress` branch and wired real form submit and full field reset flows across the React and Angular invoice demos.
+
+### Fixed
+
+- Added `EngineLifecycleObserver.onAfterSilentCommit()` in `@aliifsoftware/eav-core` so validation-only `PatchMetadata` commits notify `EavValidation.subscribeToValidations()` once with updated results without emitting fake state `ChangeSet`s or duplicating notifications on value-plus-validation patches.
+- Fixed `EavCollectionComponent` in `@aliifsoftware/eav-angular` by adding `type="button"` to the empty-state add button, skipping nested `collection` fields inside `addItem()` / `defaultItemValue()`, and computing `currentPage` reactively so Undo, Redo, and `importState()` never leave pagination on an empty out-of-range page.
+- Fixed the React invoice demo to display dynamic `taxRate`, submit via `<EavForm>` (`type="submit"` + `onValidSubmit` / `onInvalidSubmit`), and reset customer fields and `discountRate` on `+ New Invoice`; removed non-null assertions in `@aliifsoftware/eav-react`, `DocsPanel.tsx`, and `docs-panel.component.ts`.
 
 ## [0.1.0-rc.5] - 2026-12-04
 

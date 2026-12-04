@@ -5,7 +5,9 @@ import { docsGroups, docsPages, sectionId } from '../../../shared/docs-content';
 
 export function DocsPanel() {
   const { page: pageSlug } = useParams<{ page?: string }>();
-  const page = docsPages.find((item) => item.slug === (pageSlug ?? 'overview')) ?? docsPages[0]!;
+  const defaultPage = docsPages[0];
+  if (!defaultPage) return null;
+  const page = docsPages.find((item) => item.slug === (pageSlug ?? 'overview')) ?? defaultPage;
   const pageIndex = docsPages.findIndex((item) => item.slug === page.slug);
   const previousPage = pageIndex > 0 ? docsPages[pageIndex - 1] : undefined;
   const nextPage =

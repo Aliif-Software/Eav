@@ -22,6 +22,7 @@ const SCALED_DECIMAL_PLACES = EngineLimit.ScaledDecimalPlaces;
 const SCALE = 10 ** SCALED_DECIMAL_PLACES;
 const SCALE_BIGINT = BigInt(SCALE);
 const MAX_DECIMAL_MAGNITUDE = EngineLimit.MaxDecimalMagnitude;
+const MAX_SCALED_BIGINT = BigInt(MAX_DECIMAL_MAGNITUDE) * SCALE_BIGINT;
 
 export class Ieee754Adapter implements NumericAdapter {
   readonly mode = NumericMode.Ieee754;
@@ -108,6 +109,7 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
       const scaled = this.toScaled(value);
       if (scaled === null) return null;
       total += scaled;
+      if (total < -MAX_SCALED_BIGINT || total > MAX_SCALED_BIGINT) return null;
     }
     return total;
   }
@@ -124,10 +126,14 @@ export class ScaledBigIntDecimalAdapter implements NumericAdapter {
 
   private toScaled(value: number): bigint | null {
     if (!Number.isFinite(value) || Math.abs(value) > MAX_DECIMAL_MAGNITUDE) return null;
-    return scaleDecimal(value, SCALED_DECIMAL_PLACES);
+    const scaled = scaleDecimal(value, SCALED_DECIMAL_PLACES);
+    if (scaled === null) return null;
+    if (scaled < -MAX_SCALED_BIGINT || scaled > MAX_SCALED_BIGINT) return null;
+    return scaled;
   }
 
   private fromScaled(value: bigint): number {
+    if (value < -MAX_SCALED_BIGINT || value > MAX_SCALED_BIGINT) return NaN;
     return formatScaled(value, SCALED_DECIMAL_PLACES);
   }
 }

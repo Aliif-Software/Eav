@@ -1,10 +1,8 @@
 import { version as coreVersion } from '@aliifsoftware/eav-core/package.json';
-import { EavForm } from '@aliifsoftware/eav-react';
 import { useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router-dom';
 
 import { DocsPanel } from './DocsPanel';
-import { invoiceSchema } from './invoice.schema';
 import { InvoiceWorkspace } from './InvoiceWorkspace';
 
 export function App() {
@@ -111,14 +109,7 @@ export function App() {
       {/* Main Content */}
       <main className="flex-1 mx-auto w-full px-4 sm:px-6 lg:px-12 xl:px-24 2xl:px-32 py-8">
         <Routes>
-          <Route
-            path="/"
-            element={
-              <EavForm schema={invoiceSchema} onValidSubmit={() => {}}>
-                {(eav) => <InvoiceWorkspace eav={eav} />}
-              </EavForm>
-            }
-          />
+          <Route path="/" element={<InvoiceWorkspace />} />
           <Route path="/docs" element={<DocsPanel />} />
           <Route path="/docs/:page" element={<DocsPanel />} />
         </Routes>

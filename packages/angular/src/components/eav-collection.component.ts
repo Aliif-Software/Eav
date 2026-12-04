@@ -17,25 +17,208 @@ interface CollectionItem {
   standalone: true,
   imports: [EavFieldComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [
+    `
+      .eav-collection-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 1rem;
+      }
+      .eav-collection-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .eav-btn-add {
+        height: 2rem;
+        padding: 0 0.75rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--eav-color-on-brand, AccentColorText);
+        background-color: var(--eav-color-brand, AccentColor);
+        border: 0;
+        border-radius: 0.375rem;
+        cursor: pointer;
+        transition: background-color 150ms;
+      }
+      .eav-btn-add:hover {
+        background-color: var(--eav-color-brand-hover, AccentColor);
+      }
+      .eav-btn-clear {
+        height: 2rem;
+        padding: 0 0.75rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--eav-color-muted, GrayText);
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        transition: color 150ms;
+      }
+      .eav-btn-clear:hover {
+        color: var(--eav-color-danger, currentColor);
+      }
+      .eav-collection-table-wrap {
+        overflow-x: auto;
+        overflow-y: auto;
+        max-height: 480px;
+        border: 1px solid var(--eav-color-line, ButtonBorder);
+        border-radius: 0.5rem;
+      }
+      .eav-collection-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.875rem;
+      }
+      .eav-collection-thead {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .eav-collection-head-row {
+        border-bottom: 1px solid var(--eav-color-line, ButtonBorder);
+        background-color: var(--eav-color-page, ButtonFace);
+      }
+      .eav-collection-th {
+        padding: 0.625rem 0.75rem;
+        text-align: left;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--eav-color-muted, GrayText);
+      }
+      .eav-collection-th-narrow {
+        width: 2.5rem;
+        padding: 0.625rem 0.75rem;
+        text-align: left;
+        font-size: 0.75rem;
+        font-weight: 600;
+        color: var(--eav-color-muted, GrayText);
+      }
+      .eav-collection-row {
+        border-bottom: 1px solid var(--eav-color-page, ButtonFace);
+        transition: background-color 150ms;
+      }
+      .eav-collection-row:last-child {
+        border-bottom: 0;
+      }
+      .eav-collection-row:hover {
+        background-color: var(--eav-color-surface-hover, ButtonFace);
+      }
+      .eav-collection-index {
+        padding: 0.625rem 0.75rem;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 0.75rem;
+        color: var(--eav-color-muted, GrayText);
+      }
+      .eav-collection-cell {
+        padding: 0.5rem 0.75rem;
+        vertical-align: middle;
+        min-width: 140px;
+      }
+      .eav-collection-remove-cell {
+        padding: 0.625rem 0.75rem;
+        text-align: center;
+        vertical-align: middle;
+      }
+      .eav-collection-remove {
+        color: var(--eav-color-muted, GrayText);
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        transition: color 150ms;
+      }
+      .eav-collection-remove:hover {
+        color: var(--eav-color-danger, currentColor);
+      }
+      .eav-collection-tfoot-row {
+        border-top: 1px solid var(--eav-color-line, ButtonBorder);
+        background-color: var(--eav-color-page, ButtonFace);
+      }
+      .eav-collection-tfoot-cell {
+        padding: 0.5rem 0.75rem;
+      }
+      .eav-collection-pagination {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .eav-collection-page-info {
+        font-size: 0.75rem;
+        color: var(--eav-color-muted, GrayText);
+      }
+      .eav-collection-pager {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+      }
+      .eav-collection-page-label {
+        font-size: 0.75rem;
+        color: var(--eav-color-muted, GrayText);
+        padding: 0 0.25rem;
+      }
+      .eav-page-btn {
+        height: 1.75rem;
+        padding: 0 0.5rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+        color: var(--eav-color-foreground, CanvasText);
+        background: transparent;
+        border: 0;
+        border-radius: 0.375rem;
+        cursor: pointer;
+        transition: color 150ms;
+      }
+      .eav-page-btn:disabled {
+        color: var(--eav-color-muted, GrayText);
+        cursor: not-allowed;
+      }
+      .eav-collection-empty {
+        border: 1px dashed var(--eav-color-line, ButtonBorder);
+        border-radius: 0.5rem;
+        padding: 3rem 1rem;
+        text-align: center;
+      }
+      .eav-collection-empty-text {
+        margin: 0;
+        font-size: 0.875rem;
+        color: var(--eav-color-muted, GrayText);
+      }
+      .eav-btn-add-first {
+        margin-top: 0.5rem;
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--eav-color-brand, AccentColor);
+        background: transparent;
+        border: 0;
+        cursor: pointer;
+        transition: color 150ms;
+      }
+      .eav-btn-add-first:hover {
+        color: var(--eav-color-brand-hover, AccentColor);
+      }
+    `,
+  ],
   template: `
     @if (resolvedField()) {
       <div>
-        <div class="flex items-center justify-between mb-4">
+        <div class="eav-collection-header">
           <ng-content select="[slot='title']"></ng-content>
-          <div class="flex items-center gap-2">
+          <div class="eav-collection-actions">
             <button
               type="button"
-              data-cy="add-item-btn"
+              data-eav-action="add-item"
               (click)="addItem()"
-              class="h-8 px-3 text-xs font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
+              class="eav-btn-add"
             >
               + Add
             </button>
             @if (items().length > 0) {
               <button
                 type="button"
+                data-eav-action="clear-items"
                 (click)="clearAll()"
-                class="h-8 px-3 text-xs font-medium text-muted hover:text-danger transition-colors"
+                class="eav-btn-clear"
               >
                 Clear all
               </button>
@@ -44,40 +227,39 @@ interface CollectionItem {
         </div>
 
         @if (items().length > 0) {
-          <div class="overflow-x-auto border border-line rounded-lg max-h-[480px] overflow-y-auto">
-            <table class="w-full text-sm">
-              <thead class="sticky top-0 z-10">
-                <tr class="border-b border-line bg-page">
-                  <th class="w-10 px-3 py-2.5 text-left text-xs font-semibold text-muted"></th>
+          <div class="eav-collection-table-wrap">
+            <table class="eav-collection-table">
+              <thead class="eav-collection-thead">
+                <tr class="eav-collection-head-row">
+                  <th class="eav-collection-th-narrow"></th>
                   @for (key of itemFieldKeys(); track key) {
-                    <th class="px-3 py-2.5 text-left text-xs font-semibold text-muted">
+                    <th class="eav-collection-th">
                       {{ getItemField(key)?.ui?.label || key }}
                     </th>
                   }
-                  <th class="w-10 px-3 py-2.5"></th>
+                  <th class="eav-collection-th-narrow"></th>
                 </tr>
               </thead>
               <tbody>
                 @for (item of paginatedItems(); track item.key) {
-                  <tr
-                    class="border-b border-page last:border-0 hover:bg-surface-hover transition-colors"
-                  >
-                    <td class="px-3 py-2.5 text-xs text-muted font-mono">
+                  <tr class="eav-collection-row">
+                    <td class="eav-collection-index">
                       {{ currentPage() * pageSize + $index + 1 }}
                     </td>
                     @for (key of itemFieldKeys(); track key) {
-                      <td class="px-3 py-2 align-middle min-w-[140px]">
+                      <td class="eav-collection-cell">
                         <eav-field
                           [fieldName]="getRowFieldPath(item.key, key)"
                           [hideLabel]="true"
                         />
                       </td>
                     }
-                    <td class="px-3 py-2.5 text-center align-middle">
+                    <td class="eav-collection-remove-cell">
                       <button
                         type="button"
+                        data-eav-action="remove-item"
                         (click)="removeByKey(item.key)"
-                        class="text-muted hover:text-danger transition-colors"
+                        class="eav-collection-remove"
                         title="Remove"
                       >
                         <svg
@@ -101,38 +283,34 @@ interface CollectionItem {
                 }
               </tbody>
               <tfoot>
-                <tr class="border-t border-line bg-page">
-                  <td [attr.colspan]="itemFieldKeys().length + 2" class="px-3 py-2">
-                    <div class="flex items-center justify-between">
-                      <span class="text-xs text-muted">
+                <tr class="eav-collection-tfoot-row">
+                  <td [attr.colspan]="itemFieldKeys().length + 2" class="eav-collection-tfoot-cell">
+                    <div class="eav-collection-pagination">
+                      <span class="eav-collection-page-info">
                         {{ startIndex() + 1 }}–{{ endIndex() }} of {{ items().length }} row{{
                           items().length === 1 ? '' : 's'
                         }}
                       </span>
                       @if (totalPages() > 1) {
-                        <div class="flex items-center gap-1">
+                        <div class="eav-collection-pager">
                           <button
                             type="button"
+                            data-eav-action="prev-page"
                             (click)="prevPage()"
                             [disabled]="currentPage() === 0"
-                            class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
-                            [class.text-muted]="currentPage() === 0"
-                            [class.hover:text-foreground]="currentPage() > 0"
-                            [class.cursor-not-allowed]="currentPage() === 0"
+                            class="eav-page-btn"
                           >
                             Prev
                           </button>
-                          <span class="text-xs text-muted px-1"
+                          <span class="eav-collection-page-label"
                             >{{ currentPage() + 1 }} / {{ totalPages() }}</span
                           >
                           <button
                             type="button"
+                            data-eav-action="next-page"
                             (click)="nextPage()"
                             [disabled]="currentPage() >= totalPages() - 1"
-                            class="h-7 px-2 text-xs font-medium rounded-md transition-colors"
-                            [class.text-muted]="currentPage() >= totalPages() - 1"
-                            [class.hover:text-foreground]="currentPage() < totalPages() - 1"
-                            [class.cursor-not-allowed]="currentPage() >= totalPages() - 1"
+                            class="eav-page-btn"
                           >
                             Next
                           </button>
@@ -145,11 +323,13 @@ interface CollectionItem {
             </table>
           </div>
         } @else {
-          <div class="border border-dashed border-line rounded-lg py-12 text-center">
-            <p class="text-sm text-muted">No items added yet</p>
+          <div class="eav-collection-empty">
+            <p class="eav-collection-empty-text">No items added yet</p>
             <button
+              type="button"
+              data-eav-action="add-first-item"
               (click)="addItem()"
-              class="mt-2 text-sm font-medium text-brand hover:text-brand-hover transition-colors"
+              class="eav-btn-add-first"
             >
               Add your first item
             </button>
@@ -168,7 +348,7 @@ export class EavCollectionComponent {
   private readonly formService = inject(EavFormService);
 
   readonly pageSize = 5;
-  readonly currentPage = signal(0);
+  private readonly requestedPage = signal(0);
 
   /** Explicit input wins; otherwise resolve the collection from the authoring schema. */
   readonly resolvedField = computed(
@@ -193,6 +373,12 @@ export class EavCollectionComponent {
   });
 
   readonly totalPages = computed(() => Math.ceil(this.items().length / this.pageSize));
+
+  /** Clamped current page derived reactively so undo/redo or importState never leaves an empty page. */
+  readonly currentPage = computed(() => {
+    const maxPage = Math.max(0, this.totalPages() - 1);
+    return Math.max(0, Math.min(this.requestedPage(), maxPage));
+  });
 
   readonly startIndex = computed(() => this.currentPage() * this.pageSize);
   readonly endIndex = computed(() =>
@@ -226,14 +412,18 @@ export class EavCollectionComponent {
     const defaults: Record<string, EngineValue> = {};
     if (schema) {
       for (const [key, field] of Object.entries(schema.fields)) {
-        if (field.rule) continue;
-        defaults[key] = this.defaultItemValue(field);
+        if (field.rule || field.type === EavFieldType.Collection || field.collection) continue;
+        const defaultValue = this.defaultItemValue(field);
+        if (defaultValue !== undefined) {
+          defaults[key] = defaultValue;
+        }
       }
     }
     this.engineService.appendItem(this.collectionPath(), defaults);
   }
 
-  private defaultItemValue(field: NgEavField): EngineValue {
+  private defaultItemValue(field: NgEavField): EngineValue | undefined {
+    if (field.type === EavFieldType.Collection || field.collection) return undefined;
     if (field.value !== undefined) return field.value as EngineValue;
     if (field.type === EavFieldType.Number) return null;
     if (field.type === EavFieldType.Checkbox) return false;
@@ -257,17 +447,17 @@ export class EavCollectionComponent {
 
   private clampCurrentPage(): void {
     const maxPage = Math.max(0, this.totalPages() - 1);
-    if (this.currentPage() > maxPage) {
-      this.currentPage.set(maxPage);
+    if (this.requestedPage() > maxPage) {
+      this.requestedPage.set(maxPage);
     }
   }
 
   prevPage(): void {
-    this.currentPage.update((p) => Math.max(0, p - 1));
+    this.requestedPage.set(Math.max(0, this.currentPage() - 1));
   }
 
   nextPage(): void {
-    this.currentPage.update((p) => Math.min(this.totalPages() - 1, p + 1));
+    this.requestedPage.set(Math.min(Math.max(0, this.totalPages() - 1), this.currentPage() + 1));
   }
 
   getItemField(key: string): NgEavField | undefined {

@@ -34,6 +34,59 @@ export interface EavChildNodeEntry {
   standalone: true,
   imports: [EavFieldComponent, EavCollectionComponent, forwardRef(() => EavNodeComponent)],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [
+    `
+      .eav-node-root {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+      .eav-node-nested {
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        padding: 1rem;
+        border-radius: 0.5rem;
+        border: 1px solid var(--eav-color-line, ButtonBorder);
+        background-color: color-mix(in srgb, var(--eav-color-surface, Canvas) 50%, transparent);
+      }
+      .eav-node-title {
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--eav-color-foreground, CanvasText);
+        margin: 0 0 1rem;
+      }
+      .eav-node-subtitle {
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--eav-color-muted, GrayText);
+        margin: 0 0 0.75rem;
+      }
+      .eav-node-grid {
+        display: grid;
+        grid-template-columns: repeat(1, minmax(0, 1fr));
+        gap: 1rem;
+      }
+      @media (min-width: 640px) {
+        .eav-node-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (min-width: 1024px) {
+        .eav-node-grid {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      .eav-collection-title {
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--eav-color-foreground, CanvasText);
+        margin: 0;
+      }
+    `,
+  ],
   template: `
     @if (resolvedField(); as f) {
       @if (isVisible()) {
@@ -41,14 +94,14 @@ export interface EavChildNodeEntry {
           <section [class]="groupContainerClass()" [attr.data-level]="level()">
             @if (f.ui?.label && !hideLabel()) {
               @if (level() === 0) {
-                <h2 class="text-sm font-semibold text-foreground mb-4">{{ f.ui?.label }}</h2>
+                <h2 class="eav-node-title">{{ f.ui?.label }}</h2>
               } @else {
-                <h3 class="text-xs font-semibold uppercase tracking-wide text-muted mb-3">
+                <h3 class="eav-node-subtitle">
                   {{ f.ui?.label }}
                 </h3>
               }
             }
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div class="eav-node-grid">
               @for (child of childEntries(); track child.path) {
                 <eav-node [path]="child.path" [field]="child.field" [level]="level() + 1" />
               }
@@ -57,7 +110,7 @@ export interface EavChildNodeEntry {
         } @else if (isCollection()) {
           <section [attr.data-level]="level()">
             <eav-collection [collectionPath]="path()">
-              <h2 slot="title" class="text-sm font-semibold text-foreground">
+              <h2 slot="title" class="eav-collection-title">
                 {{ f.ui?.label || path() }}
               </h2>
             </eav-collection>
@@ -109,6 +162,6 @@ export class EavNodeComponent {
   });
 
   readonly groupContainerClass = computed(() =>
-    this.level() === 0 ? 'space-y-4' : 'p-4 rounded-lg border border-line bg-surface/50 space-y-3',
+    this.level() === 0 ? 'eav-node-root' : 'eav-node-nested',
   );
 }

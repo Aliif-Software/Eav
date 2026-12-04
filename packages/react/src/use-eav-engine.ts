@@ -29,6 +29,7 @@ import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   getEngineSnapshot,
   getEngineStoreSnapshot,
+  getLastEngineChangeSet,
   notifyEngineListeners,
   publishEngineStoreSnapshot,
   publishIfUnpublishedChange,
@@ -85,6 +86,36 @@ export interface UseEavEngineResult {
 
 const uiSchemas = new WeakMap<EavEngine, AuthoringSchema | undefined>();
 const initializedEngines = new WeakSet<EavEngine>();
+const cachedSnapshots = new WeakMap<
+  EavEngine,
+  { readonly version: number; readonly value: Record<string, unknown> }
+>();
+const cachedVisibilities = new WeakMap<
+  EavEngine,
+  { readonly version: number; readonly value: Record<string, boolean> }
+>();
+
+function getCachedEngineSnapshot(engine: EavEngine, version: number): Record<string, unknown> {
+  if (!engine.isCompiled()) return {};
+  const cached = cachedSnapshots.get(engine);
+  if (cached && cached.version === version) {
+    return cached.value;
+  }
+  const value = engine.getBlackboard().snapshot() as Record<string, unknown>;
+  cachedSnapshots.set(engine, { version, value });
+  return value;
+}
+
+function getCachedEngineVisibility(engine: EavEngine, version: number): Record<string, boolean> {
+  if (!engine.isCompiled()) return {};
+  const cached = cachedVisibilities.get(engine);
+  if (cached && cached.version === version) {
+    return cached.value;
+  }
+  const value = engine.evaluateVisibility();
+  cachedVisibilities.set(engine, { version, value });
+  return value;
+}
 
 function lookupUiField(
   schema: AuthoringSchema | undefined,
@@ -133,10 +164,10 @@ function registerEngineExtensions(
 }
 
 /**
- * Thin React hook around EavEngine and EavValidation. One engine per hook call, no render-time ref
- * writes.
+ * Owns one EavEngine + EavValidation pair per hook call with StrictMode single-init semantics and
+ * lazy getters, without subscribing the caller to whole-store re-renders.
  */
-export function useEavEngine(
+export function useEavEngineLifecycle(
   initialSchema?: EavSchema | AuthoringSchema,
   options?: UseEavEngineOptions,
 ): UseEavEngineResult {
@@ -166,33 +197,6 @@ export function useEavEngine(
     }
     publishEngineStoreSnapshot(engine, null, validation);
   }
-
-  const subscribe = useCallback(
-    (onStoreChange: () => void) => {
-      const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
-      const unsubState = engine.subscribe((changeSet) => {
-        publishEngineStoreSnapshot(engine, changeSet, validation);
-        onStoreChange();
-      });
-      const unsubValidation = validation.subscribeToValidations(() => {
-        publishValidationStoreSnapshot(engine, validation);
-        onStoreChange();
-      });
-      const unsubCompile = engine.subscribeToCompiles(() => {
-        publishEngineStoreSnapshot(engine, null, validation);
-        onStoreChange();
-      });
-      return () => {
-        unsubNotifier();
-        unsubState();
-        unsubValidation();
-        unsubCompile();
-      };
-    },
-    [engine, validation],
-  );
-  const getSnapshot = useCallback(() => getEngineStoreSnapshot(engine), [engine]);
-  const storeSnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const compile = useCallback(
     (
@@ -300,42 +304,144 @@ export function useEavEngine(
   const explain = useCallback((path: string) => engine.explain(path), [engine]);
   const exportState = useCallback(() => engine.exportState(), [engine]);
 
-  const snapshot = useMemo(() => {
-    void storeSnapshot.version;
-    return engine.isCompiled()
-      ? (engine.getBlackboard().snapshot() as Record<string, unknown>)
-      : {};
-  }, [engine, storeSnapshot.version]);
-  const visibility = useMemo(() => {
-    void storeSnapshot.version;
-    return engine.isCompiled() ? engine.evaluateVisibility() : {};
-  }, [engine, storeSnapshot.version]);
+  return useMemo<UseEavEngineResult>(
+    () => ({
+      get compiled() {
+        return engine.isCompiled();
+      },
+      get schemaVersion() {
+        return engine.getSchemaVersion();
+      },
+      get uiSchema() {
+        return uiSchemas.get(engine);
+      },
+      resolveUiField,
+      compile,
+      registerFunction,
+      registerValidator,
+      registerPlugin,
+      dispatch,
+      setValue,
+      batch,
+      getValue,
+      get snapshot() {
+        return getCachedEngineSnapshot(engine, getEngineSnapshot(engine));
+      },
+      get changeSet() {
+        return getLastEngineChangeSet(engine);
+      },
+      get visibility() {
+        return getCachedEngineVisibility(engine, getEngineSnapshot(engine));
+      },
+      get validations() {
+        return Object.freeze(validation.getValidationResults());
+      },
+      explain,
+      exportState,
+      importState,
+      appendItem,
+      removeItem,
+      engine,
+      validation,
+    }),
+    [
+      appendItem,
+      batch,
+      compile,
+      dispatch,
+      engine,
+      explain,
+      exportState,
+      getValue,
+      importState,
+      registerFunction,
+      registerPlugin,
+      registerValidator,
+      removeItem,
+      resolveUiField,
+      setValue,
+      validation,
+    ],
+  );
+}
 
-  return {
-    compiled: engine.isCompiled(),
-    schemaVersion: engine.getSchemaVersion(),
-    uiSchema: uiSchemas.get(engine),
-    resolveUiField,
-    compile,
-    registerFunction,
-    registerValidator,
-    registerPlugin,
-    dispatch,
-    setValue,
-    batch,
-    getValue,
-    snapshot,
-    changeSet: storeSnapshot.changeSet,
-    visibility,
-    validations: storeSnapshot.validations,
-    explain,
-    exportState,
-    importState,
-    appendItem,
-    removeItem,
-    engine,
-    validation,
-  };
+/**
+ * Subscribes a React component to whole-store engine updates (`useSyncExternalStore`) while keeping
+ * `snapshot` and `visibility` lazy and cached per store version.
+ */
+export function useEavEngineSubscription(lifecycle: UseEavEngineResult): UseEavEngineResult {
+  const { engine, validation } = lifecycle;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      const unsubNotifier = registerEngineNotifier(engine, onStoreChange);
+      const unsubState = engine.subscribe((changeSet) => {
+        publishEngineStoreSnapshot(engine, changeSet, validation);
+        onStoreChange();
+      });
+      const unsubValidation = validation.subscribeToValidations(() => {
+        publishValidationStoreSnapshot(engine, validation);
+        onStoreChange();
+      });
+      const unsubCompile = engine.subscribeToCompiles(() => {
+        publishEngineStoreSnapshot(engine, null, validation);
+        onStoreChange();
+      });
+      return () => {
+        unsubNotifier();
+        unsubState();
+        unsubValidation();
+        unsubCompile();
+      };
+    },
+    [engine, validation],
+  );
+  const getSnapshot = useCallback(() => getEngineStoreSnapshot(engine), [engine]);
+  const storeSnapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+  return useMemo<UseEavEngineResult>(
+    () => ({
+      compiled: engine.isCompiled(),
+      schemaVersion: engine.getSchemaVersion(),
+      uiSchema: uiSchemas.get(engine),
+      resolveUiField: lifecycle.resolveUiField,
+      compile: lifecycle.compile,
+      registerFunction: lifecycle.registerFunction,
+      registerValidator: lifecycle.registerValidator,
+      registerPlugin: lifecycle.registerPlugin,
+      dispatch: lifecycle.dispatch,
+      setValue: lifecycle.setValue,
+      batch: lifecycle.batch,
+      getValue: lifecycle.getValue,
+      get snapshot() {
+        return getCachedEngineSnapshot(engine, storeSnapshot.version);
+      },
+      changeSet: storeSnapshot.changeSet,
+      get visibility() {
+        return getCachedEngineVisibility(engine, storeSnapshot.version);
+      },
+      validations: storeSnapshot.validations,
+      explain: lifecycle.explain,
+      exportState: lifecycle.exportState,
+      importState: lifecycle.importState,
+      appendItem: lifecycle.appendItem,
+      removeItem: lifecycle.removeItem,
+      engine,
+      validation,
+    }),
+    [engine, lifecycle, storeSnapshot, validation],
+  );
+}
+
+/**
+ * Thin React hook around EavEngine and EavValidation. One engine per hook call, no render-time ref
+ * writes.
+ */
+export function useEavEngine(
+  initialSchema?: EavSchema | AuthoringSchema,
+  options?: UseEavEngineOptions,
+): UseEavEngineResult {
+  const lifecycle = useEavEngineLifecycle(initialSchema, options);
+  return useEavEngineSubscription(lifecycle);
 }
 
 export function useEngineVersion(engine: EavEngine): number {

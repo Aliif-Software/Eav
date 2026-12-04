@@ -1,6 +1,7 @@
 import {
   ArityKind,
   AsyncValidationService,
+  EavEngine,
   EngineHistory,
   HiddenValueBehavior,
   type EavTextResolver,
@@ -64,8 +65,10 @@ describe('EavInputField', () => {
     );
 
     const input = screen.getByRole('textbox') as HTMLInputElement;
-    expect(input.style.border).toContain('var(--eav-color-line)');
-    expect(input.style.backgroundColor).toContain('var(--eav-color-surface)');
+    expect(input.style.border).toContain('--eav-color-line');
+    expect(input.style.border).toContain('ButtonBorder');
+    expect(input.style.backgroundColor).toContain('--eav-color-surface');
+    expect(input.style.backgroundColor).toContain('Field');
   });
 });
 
@@ -137,7 +140,9 @@ describe('EavForm submit gating', () => {
       </EavForm>,
     );
 
-    fireEvent.submit(container.querySelector('form')!);
+    const form = container.querySelector('form');
+    if (!form) throw new Error('Missing form element');
+    fireEvent.submit(form);
     await waitFor(() => expect(onValidSubmit).toHaveBeenCalledTimes(1));
     expect(onInvalidSubmit).not.toHaveBeenCalled();
   });
@@ -162,7 +167,9 @@ describe('EavForm submit gating', () => {
       </EavForm>,
     );
 
-    fireEvent.submit(container.querySelector('form')!);
+    const form = container.querySelector('form');
+    if (!form) throw new Error('Missing form element');
+    fireEvent.submit(form);
     await waitFor(() => expect(onInvalidSubmit).toHaveBeenCalledTimes(1));
     expect(onValidSubmit).not.toHaveBeenCalled();
     expect(onInvalidSubmit.mock.calls[0]?.[1].errorsByPath.name).toContain('Name is required');
@@ -391,12 +398,13 @@ describe('EavCollection transactional row identity and atomic clear', () => {
     expect(afterRemove).toContain('items[2].name=Gamma');
 
     // Atomic clear() emits exactly one ChangeSet and creates one history checkpoint
+    const historyDepth = holder.history?.depth().undo ?? 0;
     const emissionsBeforeClear = emissions;
-    const undoDepthBeforeClear = holder.history!.depth().undo;
+    const undoDepthBeforeClear = historyDepth;
     fireEvent.click(screen.getByText('clear-all'));
     expect(screen.getByTestId('indices').textContent).toBe('');
     expect(emissions).toBe(emissionsBeforeClear + 1);
-    expect(holder.history!.depth().undo).toBe(undoDepthBeforeClear + 1);
+    expect(holder.history?.depth().undo).toBe(undoDepthBeforeClear + 1);
 
     // Single undo restores both rows with exact keys and values
     fireEvent.click(screen.getByText('undo'));
@@ -602,5 +610,196 @@ describe('EavForm O(1) stable EavEngineContext isolation', () => {
     fireEvent.change(screen.getByLabelText(/المذهب/), { target: { value: 'hanafi' } });
     expect(screen.queryByText('مطلوب')).toBeNull();
     expect(screen.getByText('اختر المذهب')).toBeTruthy();
+  });
+});
+
+describe('EavForm lazy getters and static-children subscription isolation', () => {
+  it('does not call blackboard.snapshot() or evaluateVisibility() on ordinary field edits unless read', () => {
+    let capturedEngine: ReturnType<typeof useEavEngine> | null = null;
+    let fieldRenders = 0;
+
+    const NameField = memo(function NameField() {
+      fieldRenders += 1;
+      return <EavField path="name" label="Name" />;
+    });
+
+    function DirectHarness() {
+      const eav = useEavEngine({
+        name: { value: 'Ada' },
+        greeting: { rule: 'CONCAT("Hello ", name)' },
+      });
+      capturedEngine = eav;
+      return <EavField engine={eav} path="name" label="Direct Name" />;
+    }
+
+    const origGetBlackboard = EavEngine.prototype.getBlackboard;
+    const blackboardSnapshotSpy = vi.fn();
+    const getBlackboardSpy = vi
+      .spyOn(EavEngine.prototype, 'getBlackboard')
+      .mockImplementation(function (this: EavEngine) {
+        const bb = origGetBlackboard.call(this);
+        const origSnapshot = bb.snapshot.bind(bb);
+        return {
+          ...bb,
+          snapshot: () => {
+            blackboardSnapshotSpy();
+            return origSnapshot();
+          },
+        };
+      });
+    const visibilitySpy = vi.spyOn(EavEngine.prototype, 'evaluateVisibility');
+
+    try {
+      const { unmount } = render(<DirectHarness />);
+      if (!capturedEngine) throw new Error('Expected captured engine');
+      const hookEngine: ReturnType<typeof useEavEngine> = capturedEngine;
+
+      // Neither initial render nor ordinary field edits call snapshot() or evaluateVisibility()
+      fireEvent.change(screen.getByLabelText('Direct Name'), { target: { value: 'Grace' } });
+      fireEvent.change(screen.getByLabelText('Direct Name'), { target: { value: 'Alan' } });
+
+      expect(blackboardSnapshotSpy).not.toHaveBeenCalled();
+      expect(visibilitySpy).not.toHaveBeenCalled();
+
+      // Reading lazy getters computes once per version and caches subsequent reads
+      const snap1 = hookEngine.snapshot;
+      const snap2 = hookEngine.snapshot;
+      expect(snap1).toBe(snap2);
+      expect(snap1['greeting']).toEqual({ kind: 'value', value: 'Hello Alan' });
+      expect(blackboardSnapshotSpy).toHaveBeenCalledTimes(1);
+
+      const vis1 = hookEngine.visibility;
+      const vis2 = hookEngine.visibility;
+      expect(vis1).toBe(vis2);
+      expect(vis1['name']).toBe(true);
+      expect(visibilitySpy).toHaveBeenCalledTimes(1);
+
+      unmount();
+
+      // Verify static <EavForm> children also avoid snapshot() / evaluateVisibility() and keep NameField isolated
+      let staticHostRenders = 0;
+      const StaticChild = memo(function StaticChild() {
+        staticHostRenders += 1;
+        return <NameField />;
+      });
+
+      render(
+        <EavForm schema={{ name: { value: 'Ada' } }} onValidSubmit={() => {}}>
+          <StaticChild />
+        </EavForm>,
+      );
+
+      expect(staticHostRenders).toBe(1);
+      expect(fieldRenders).toBe(1);
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Linus' } });
+      expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Linus');
+      expect(staticHostRenders).toBe(1);
+      expect(fieldRenders).toBe(1);
+      expect(blackboardSnapshotSpy).toHaveBeenCalledTimes(1);
+      expect(visibilitySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      getBlackboardSpy.mockRestore();
+      visibilitySpy.mockRestore();
+    }
+  });
+
+  it('skips whole-store re-renders for static JSX children while render-prop children receive updates', async () => {
+    let staticShellRenders = 0;
+    let submittedName: unknown;
+    let submittedChangeSetName: unknown;
+    let submittedValidations:
+      | ReadonlyArray<{ readonly path: string; readonly valid: boolean }>
+      | undefined;
+    let submittedApi: ReturnType<typeof useEavEngine> | null = null;
+
+    function StaticShell() {
+      staticShellRenders += 1;
+      return (
+        <div>
+          <EavField path="name" label="Name" />
+          <EavField path="upper" label="Upper" type="computed" />
+          <button type="submit">Save</button>
+        </div>
+      );
+    }
+
+    const { container, unmount } = render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            name: {
+              type: 'text',
+              value: 'Ada',
+              validations: [{ rule: 'required', message: 'Name is required' }],
+              ui: { label: 'Name' },
+            },
+            upper: { type: 'computed', rule: 'UPPER(name)', ui: { label: 'Upper' } },
+          },
+        }}
+        onValidSubmit={(api) => {
+          submittedApi = api;
+          submittedName = api.snapshot['name'];
+          submittedChangeSetName = api.changeSet?.changes['name'];
+          submittedValidations = api.validations;
+        }}
+      >
+        <StaticShell />
+      </EavForm>,
+    );
+
+    expect(staticShellRenders).toBe(1);
+    fireEvent.change(screen.getByLabelText(/Name/), { target: { value: 'Grace' } });
+    expect(screen.getByText('GRACE')).toBeTruthy();
+    expect(staticShellRenders).toBe(1);
+
+    const form = container.querySelector('form');
+    if (!form) throw new Error('Missing form element');
+    fireEvent.submit(form);
+    await waitFor(() => expect(submittedName).toEqual({ kind: 'value', value: 'Grace' }));
+    expect(submittedChangeSetName).toBe('Grace');
+    expect(submittedValidations).toEqual([expect.objectContaining({ path: 'name', valid: true })]);
+
+    if (!submittedApi) throw new Error('Expected submitted API reference');
+    const capturedApi: ReturnType<typeof useEavEngine> = submittedApi;
+    capturedApi.compile({
+      name: { value: 'Fresh', validations: [{ rule: 'required', message: 'Required' }] },
+    });
+    expect(capturedApi.changeSet).toBeNull();
+    expect(capturedApi.validations).toEqual([
+      expect.objectContaining({ path: 'name', valid: true }),
+    ]);
+    unmount();
+
+    // Render-prop children continue subscribing to whole-store updates cleanly
+    let renderPropInvocations = 0;
+    render(
+      <EavForm
+        schema={{
+          version: '1.0',
+          fields: {
+            name: { type: 'text', value: 'Ada', ui: { label: 'Name' } },
+            upper: { type: 'computed', rule: 'UPPER(name)', ui: { label: 'Upper' } },
+          },
+        }}
+        onValidSubmit={() => {}}
+      >
+        {(api) => {
+          renderPropInvocations += 1;
+          return (
+            <div>
+              <EavField path="name" label="RP Name" />
+              <span data-testid="rp-upper">{String(api.getValue('upper'))}</span>
+            </div>
+          );
+        }}
+      </EavForm>,
+    );
+
+    const initialInvocations = renderPropInvocations;
+    expect(screen.getByTestId('rp-upper').textContent).toBe('ADA');
+    fireEvent.change(screen.getByLabelText('RP Name'), { target: { value: 'hopper' } });
+    expect(screen.getByTestId('rp-upper').textContent).toBe('HOPPER');
+    expect(renderPropInvocations).toBeGreaterThan(initialInvocations);
   });
 });

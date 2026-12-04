@@ -106,23 +106,22 @@ describe('Invoice Demo: Visual', () => {
     it('aligns Line Items title with Add button in one row', () => {
       cy.contains('h2', 'Line Items')
         .parent()
-        .should('have.class', 'flex')
-        .should('have.class', 'justify-between');
+        .should('have.css', 'display', 'flex')
+        .and('have.css', 'justify-content', 'space-between');
     });
 
     it('has a sticky table header', () => {
-      cy.get('[data-cy="add-item-btn"]').click();
-      cy.get('table thead').should('have.class', 'sticky');
+      cy.get('table thead').should('have.css', 'position', 'sticky');
     });
   });
 
   describe('Field alignment', () => {
     it('reserves space for error messages so fields stay aligned', () => {
-      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('Customer name is required').should('be.visible');
 
-      // All visible eav-field wrappers should have the same total height
-      cy.get('eav-field').then(($fields) => {
+      // Customer header fields keep consistent total height when errors appear
+      cy.get('section eav-field').then(($fields) => {
         const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
         const firstHeight = heights[0];
         heights.forEach((h) => {
@@ -135,12 +134,12 @@ describe('Invoice Demo: Visual', () => {
   describe('Finalization flow', () => {
     it('hides editable form and shows read-only snapshot after finalize', () => {
       // Fill required fields so validation passes
-      cy.get('[data-cy="customerName-input"]').clear().type('Test Corp');
+      cy.get('[data-eav-field="customerName"]').clear().type('Test Corp');
 
       cy.contains('button', 'Finalize Invoice').click();
 
       // Form fields should be gone
-      cy.get('[data-cy="customerName-input"]').should('not.exist');
+      cy.get('[data-eav-field="customerName"]').should('not.exist');
 
       // Read-only snapshot should appear
       cy.contains('Invoice finalized.').should('be.visible');
@@ -148,7 +147,7 @@ describe('Invoice Demo: Visual', () => {
     });
 
     it('shows success banner and + New Invoice button after finalize', () => {
-      cy.get('[data-cy="customerName-input"]').clear().type('Test Corp');
+      cy.get('[data-eav-field="customerName"]').clear().type('Test Corp');
       cy.contains('button', 'Finalize Invoice').click();
 
       cy.contains('Invoice finalized.').should('be.visible');
@@ -156,37 +155,38 @@ describe('Invoice Demo: Visual', () => {
     });
 
     it('shows validation error when required fields are empty', () => {
-      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
 
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
     });
 
     it('clears validation error when deleting the invalid item', () => {
-      cy.get('[data-cy="add-item-btn"]').click();
-      cy.get('[data-cy="items[0].description-input"]').clear().blur();
+      cy.get('[data-eav-action="clear-items"]').click();
+      cy.get('[data-eav-action="add-item"]').click();
+      cy.get('eav-collection tbody tr').first().find('[data-eav-field$=".description"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
       // Delete the invalid item: error should disappear automatically.
-      cy.get('tbody tr').first().find('button[title="Remove"]').click();
+      cy.get('tbody tr').first().find('[data-eav-action="remove-item"]').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });
 
     it('clears validation error automatically when fixing fields', () => {
-      cy.get('[data-cy="customerName-input"]').clear().blur();
+      cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
       cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
 
       // Fix the field: error should disappear without clicking Finalize again.
-      cy.get('[data-cy="customerName-input"]').type('Fixed').blur();
+      cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
       cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
     });
   });
 
   describe('Finalized invoices history', () => {
     it('shows history table after finalizing', () => {
-      cy.get('[data-cy="customerName-input"]').clear().type('Acme');
+      cy.get('[data-eav-field="customerName"]').clear().type('Acme');
       cy.contains('button', 'Finalize Invoice').click();
 
       cy.contains('Finalized Invoices').should('be.visible');

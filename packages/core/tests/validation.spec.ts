@@ -1106,4 +1106,75 @@ describe('validation and hidden fields', () => {
     validation.destroy();
     engine.destroy();
   });
+
+  it('notifies subscribeToValidations once on validation-only PatchMetadata without emitting a fake ChangeSet or duplicate notifications', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    engine.compile({
+      age: { value: 15 },
+    });
+
+    const validationListener = vi.fn();
+    const stateListener = vi.fn();
+    const unsubValidation = validation.subscribeToValidations(validationListener);
+    const unsubState = engine.subscribe(stateListener);
+
+    // 1. Validation-only PatchMetadata failing current value -> notifies validation once, zero state emissions
+    const cs1 = engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'age',
+      payload: {
+        validations: [{ rule: 'value >= 18', message: 'Must be at least 18' }],
+      },
+      origin: CommandOrigin.User,
+    });
+    expect(cs1.changes).toEqual({});
+    expect(stateListener).not.toHaveBeenCalled();
+    expect(validationListener).toHaveBeenCalledTimes(1);
+    const firstBatch = validationListener.mock.calls[0]?.[0] as
+      | Array<{ path: string; valid: boolean; errors: Array<{ message: string }> }>
+      | undefined;
+    expect(firstBatch?.find((r) => r.path === 'age')?.valid).toBe(false);
+    expect(firstBatch?.find((r) => r.path === 'age')?.errors[0]?.message).toBe(
+      'Must be at least 18',
+    );
+
+    // 2. Value + validation PatchMetadata changing both -> emits state once and notifies validation ONCE (no duplicate)
+    validationListener.mockClear();
+    stateListener.mockClear();
+    const cs2 = engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'age',
+      payload: {
+        value: 21,
+        validations: [{ rule: 'value >= 21', message: 'Must be 21+' }],
+      },
+      origin: CommandOrigin.User,
+    });
+    expect(cs2.changes['age']).toBeDefined();
+    expect(stateListener).toHaveBeenCalledTimes(1);
+    expect(validationListener).toHaveBeenCalledTimes(1);
+    const secondBatch = validationListener.mock.calls[0]?.[0] as
+      | Array<{ path: string; valid: boolean }>
+      | undefined;
+    expect(secondBatch?.find((r) => r.path === 'age')?.valid).toBe(true);
+
+    // 3. Validation-only PatchMetadata clearing rules -> notifies validation once with empty list, zero state emissions
+    validationListener.mockClear();
+    stateListener.mockClear();
+    engine.dispatch({
+      type: CommandType.PatchMetadata,
+      path: 'age',
+      payload: { validations: [] },
+      origin: CommandOrigin.User,
+    });
+    expect(stateListener).not.toHaveBeenCalled();
+    expect(validationListener).toHaveBeenCalledTimes(1);
+    expect(validationListener.mock.calls[0]?.[0]).toEqual([]);
+
+    unsubState();
+    unsubValidation();
+    validation.destroy();
+    engine.destroy();
+  });
 });

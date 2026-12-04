@@ -1,4 +1,4 @@
-import { HiddenValueBehavior, type AuthoringSchema } from '@aliifsoftware/eav-core';
+import { HiddenValueBehavior, PrecisionMode, type AuthoringSchema } from '@aliifsoftware/eav-core';
 
 export const DEFAULT_INVOICE_DATE = '2026-01-01';
 
@@ -59,12 +59,14 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
               unitPrice: {
                 type: 'number',
                 value: 0,
+                precision: PrecisionMode.Decimal,
                 validations: [{ rule: 'value >= 0', message: 'Price cannot be negative' }],
                 ui: { label: 'Unit Price' },
               },
               lineTotal: {
                 type: 'computed',
                 rule: 'quantity * unitPrice',
+                precision: PrecisionMode.Decimal,
                 ui: { label: 'Line Total' },
               },
             },
@@ -82,6 +84,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       subtotal: {
         type: 'computed',
         rule: 'SUM(items[*].lineTotal)',
+        precision: PrecisionMode.Decimal,
         ui: { label: 'Subtotal' },
       },
       discountRate: {
@@ -100,11 +103,13 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       discountAmount: {
         type: 'computed',
         rule: 'IF(subtotal > 1000, subtotal * discountRate, 0)',
+        precision: PrecisionMode.Decimal,
         ui: { label: 'Discount Amount' },
       },
       taxableAmount: {
         type: 'computed',
         rule: 'subtotal - discountAmount',
+        precision: PrecisionMode.Decimal,
         ui: { label: 'Taxable Amount' },
       },
       taxRate: {
@@ -115,11 +120,13 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       taxAmount: {
         type: 'computed',
         rule: 'taxableAmount * taxRate',
+        precision: PrecisionMode.Decimal,
         ui: { label: 'Tax Amount' },
       },
       total: {
         type: 'computed',
         rule: 'taxableAmount + taxAmount',
+        precision: PrecisionMode.Decimal,
         ui: { label: 'Total' },
       },
     },

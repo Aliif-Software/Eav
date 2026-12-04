@@ -23,8 +23,8 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed point arithmetic with six decimal places in `BigInt` intermediates. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
-- The decimal adapter accepts magnitudes up to `1e15` and rejects larger inputs. It returns JS `number` values, which hold about 15 significant digits in total. Results are exact to six decimals up to `9e9`, exact to two decimals up to `9e13`, and exact for integers up to `Number.MAX_SAFE_INTEGER`. Keep values that need more exactness as strings or scaled integers in application storage.
+- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed-point arithmetic with six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
+- The decimal adapter enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) across all inputs, `BigInt` intermediates (`add`, `sub`, `mul`, `div`, `SUM`, `AVG`), and formatted outputs, surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`. Because scaled intermediates remain safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values (up to 15 significant digits total) are exact to six decimal places throughout the entire supported `[-1e9, 1e9]` range. Keep values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Plugins
 
@@ -39,7 +39,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## React Adapter (`@aliifsoftware/eav-react`)
 
-- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code does not ship inline color literals.
+- **Minimal Primitives:** `<EavForm>`, `<EavField>`, and `<EavCollection>` provide headless or minimal markup. Import `@aliifsoftware/eav-react/styles.css` for the exported `--eav-*` tokens, or supply custom components via `renderers`. Component code falls back to standard CSS system colors (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) so controls stay visible without `styles.css` while shipping zero inline color literals.
 
 ## Reporting Issues
 

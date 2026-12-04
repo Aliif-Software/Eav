@@ -157,7 +157,7 @@ export const EngineLimit = {
   ScaledDecimalPlaces: 6,
   MaxDecimalPrecisionDigits: 1000,
   MaxDecimalExponentMagnitude: 1000,
-  MaxDecimalMagnitude: 1e15,
+  MaxDecimalMagnitude: 1e9,
   AsyncValidationDebounceMs: 300,
   AsyncValidationTimeoutMs: 5000,
 } as const;

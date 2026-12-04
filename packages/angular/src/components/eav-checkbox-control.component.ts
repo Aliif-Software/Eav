@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
-import { EavControlBase } from './eav-control-base';
+import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
 
 /** Strongly typed control component for boolean checkbox fields (`FieldTree<boolean, string>`). */
 @Component({
@@ -9,22 +9,23 @@ import { EavControlBase } from './eav-control-base';
   standalone: true,
   imports: [FormField],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [EAV_CONTROL_STYLES],
   template: `
     @if (controlField(); as cf) {
-      <label class="inline-flex items-center gap-2 text-sm text-foreground">
+      <label class="eav-checkbox-label">
         <input
           type="checkbox"
           [id]="inputId()"
           [formField]="cf"
-          [attr.data-cy]="fieldName() + '-input'"
-          class="h-4 w-4 rounded border-line text-brand focus:ring-brand/20"
+          [attr.data-eav-field]="fieldName()"
+          class="eav-checkbox-input"
           [attr.aria-invalid]="hasError()"
           [attr.aria-describedby]="describedBy()"
         />
         <span>
           {{ resolvedLabel() }}
           @if (isRequired()) {
-            <span class="text-danger" aria-hidden="true">*</span>
+            <span class="eav-required-mark" aria-hidden="true">*</span>
           }
         </span>
       </label>

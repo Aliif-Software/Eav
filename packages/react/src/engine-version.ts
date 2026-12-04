@@ -181,11 +181,18 @@ export function getEngineStoreSnapshot(engine: EavEngine): EngineStoreSnapshot {
   return engineStoreSnapshots.get(engine) ?? EMPTY_STORE_SNAPSHOT;
 }
 
+export function getLastEngineChangeSet(engine: EavEngine): ChangeSet | null {
+  return lastEngineChangeSets.get(engine) ?? getEngineStoreSnapshot(engine).changeSet;
+}
+
 export function publishEngineStoreSnapshot(
   engine: EavEngine,
   changeSet: ChangeSet | null,
   validation?: EavValidation,
 ): EngineStoreSnapshot {
+  if (changeSet === null) {
+    lastEngineChangeSets.delete(engine);
+  }
   if (changeSet && lastEngineChangeSets.get(engine) === changeSet) {
     const existing = engineStoreSnapshots.get(engine);
     if (existing) return existing;

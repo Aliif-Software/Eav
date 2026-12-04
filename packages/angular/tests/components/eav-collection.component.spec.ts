@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+
 import '@angular/compiler';
 import { DestroyRef, WritableSignal, runInInjectionContext, signal } from '@angular/core';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +9,7 @@ import { EavCollectionComponent } from '../../src/components/eav-collection.comp
 import { NgEavField, NgEavSchema, SchemaTransformOptions } from '../../src/schema-transform';
 import { EavEngineService } from '../../src/services/eav-engine.service';
 import { EavFormService } from '../../src/services/eav-form.service';
+import { EavHistoryService } from '../../src/services/eav-history.service';
 import { createChildInjector, createFormScope } from '../helpers/form-scope';
 
 function createCollectionTestHarness(
@@ -36,10 +40,13 @@ function createCollectionTestHarness(
     collectionPath: pathSignal,
   });
 
+  const historyService = injector.get(EavHistoryService);
+
   return {
     component,
     engineService,
     formService,
+    historyService,
     fieldSignal,
     destroy: scope.destroy,
   };
@@ -167,7 +174,8 @@ describe('EavCollectionComponent', () => {
     expect(harness.component.paginatedItems().length).toBe(1);
 
     // Remove the single item on page 2 -> currentPage must clamp back to page 1 (index 0)
-    const itemOnPage2 = harness.component.paginatedItems()[0]!;
+    const itemOnPage2 = harness.component.paginatedItems()[0];
+    if (!itemOnPage2) throw new Error('Expected item on page 2');
     harness.component.removeItem(itemOnPage2.engineIndex);
 
     expect(harness.component.items().length).toBe(5);
@@ -179,6 +187,149 @@ describe('EavCollectionComponent', () => {
     harness.component.clearAll();
     expect(harness.component.items().length).toBe(0);
     expect(harness.component.currentPage()).toBe(0);
+
+    harness.destroy();
+  });
+
+  it('gives every button including the empty-state Add button type="button" and uses semantic data-eav attributes without demo Tailwind tokens', () => {
+    const sourcePath = path.join(__dirname, '../../src/components/eav-collection.component.ts');
+    const source = readFileSync(sourcePath, 'utf8');
+    const buttonTags = source.match(/<button[\s\S]*?>/g) ?? [];
+    expect(buttonTags.length).toBeGreaterThanOrEqual(5);
+    for (const tag of buttonTags) {
+      expect(tag).toContain('type="button"');
+    }
+    expect(source).toContain('data-eav-action="add-item"');
+    expect(source).toContain('data-eav-action="add-first-item"');
+    expect(source).not.toContain('data-cy');
+    expect(source).not.toMatch(/\b(bg-brand|border-line|bg-page|text-muted|bg-danger-soft)\b/);
+  });
+
+  it('skips nested collection fields during addItem() so nested collections are never initialized as empty strings', () => {
+    const nestedSchema: NgEavSchema = {
+      version: '2.0',
+      fields: {
+        orders: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '2.0',
+              fields: {
+                title: { type: 'text', value: 'Order' },
+                lines: {
+                  type: 'collection',
+                  collection: {
+                    itemSchema: {
+                      version: '2.0',
+                      fields: {
+                        sku: { type: 'text', value: 'SKU-1' },
+                        qty: { type: 'number', value: 2 },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const harness = createCollectionTestHarness(nestedSchema, 'orders');
+    harness.component.addItem();
+
+    const engine = harness.engineService.getEngine();
+    expect(harness.engineService.getValue('orders[0].title')).toBe('Order');
+    expect(engine?.getBlackboard().get('orders[0].lines')).toBeUndefined();
+
+    harness.engineService.appendItem('orders[0].lines', { sku: 'ABC', qty: 3 });
+    expect(harness.engineService.getValue('orders[0].lines[0].sku')).toBe('ABC');
+    expect(harness.engineService.getValue('orders[0].lines[0].qty')).toBe(3);
+
+    harness.destroy();
+  });
+
+  it('clamps pagination reactively across Undo, Redo, and importState() without leaving empty out-of-range pages', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+
+    harness.component.addItem();
+    harness.component.addItem();
+    const twoItemSnapshot = harness.engineService.exportState();
+    expect(twoItemSnapshot).toBeDefined();
+
+    for (let i = 0; i < 3; i++) {
+      harness.component.addItem();
+    }
+
+    harness.component.addItem();
+    expect(harness.component.items().length).toBe(6);
+    expect(harness.component.totalPages()).toBe(2);
+
+    harness.component.nextPage();
+    expect(harness.component.currentPage()).toBe(1);
+    expect(harness.component.paginatedItems().length).toBe(1);
+
+    // Undo shrinks count back to 5 -> currentPage immediately clamps from 1 to 0
+    harness.historyService.undo();
+    expect(harness.component.items().length).toBe(5);
+    expect(harness.component.totalPages()).toBe(1);
+    expect(harness.component.currentPage()).toBe(0);
+    expect(harness.component.paginatedItems().length).toBe(5);
+
+    // Redo restores 6 items and importState shrinks back cleanly
+    harness.historyService.redo();
+    expect(harness.component.items().length).toBe(6);
+    expect(harness.component.totalPages()).toBe(2);
+
+    harness.component.nextPage();
+    expect(harness.component.currentPage()).toBe(1);
+    if (!twoItemSnapshot) throw new Error('Expected exported snapshot');
+    harness.engineService.importState(twoItemSnapshot);
+    expect(harness.component.items().length).toBe(2);
+    expect(harness.component.totalPages()).toBe(1);
+    expect(harness.component.currentPage()).toBe(0);
+    expect(harness.component.paginatedItems().length).toBe(2);
+
+    harness.destroy();
+  });
+
+  it('preserves stable row keys across item removal, undo, and redo', () => {
+    const harness = createCollectionTestHarness(inlineSchema, 'items');
+    harness.component.addItem();
+    harness.component.addItem();
+    harness.component.addItem();
+
+    const initialRows = harness.component.items();
+    const firstKey = initialRows[0]?.key ?? '';
+    const secondKey = initialRows[1]?.key ?? '';
+    const thirdKey = initialRows[2]?.key ?? '';
+    expect(firstKey).not.toBe('');
+    expect(secondKey).not.toBe('');
+    expect(thirdKey).not.toBe('');
+
+    harness.component.removeByKey(firstKey);
+    expect(harness.component.items()).toEqual([
+      { engineIndex: 1, key: secondKey },
+      { engineIndex: 2, key: thirdKey },
+    ]);
+    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
+    expect(harness.component.getRowFieldPath(secondKey, 'name')).toBe('items[1].name');
+
+    harness.historyService.undo();
+    expect(harness.component.items()).toEqual([
+      { engineIndex: 0, key: firstKey },
+      { engineIndex: 1, key: secondKey },
+      { engineIndex: 2, key: thirdKey },
+    ]);
+    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('items[0].name');
+
+    harness.historyService.redo();
+    expect(harness.component.items()).toEqual([
+      { engineIndex: 1, key: secondKey },
+      { engineIndex: 2, key: thirdKey },
+    ]);
+    expect(harness.component.getRowFieldPath(firstKey, 'name')).toBe('');
+    expect(harness.component.getRowFieldPath(thirdKey, 'name')).toBe('items[2].name');
 
     harness.destroy();
   });

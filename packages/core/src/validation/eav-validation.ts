@@ -107,6 +107,7 @@ export class EavValidation {
   >();
   private readonly pendingDirtyPaths = new Set<string>();
   private readonly pendingCandidatePaths = new Set<string>();
+  private hasPendingValidationChange = false;
   private asyncValidationSource: AsyncValidationSource | null = null;
   private detachObserver: (() => void) | null = null;
 
@@ -128,17 +129,24 @@ export class EavValidation {
     this.detachObserver = this.host.attachLifecycleObserver({
       onCompile: (schema) => {
         this.fieldSliceCache.clear();
+        this.hasPendingValidationChange = false;
         this.initializeValidationRules(schema);
       },
       onFieldCompiled: (path, field) => {
+        const hadRules = this.validationRules.has(path);
         this.updateValidationRulesForPath(path, field, this.host.getReadonlySchema());
+        const hasRules = this.validationRules.has(path);
         this.syncResultCache.delete(path);
         this.pendingCandidatePaths.add(path);
-        if (this.validationRules.has(path)) {
+        if (hasRules) {
           this.pendingDirtyPaths.add(path);
+        }
+        if (hadRules || hasRules) {
+          this.hasPendingValidationChange = true;
         }
       },
       onFieldRemoved: (path) => {
+        const hadRules = this.validationRules.has(path);
         this.validationRules.delete(path);
         this.unregisterValidationDependencies(path);
         this.syncResultCache.delete(path);
@@ -146,9 +154,13 @@ export class EavValidation {
         this.fieldSliceCache.delete(path);
         this.pendingDirtyPaths.delete(path);
         this.pendingCandidatePaths.delete(path);
+        if (hadRules) {
+          this.hasPendingValidationChange = true;
+        }
       },
       onSchemaRestored: (schema) => {
         this.initializeValidationRules(schema);
+        this.hasPendingValidationChange = false;
         for (const cachedPath of this.fieldSliceCache.keys()) {
           if (!Object.hasOwn(schema, cachedPath)) {
             this.fieldSliceCache.delete(cachedPath);
@@ -158,14 +170,24 @@ export class EavValidation {
       onRollback: () => {
         this.pendingDirtyPaths.clear();
         this.pendingCandidatePaths.clear();
+        this.hasPendingValidationChange = false;
       },
       onBeforeImportState: () => {
         this.asyncValidationSource?.cancelAllPending?.();
       },
       onBeforeEmit: (changeSet) => {
+        this.hasPendingValidationChange = false;
         this.asyncValidationSource?.invalidateForChangeSet?.(changeSet);
         this.refreshDirtyValidations(changeSet);
         this.runValidations();
+      },
+      onAfterSilentCommit: (changeSet) => {
+        const shouldNotify = this.hasPendingValidationChange;
+        this.hasPendingValidationChange = false;
+        const refreshedCount = this.refreshDirtyValidations(changeSet);
+        if (shouldNotify || refreshedCount > 0) {
+          this.runValidations();
+        }
       },
       onDestroy: () => {
         this.disposeInternal();
@@ -378,6 +400,7 @@ export class EavValidation {
     this.validationDepsByTarget.clear();
     this.pendingDirtyPaths.clear();
     this.pendingCandidatePaths.clear();
+    this.hasPendingValidationChange = false;
   }
 
   private getMergedFieldValidation(path: string): ValidationResult {
@@ -601,7 +624,7 @@ export class EavValidation {
     }
   }
 
-  private refreshDirtyValidations(changeSet: ChangeSet): void {
+  private refreshDirtyValidations(changeSet: ChangeSet): number {
     const affected = new Set<string>(this.pendingDirtyPaths);
     this.pendingDirtyPaths.clear();
 
@@ -636,6 +659,7 @@ export class EavValidation {
       }
       this.syncResultCache.set(path, this.computeSyncValidation(path, rules));
     }
+    return affected.size;
   }
 
   private evaluateRules(

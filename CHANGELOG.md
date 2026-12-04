@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Lowered `EngineLimit.MaxDecimalMagnitude` in `@aliifsoftware/eav-core` from `1e15` to `1e9` (`MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) and enforced that bound across `ScaledBigIntDecimalAdapter.toScaled()`, `fromScaled()`, and `sumScaled()` so overflowing inputs, multiplications, divisions, sums, and averages return `NaN` and surface `ErrorCode.EvalNumericOverflow` instead of truncating IEEE-754 mantissa bits.
+- Separated `useEavEngineLifecycle()` from whole-store `useSyncExternalStore` subscriptions in `@aliifsoftware/eav-react` so `<EavForm>` with static JSX children does not subscribe or re-render on ordinary field edits, converted `snapshot` and `visibility` on `UseEavEngineResult` into version-cached lazy getters, added standard CSS system-color fallbacks (`ButtonBorder`, `Field`, `FieldText`, `GrayText`, `ButtonFace`, `currentColor`) to UI token styles, and added a 1,000 / 10,000 / 50,000 field render-count and latency benchmark.
+- Replaced demo-only Tailwind utility classes and `data-cy` attributes in `@aliifsoftware/eav-angular` components with component-owned `.eav-*` CSS rules using `--eav-color-*` variables backed by standard CSS system-color fallbacks and semantic `data-eav-field` / `data-eav-action` attributes.
+- Enabled `PrecisionMode.Decimal` on shared invoice monetary fields and across the Edge API (`defaultPrecision: PrecisionMode.Decimal`), React demo, and Angular demo; attached `EavValidation`, request size/array/key limits (`413` / `400`), and cached `SchemaTransform` output with dynamic per-request `invoiceDate` injection in `apps/edge/rules-api`.
+- Removed the `window.Cypress` branch and wired real form submit and full field reset flows across the React and Angular invoice demos.
+
+### Fixed
+
+- Added `EngineLifecycleObserver.onAfterSilentCommit()` in `@aliifsoftware/eav-core` so validation-only `PatchMetadata` commits notify `EavValidation.subscribeToValidations()` once with updated results without emitting fake state `ChangeSet`s or duplicating notifications on value-plus-validation patches.
+- Fixed `EavCollectionComponent` in `@aliifsoftware/eav-angular` by adding `type="button"` to the empty-state add button, skipping nested `collection` fields inside `addItem()` / `defaultItemValue()`, and computing `currentPage` reactively so Undo, Redo, and `importState()` never leave pagination on an empty out-of-range page.
+- Fixed the React invoice demo to display dynamic `taxRate`, submit via `<EavForm>` (`type="submit"` + `onValidSubmit` / `onInvalidSubmit`), and reset customer fields and `discountRate` on `+ New Invoice`; removed non-null assertions in `@aliifsoftware/eav-react`, `DocsPanel.tsx`, and `docs-panel.component.ts`.
+
 ## [0.1.0-rc.5] - 2026-12-04
 
 ### Upgrading from `0.1.0-rc.4`

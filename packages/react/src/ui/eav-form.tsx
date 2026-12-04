@@ -18,7 +18,12 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useEavEngine, type UseEavEngineOptions, type UseEavEngineResult } from '../use-eav-engine';
+import {
+  useEavEngineLifecycle,
+  useEavEngineSubscription,
+  type UseEavEngineOptions,
+  type UseEavEngineResult,
+} from '../use-eav-engine';
 import type { UseEavFieldResult } from '../use-eav-field';
 
 export type { EavTextResolver } from '@aliifsoftware/eav-core';
@@ -87,6 +92,17 @@ export interface EavFormProps {
   className?: string;
 }
 
+function EavFormRenderProp({
+  lifecycle,
+  render,
+}: {
+  lifecycle: UseEavEngineResult;
+  render: (api: UseEavEngineResult) => ReactNode;
+}) {
+  const subscribed = useEavEngineSubscription(lifecycle);
+  return <>{render(subscribed)}</>;
+}
+
 /** Form shell that owns one useEavEngine instance and verifies validity before submitting. */
 export function EavForm({
   schema,
@@ -98,7 +114,7 @@ export function EavForm({
   onInvalidSubmit,
   className,
 }: EavFormProps) {
-  const api = useEavEngine(schema, options);
+  const api = useEavEngineLifecycle(schema, options);
   const [submitted, setSubmitted] = useState(false);
   const submittingRef = useRef(false);
 
@@ -128,12 +144,20 @@ export function EavForm({
     }),
     [api.engine, api.validation, api.resolveUiField, renderers],
   );
-  const contextValue: EavFormContextValue = {
-    engine: api,
-    submitted,
-    ...(renderers ? { renderers } : {}),
-  };
-  const renderedChildren = typeof children === 'function' ? children(api) : children;
+  const contextValue = useMemo<EavFormContextValue>(
+    () => ({
+      engine: api,
+      submitted,
+      ...(renderers ? { renderers } : {}),
+    }),
+    [api, submitted, renderers],
+  );
+  const renderedChildren =
+    typeof children === 'function' ? (
+      <EavFormRenderProp lifecycle={api} render={children} />
+    ) : (
+      children
+    );
 
   return (
     <EavEngineContext.Provider value={engineContextValue}>

@@ -38,6 +38,10 @@
   --eav-color-line-hover: var(--color-line-hover);
   --eav-color-foreground: var(--color-foreground);
   --eav-color-dim: var(--color-dim);
+  --eav-color-muted: var(--color-muted);
+  --eav-color-brand: var(--color-brand);
+  --eav-color-brand-hover: var(--color-brand-hover);
+  --eav-color-on-brand: var(--color-on-brand);
   --eav-color-danger: var(--color-danger);
   --eav-color-danger-soft: var(--color-danger-soft);
 }

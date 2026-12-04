@@ -86,11 +86,12 @@ export function EavField({
     (uiField && textResolver?.hint ? textResolver.hint(path, uiField) : undefined) ??
     uiField?.ui?.hint;
   const rawOptions = optionsProp ?? normalizeUiOptions(uiField?.ui?.options);
+  const resolveOption = textResolver?.option;
   const options =
-    rawOptions && textResolver?.option
+    rawOptions && resolveOption
       ? rawOptions.map((option) => ({
           ...option,
-          label: textResolver.option!(option.value, option.label, path) ?? option.label,
+          label: resolveOption(option.value, option.label, path) ?? option.label,
         }))
       : rawOptions;
   const isRequired =

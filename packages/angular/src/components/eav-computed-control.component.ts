@@ -1,7 +1,7 @@
 import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 
-import { EavControlBase } from './eav-control-base';
+import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
 
 /** Strongly typed display component for rule-computed fields. */
 @Component({
@@ -9,15 +9,16 @@ import { EavControlBase } from './eav-control-base';
   standalone: true,
   imports: [DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  styles: [EAV_CONTROL_STYLES],
   template: `
     <div
-      class="flex items-center justify-between h-10 px-3 bg-page border border-line rounded-md"
-      [attr.data-cy]="fieldName() + '-computed'"
+      class="eav-computed-box"
+      [attr.data-eav-field]="fieldName()"
       role="status"
       [attr.aria-label]="(field().ui?.label || fieldName()) + ' computed value'"
     >
-      <span class="text-xs text-muted font-medium">Auto</span>
-      <span class="font-mono text-sm text-dim">
+      <span class="eav-computed-badge">Auto</span>
+      <span class="eav-computed-value">
         @if (isNumericComputed()) {
           {{ numericComputedValue() | number: '1.2-2' }}
         } @else {

@@ -274,7 +274,7 @@ describe('EavFieldComponent', () => {
       level: signal(1),
     });
     expect(shell.showHeaderLabel()).toBe(false);
-    expect(shell.labelClass()).toContain('text-xs');
+    expect(shell.labelClass()).toBe('eav-field-label-nested');
 
     expect(EavTextControlComponent).toBeDefined();
     expect(EavCheckboxControlComponent).toBeDefined();
