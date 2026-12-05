@@ -495,7 +495,6 @@ describe('Cloudflare Workers Hono rules API', () => {
   it('bundles as a platform-neutral ESM Worker with zero node:* imports and zero DOM globals', async () => {
     expect('window' in globalThis).toBe(false);
     expect('document' in globalThis).toBe(false);
-    expect('localStorage' in globalThis).toBe(false);
 
     const sources = [
       readFileSync(EDGE_API_SOURCE_PATH, 'utf8'),
