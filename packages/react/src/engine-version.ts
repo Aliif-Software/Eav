@@ -57,7 +57,7 @@ function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | und
 
 function cloneBareValue(value: EngineValue): EngineValue {
   if (!Array.isArray(value)) return value;
-  return value.map((item) => cloneBareValue(item));
+  return Object.freeze(value.map((item) => cloneBareValue(item))) as EngineValue;
 }
 
 export function getEngineFieldSlice(

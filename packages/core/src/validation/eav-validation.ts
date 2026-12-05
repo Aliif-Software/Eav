@@ -4,7 +4,7 @@ import { type EngineInternalHost, getEngineInternalHost } from '../core/engine-i
 import { EavProtocolError } from '../core/errors';
 import type { ChangeSet, EavField, EavSchema, EngineValue, EvalError } from '../core/model';
 import { canonicalizeItemDependencies, isRuntimeScopedBinding } from '../core/schema-validator';
-import { cloneValue, valuesEqual } from '../core/transaction';
+import { cloneEvalError, cloneValue, valuesEqual } from '../core/transaction';
 import {
   extractCalledFunctions,
   extractDependencies,
@@ -35,31 +35,78 @@ export interface FieldSlice {
   readonly error: string | undefined;
 }
 
+export interface ValidationMessage {
+  readonly message: string;
+  readonly rule: string;
+}
+
 export interface ValidationResult {
-  path: string;
-  valid: boolean;
-  errors: Array<{ message: string; rule: string }>;
-  warnings: Array<{ message: string; rule: string }>;
+  readonly path: string;
+  readonly valid: boolean;
+  readonly errors: readonly ValidationMessage[];
+  readonly warnings: readonly ValidationMessage[];
 }
 
 export interface ValidationSummary {
-  valid: boolean;
-  ready: boolean;
-  results: ValidationResult[];
-  errorsByPath: Record<string, string[]>;
-  evaluationErrors: Record<string, EvalError>;
+  readonly valid: boolean;
+  readonly ready: boolean;
+  readonly results: readonly ValidationResult[];
+  readonly errorsByPath: Readonly<Record<string, readonly string[]>>;
+  readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>;
 }
 
 export interface AsyncValidationSource {
-  waitForPending(): Promise<ValidationResult[]>;
-  getResolvedResults(): ValidationResult[];
+  waitForPending(): Promise<readonly ValidationResult[]>;
+  getResolvedResults(): readonly ValidationResult[];
   cancelAllPending?(): void;
   invalidateForChangeSet?(changeSet: ChangeSet): void;
 }
 
+const EMPTY_VALIDATION_MESSAGES: readonly ValidationMessage[] = Object.freeze([]);
+
+function freezeMessages(messages: readonly ValidationMessage[]): readonly ValidationMessage[] {
+  if (messages.length === 0) return EMPTY_VALIDATION_MESSAGES;
+  return Object.freeze(
+    messages.map((entry) => Object.freeze({ message: entry.message, rule: entry.rule })),
+  );
+}
+
+function freezeEngineValue(value: EngineValue): EngineValue {
+  if (!Array.isArray(value)) return value;
+  return Object.freeze(value.map((item) => freezeEngineValue(item))) as EngineValue;
+}
+
+function freezeEvalError(error: EvalError): Readonly<EvalError> {
+  const cloned = cloneEvalError(error);
+  if (cloned.dependencyChain) {
+    Object.freeze(cloned.dependencyChain);
+  }
+  return Object.freeze(cloned);
+}
+
+/** Creates a deeply frozen valid ValidationResult for a path with no issues. */
+export function createValidResult(path: string): ValidationResult {
+  return Object.freeze({
+    path,
+    valid: true,
+    errors: EMPTY_VALIDATION_MESSAGES,
+    warnings: EMPTY_VALIDATION_MESSAGES,
+  });
+}
+
+/** Returns a deeply frozen, caller-isolated ValidationResult snapshot. */
+export function freezeValidationResult(result: ValidationResult): ValidationResult {
+  return Object.freeze({
+    path: result.path,
+    valid: result.valid,
+    errors: freezeMessages(result.errors),
+    warnings: freezeMessages(result.warnings),
+  });
+}
+
 function validationMessagesEqual(
-  left: ReadonlyArray<{ message: string; rule: string }>,
-  right: ReadonlyArray<{ message: string; rule: string }>,
+  left: readonly ValidationMessage[],
+  right: readonly ValidationMessage[],
 ): boolean {
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i++) {
@@ -93,7 +140,8 @@ export class EavValidation {
   readonly engine: EavEngine;
   private readonly host: EngineInternalHost;
   private readonly validationRules: Map<string, ValidationRule[]> = new Map();
-  private readonly validationListeners: Set<(results: ValidationResult[]) => void> = new Set();
+  private readonly validationListeners: Set<(results: readonly ValidationResult[]) => void> =
+    new Set();
   private readonly customValidators: Map<string, CustomValidatorFn> = new Map();
   private readonly fieldSliceCache = new Map<string, FieldSlice>();
   private readonly syncResultCache = new Map<string, ValidationResult>();
@@ -235,7 +283,7 @@ export class EavValidation {
   validateField(path: string): ValidationResult {
     const rules = this.validationRules.get(path);
     if (!rules || rules.length === 0) {
-      return { path, valid: true, errors: [], warnings: [] };
+      return createValidResult(path);
     }
     if (!this.impureValidationPaths.has(path)) {
       const cached = this.syncResultCache.get(path);
@@ -254,21 +302,21 @@ export class EavValidation {
   validateFieldValue(path: string, value: EngineValue): ValidationResult {
     const rules = this.validationRules.get(path);
     if (!rules || rules.length === 0) {
-      return { path, valid: true, errors: [], warnings: [] };
+      return createValidResult(path);
     }
 
     return this.evaluateRules(path, value, rules);
   }
 
-  validateAll(): ValidationResult[] {
+  validateAll(): readonly ValidationResult[] {
     const results: ValidationResult[] = [];
     for (const path of this.validationRules.keys()) {
       results.push(this.validateField(path));
     }
-    return results;
+    return Object.freeze(results);
   }
 
-  validatePaths(paths: readonly string[]): ValidationResult[] {
+  validatePaths(paths: readonly string[]): readonly ValidationResult[] {
     const seen = new Set<string>();
     const results: ValidationResult[] = [];
     for (const path of paths) {
@@ -276,10 +324,10 @@ export class EavValidation {
       seen.add(path);
       results.push(this.validateField(path));
     }
-    return results;
+    return Object.freeze(results);
   }
 
-  validateSubtree(prefix: string): ValidationResult[] {
+  validateSubtree(prefix: string): readonly ValidationResult[] {
     const dotPrefix = `${prefix}.`;
     const bracketPrefix = `${prefix}[`;
     const results: ValidationResult[] = [];
@@ -288,7 +336,7 @@ export class EavValidation {
         results.push(this.validateField(path));
       }
     }
-    return results;
+    return Object.freeze(results);
   }
 
   setAsyncValidationSource(source: AsyncValidationSource | null): void {
@@ -301,61 +349,65 @@ export class EavValidation {
     }
   }
 
-  getValidationResults(): ValidationResult[] {
+  getValidationResults(): readonly ValidationResult[] {
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const byPath = new Map<string, ValidationResult>();
     for (const result of this.validateAll()) byPath.set(result.path, result);
-    for (const result of asyncResults) {
-      if (this.engine.isCompiled() && !this.engine.isFieldVisible(result.path)) continue;
+    for (const rawAsyncResult of asyncResults) {
+      if (this.engine.isCompiled() && !this.engine.isFieldVisible(rawAsyncResult.path)) continue;
+      const result = freezeValidationResult(rawAsyncResult);
       const existing = byPath.get(result.path);
       if (!existing) {
         byPath.set(result.path, result);
         continue;
       }
-      byPath.set(result.path, {
-        ...existing,
-        valid: existing.valid && result.valid,
-        errors: [...existing.errors, ...result.errors],
-        warnings: [...existing.warnings, ...result.warnings],
-      });
+      byPath.set(
+        result.path,
+        freezeValidationResult({
+          path: existing.path,
+          valid: existing.valid && result.valid,
+          errors: [...existing.errors, ...result.errors],
+          warnings: [...existing.warnings, ...result.warnings],
+        }),
+      );
     }
-    return [...byPath.values()];
+    return Object.freeze([...byPath.values()]);
   }
 
   async getValidationSummary(): Promise<ValidationSummary> {
     if (this.asyncValidationSource) await this.asyncValidationSource.waitForPending();
     const results = this.getValidationResults();
-    const errorsByPath: Record<string, string[]> = {};
+    const errorsByPath: Record<string, readonly string[]> = {};
     for (const result of results) {
       if (!result.valid) {
-        errorsByPath[result.path] = result.errors.map((error) => error.message);
+        errorsByPath[result.path] = Object.freeze(result.errors.map((error) => error.message));
       }
     }
-    const evaluationErrors: Record<string, EvalError> = {};
+    const evaluationErrors: Record<string, Readonly<EvalError>> = {};
     if (this.engine.isCompiled()) {
       const snapshot = this.engine.getBlackboard().snapshot();
       for (const [path, node] of Object.entries(snapshot)) {
         if (node.kind === 'error' && this.engine.isFieldVisible(path)) {
-          evaluationErrors[path] = node.error;
+          evaluationErrors[path] = freezeEvalError(node.error);
         }
       }
     }
     const valid = results.every((result) => result.valid);
     const ready = this.engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0;
-    return {
+    return Object.freeze({
       valid,
       ready,
       results,
-      errorsByPath,
-      evaluationErrors,
-    };
+      errorsByPath: Object.freeze(errorsByPath),
+      evaluationErrors: Object.freeze(evaluationErrors),
+    });
   }
 
   getValidationState(path: string): ValidationResult | undefined {
     return this.getMergedFieldValidation(path);
   }
 
-  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void {
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void {
     this.validationListeners.add(listener);
     return () => this.validationListeners.delete(listener);
   }
@@ -387,7 +439,7 @@ export class EavValidation {
 
     const slice: FieldSlice = Object.freeze({
       path,
-      value: value !== undefined ? cloneValue(value) : undefined,
+      value: value !== undefined ? freezeEngineValue(value) : undefined,
       visible,
       validation,
       isValid,
@@ -432,17 +484,17 @@ export class EavValidation {
     const asyncResults = this.asyncValidationSource?.getResolvedResults() ?? [];
     const asyncForPath = asyncResults.find((result) => result.path === path);
     if (!asyncForPath) return syncResult;
-    return {
+    return freezeValidationResult({
       path,
       valid: syncResult.valid && asyncForPath.valid,
       errors: [...syncResult.errors, ...asyncForPath.errors],
       warnings: [...syncResult.warnings, ...asyncForPath.warnings],
-    };
+    });
   }
 
   private computeSyncValidation(path: string, rules: readonly ValidationRule[]): ValidationResult {
     if (this.engine.isCompiled() && !this.engine.isFieldVisible(path)) {
-      return { path, valid: true, errors: [], warnings: [] };
+      return createValidResult(path);
     }
     const node = this.host.getRawBlackboardNode(path);
     const value = node?.kind === 'value' ? node.value : undefined;
@@ -708,12 +760,12 @@ export class EavValidation {
       }
     }
 
-    return {
+    return freezeValidationResult({
       path,
       valid: errors.length === 0,
       errors,
       warnings,
-    };
+    });
   }
 
   private evaluateValidationRule(
@@ -754,7 +806,7 @@ export class EavValidation {
     this.emitValidationResults(this.getValidationResults());
   }
 
-  private emitValidationResults(results: ValidationResult[]): void {
+  private emitValidationResults(results: readonly ValidationResult[]): void {
     const logger = this.host.getLogger();
     for (const listener of Array.from(this.validationListeners)) {
       try {

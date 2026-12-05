@@ -170,7 +170,7 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 ```bash
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
-pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, and docs:check
+pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit tests across all workspace packages and edge API
 pnpm run benchmark         # Run @aliifsoftware/eav-core smoke benchmarks
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables

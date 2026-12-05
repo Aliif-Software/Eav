@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Made `ValidationResult`, `ValidationMessage`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` deeply frozen with `readonly` public types so caller mutations cannot corrupt cached validation state or form readiness.
+- Enforced strict string domain checks (`LEN(TRIM(value)) > 0`) on `customerName` and `items[*].description` in `apps/shared/invoice-schema.ts`, added schema-derived input type validation and streaming byte-limit enforcement (`RequestLimit.MaxBodyBytes`) in `apps/edge/rules-api`, and adopted explicit 2-decimal half-away-from-zero monetary rounding (`ROUND(..., 2)`) on `lineTotal`, `discountAmount`, and `taxAmount`.
+- Made `verify:release` (`node scripts/verify-release.mjs`) a mandatory gate in `pnpm run check`, CI, and release workflows, and aligned React 18/19 peer documentation across docs.
 - Updated supported Node.js `engines.node` requirement to `^24.15.0 || ^26.0.0` across the workspace root and all published packages (dropping Node 20 and 22).
 - Centralized synchronous custom validator exception handling in `EavValidation` so thrown exceptions are logged and converted into blocking validation errors consistently across `validateField()`, `validateFieldValue()`, `validateAll()`, and `getValidationSummary()`.
 - Aligned ternary expressions (`cond ? a : b`) with `IF(cond, a, b)` so non-boolean conditions fail with `ErrorCode.EvalTypeMismatch`.

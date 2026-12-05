@@ -236,11 +236,13 @@ interface FieldVisibilityRule {
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
 - `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
-- `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
+- `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
   when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`).
+  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
+  deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
@@ -249,8 +251,9 @@ interface FieldVisibilityRule {
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
-- `ValidationSummary` contains `valid`, `ready`, `results: ValidationResult[]`,
-  `errorsByPath: Record<string, string[]>`, and `evaluationErrors: Record<string, EvalError>`.
+- `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
+  `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
+  `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
   `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
   blackboard error nodes (`node.kind === 'error'`) and `ready` requires `engine.isCompiled()`,
   `valid`, and no `evaluationErrors`.
@@ -272,7 +275,7 @@ interface FieldVisibilityRule {
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
 
-### 4.8 React 19 adapter
+### 4.8 React adapter (React 18 and 19)
 
 - `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
   calling `registerEngineValidation()` only) and guards initial extension registration and

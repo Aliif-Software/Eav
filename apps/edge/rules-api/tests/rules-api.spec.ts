@@ -310,8 +310,23 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(firstBody.values['items[0].lineTotal']).toBe(0.3);
     expect(firstBody.values['subtotal']).toBe(0.3);
     expect(firstBody.values['taxRate']).toBe(0.08);
-    expect(firstBody.values['taxAmount']).toBe(0.024);
-    expect(firstBody.values['total']).toBe(0.324);
+    expect(firstBody.values['taxAmount']).toBe(0.02);
+    expect(firstBody.values['total']).toBe(0.32);
+
+    const tieCase = await postJson('/evaluate', {
+      invoiceDate: '2026-01-15',
+      items: [
+        { description: 'Half-cent item', quantity: 1, unitPrice: 1.005 },
+        { description: 'Base item', quantity: 1, unitPrice: 9.04 },
+      ],
+      inputs: { taxRate: 0.1 },
+    });
+    expect(tieCase.status).toBe(HttpStatus.Ok);
+    const tieBody = (await tieCase.json()) as { values: Record<string, unknown> };
+    expect(tieBody.values['items[0].lineTotal']).toBe(1.01);
+    expect(tieBody.values['subtotal']).toBe(10.05);
+    expect(tieBody.values['taxAmount']).toBe(1.01);
+    expect(tieBody.values['total']).toBe(11.06);
 
     const second = await postJson('/evaluate', {
       invoiceDate: '2026-02-20',
@@ -356,6 +371,125 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(inputsLimitRes.status).toBe(HttpStatus.BadRequest);
     const inputsLimitBody = (await inputsLimitRes.json()) as { error: { code: string } };
     expect(inputsLimitBody.error.code).toBe(ApiErrorCode.InvalidPayload);
+  });
+
+  it('rejects wrong domain input types, unknown keys, computed keys, and whitespace-only text', async () => {
+    for (const invalidPayload of [
+      { items: [{ description: true, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: false, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: ['array-text'], quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: 123, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: null, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: 'Valid', quantity: true, unitPrice: 10 }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, extra: 'nope' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, lineTotal: 999 }] },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { customerName: ['Acme'] },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { 'items[0].description': true },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { taxRate: '0.08' },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { subtotal: 500 },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { unknownField: 'x' },
+      },
+    ]) {
+      const res = await postJson('/evaluate', invalidPayload);
+      expect(res.status).toBe(HttpStatus.BadRequest);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(ApiErrorCode.InvalidPayload);
+    }
+
+    const blankDescRes = await postJson('/evaluate', {
+      items: [{ description: '   ', quantity: 1, unitPrice: 10 }],
+      inputs: { customerName: '  \t ' },
+    });
+    expect(blankDescRes.status).toBe(HttpStatus.BadRequest);
+    const blankBody = (await blankDescRes.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(blankBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(blankBody.error.errorsByPath['items[0].description']).toContain(
+      'Description must be non-empty text',
+    );
+    expect(blankBody.error.errorsByPath['customerName']).toContain(
+      'Customer name must be non-empty text',
+    );
+  });
+
+  it('aborts streaming requests once cumulative bytes exceed MaxBodyBytes without buffering the rest', async () => {
+    const chunkSize = 16 * 1024;
+    const totalChunks = 20;
+    let pulledChunks = 0;
+    let cancelled = false;
+    const encoder = new TextEncoder();
+
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulledChunks >= totalChunks) {
+          controller.close();
+          return;
+        }
+        pulledChunks += 1;
+        controller.enqueue(encoder.encode('x'.repeat(chunkSize)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    const req = new Request('http://localhost/evaluate', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': '10',
+      },
+      body: oversizedStream,
+      duplex: 'half',
+    } as RequestInit);
+
+    const res = await app.request(req);
+    expect(res.status).toBe(HttpStatus.PayloadTooLarge);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe(ApiErrorCode.PayloadTooLarge);
+    expect(cancelled).toBe(true);
+    expect(pulledChunks).toBeLessThanOrEqual(Math.floor(RequestLimit.MaxBodyBytes / chunkSize) + 1);
+
+    // Split multi-byte UTF-8 sequence across chunks inside the byte limit decodes cleanly.
+    const validBytes = encoder.encode(
+      JSON.stringify({
+        items: [{ description: 'Café \u{1F4C4}', quantity: 1, unitPrice: 10 }],
+      }),
+    );
+    const splitAt = validBytes.indexOf(0xf0) + 2;
+    const splitStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(validBytes.subarray(0, splitAt));
+        controller.enqueue(validBytes.subarray(splitAt));
+        controller.close();
+      },
+    });
+    const splitReq = new Request('http://localhost/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: splitStream,
+      duplex: 'half',
+    } as RequestInit);
+    const splitRes = await app.request(splitReq);
+    expect(splitRes.status).toBe(HttpStatus.Ok);
+    const splitBody = (await splitRes.json()) as { values: Record<string, unknown> };
+    expect(splitBody.values['items[0].description']).toBe('Café \u{1F4C4}');
   });
 
   it('bundles as a platform-neutral ESM Worker with zero node:* imports and zero DOM globals', async () => {

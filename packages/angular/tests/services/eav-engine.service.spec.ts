@@ -106,7 +106,7 @@ describe('EavEngineService', () => {
   it('should stream state$, changes$, and validations$ reactively', () => {
     const states: Array<Record<string, unknown>> = [];
     const changes: ChangeSet[] = [];
-    const validations: ValidationResult[][] = [];
+    const validations: Array<readonly ValidationResult[]> = [];
 
     const sub1 = service.state$.subscribe((s) => states.push(s));
     const sub2 = service.changes$.subscribe((c) => changes.push(c));

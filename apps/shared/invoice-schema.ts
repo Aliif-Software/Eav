@@ -1,6 +1,22 @@
-import { HiddenValueBehavior, PrecisionMode, type AuthoringSchema } from '@aliifsoftware/eav-core';
+import {
+  HiddenValueBehavior,
+  PrecisionMode,
+  ValidationRuleName,
+  type AuthoringSchema,
+} from '@aliifsoftware/eav-core';
 
 export const DEFAULT_INVOICE_DATE = '2026-01-01';
+
+/**
+ * Decimal scale (minor currency units / cents) enforced across invoice calculations.
+ *
+ * Monetary rounding policy: multiplicative monetary rules (`items[*].lineTotal`, `discountAmount`,
+ * and `taxAmount`) round half-away-from-zero to 2 decimal places via `ROUND(..., 2)` under
+ * `PrecisionMode.Decimal`. Additive totals (`subtotal`, `taxableAmount`, and `total`) sum or
+ * subtract those rounded cent values directly so ledger outputs match formatted UI currency without
+ * sub-cent drift.
+ */
+export const INVOICE_CURRENCY_SCALE = 2;
 
 /**
  * Portable invoice authoring schema shared across the Angular demo, React demo, and Cloudflare
@@ -13,7 +29,10 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       customerName: {
         type: 'text',
         value: 'Acme Corporation',
-        validations: [{ rule: 'required', message: 'Customer name is required' }],
+        validations: [
+          { rule: ValidationRuleName.Required, message: 'Customer name is required' },
+          { rule: 'LEN(TRIM(value)) > 0', message: 'Customer name must be non-empty text' },
+        ],
         ui: {
           label: 'Customer Name',
           placeholder: 'Enter customer name',
@@ -23,8 +42,8 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
         type: 'email',
         value: 'billing@acme.com',
         validations: [
-          { rule: 'required', message: 'Email is required' },
-          { rule: 'email', message: 'Invalid email address' },
+          { rule: ValidationRuleName.Required, message: 'Email is required' },
+          { rule: ValidationRuleName.Email, message: 'Invalid email address' },
         ],
         ui: {
           label: 'Email',
@@ -53,7 +72,10 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
               description: {
                 type: 'text',
                 value: '',
-                validations: [{ rule: 'required', message: 'Description is required' }],
+                validations: [
+                  { rule: ValidationRuleName.Required, message: 'Description is required' },
+                  { rule: 'LEN(TRIM(value)) > 0', message: 'Description must be non-empty text' },
+                ],
                 ui: { label: 'Description', placeholder: 'Item description' },
               },
               quantity: {
@@ -71,7 +93,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
               },
               lineTotal: {
                 type: 'computed',
-                rule: 'quantity * unitPrice',
+                rule: `ROUND(quantity * unitPrice, ${INVOICE_CURRENCY_SCALE})`,
                 precision: PrecisionMode.Decimal,
                 ui: { label: 'Line Total' },
               },
@@ -110,7 +132,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       },
       discountAmount: {
         type: 'computed',
-        rule: 'IF(subtotal > 1000, subtotal * discountRate, 0)',
+        rule: `ROUND(IF(subtotal > 1000, subtotal * discountRate, 0), ${INVOICE_CURRENCY_SCALE})`,
         precision: PrecisionMode.Decimal,
         ui: { label: 'Discount Amount' },
       },
@@ -132,7 +154,7 @@ export function createInvoiceSchema(invoiceDate: string = DEFAULT_INVOICE_DATE):
       },
       taxAmount: {
         type: 'computed',
-        rule: 'taxableAmount * taxRate',
+        rule: `ROUND(taxableAmount * taxRate, ${INVOICE_CURRENCY_SCALE})`,
         precision: PrecisionMode.Decimal,
         ui: { label: 'Tax Amount' },
       },

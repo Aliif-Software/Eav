@@ -2,7 +2,12 @@ import { EngineLimit, ValidationRuleName } from '../constants';
 import type { EavEngine } from '../core/engine';
 import { getEngineInternalHost } from '../core/engine-internal';
 import { ChangeSet, EngineValue } from '../core/model';
-import type { EavValidation, ValidationResult } from './eav-validation';
+import {
+  createValidResult,
+  freezeValidationResult,
+  type EavValidation,
+  type ValidationResult,
+} from './eav-validation';
 
 export interface AsyncValidationRequest {
   path: string;
@@ -180,7 +185,7 @@ export class AsyncValidationService {
     return promise;
   }
 
-  async waitForPending(): Promise<ValidationResult[]> {
+  async waitForPending(): Promise<readonly ValidationResult[]> {
     while (this.pendingValidations.size > 0) {
       const pending = [...this.pendingValidations.values()].map((entry) => entry.promise);
       await Promise.all(pending);
@@ -188,8 +193,8 @@ export class AsyncValidationService {
     return this.getResolvedResults();
   }
 
-  getResolvedResults(): ValidationResult[] {
-    return [...this.resolvedResults.values()];
+  getResolvedResults(): readonly ValidationResult[] {
+    return Object.freeze([...this.resolvedResults.values()]);
   }
 
   private async runValidation(
@@ -244,18 +249,18 @@ export class AsyncValidationService {
     }
 
     const syncResult = this.validation.validateFieldValue(path, value);
-    const asyncOnly: ValidationResult = {
+    const asyncOnly = freezeValidationResult({
       path,
       valid: errors.length === 0,
       errors,
       warnings,
-    };
-    const combined: ValidationResult = {
+    });
+    const combined = freezeValidationResult({
       path,
       valid: errors.length === 0 && syncResult.valid,
       errors: [...syncResult.errors, ...errors],
       warnings: [...syncResult.warnings, ...warnings],
-    };
+    });
     return { combined, asyncOnly };
   }
 
@@ -317,20 +322,20 @@ export class AsyncValidationService {
     asyncMessage: string,
   ): ValidationRunOutcome {
     const syncResult = this.validation.validateFieldValue(path, value);
-    const asyncOnly: ValidationResult = {
+    const asyncOnly = freezeValidationResult({
       path,
       valid: false,
       errors: [{ message: asyncMessage, rule: ValidationRuleName.Async }],
       warnings: [],
-    };
+    });
     return {
       asyncOnly,
-      combined: {
+      combined: freezeValidationResult({
         path,
         valid: false,
         errors: [...syncResult.errors, ...asyncOnly.errors],
         warnings: [...syncResult.warnings],
-      },
+      }),
     };
   }
 
@@ -384,12 +389,7 @@ export class AsyncValidationService {
   }
 
   private createNeutralResult(path: string): ValidationResult {
-    return {
-      path,
-      valid: true,
-      errors: [],
-      warnings: [],
-    };
+    return createValidResult(path);
   }
 
   private isCancellationError(error: unknown): boolean {

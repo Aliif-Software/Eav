@@ -34,7 +34,11 @@ export function createConformanceEngineOptions(
 }
 
 export interface InvoiceConformanceCase {
-  readonly id: 'standard-discount-decimal' | 'decimal-overflow' | 'validation-failure';
+  readonly id:
+    | 'standard-discount-decimal'
+    | 'monetary-rounding-half-away'
+    | 'decimal-overflow'
+    | 'validation-failure';
   readonly invoiceDate: string;
   readonly items: readonly Readonly<Record<string, EngineValue>>[];
   readonly inputs: Readonly<Record<string, EngineValue>>;

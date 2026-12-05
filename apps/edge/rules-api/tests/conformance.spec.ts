@@ -101,7 +101,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
         }),
       });
 
-      if (testCase.id === 'standard-discount-decimal') {
+      if (testCase.expected.valid && testCase.expected.ready) {
         expect(response.status).toBe(HttpStatus.Ok);
         const body = (await response.json()) as {
           values: Record<string, EngineValue>;
@@ -112,7 +112,7 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
         expect(body.changeSet.transactionId).toBe(coreResult.changeSet.transactionId);
         expect(body.changeSet.timestamp).toBe(coreResult.changeSet.timestamp);
         expect(pickConformanceValues(body.values)).toEqual(coreResult.normalized.values);
-      } else if (testCase.id === 'decimal-overflow') {
+      } else if (testCase.expected.valid) {
         expect(response.status).toBe(HttpStatus.BadRequest);
         const body = (await response.json()) as {
           error: {
@@ -137,6 +137,43 @@ describe('Cross-runtime invoice conformance (Core & Edge API)', () => {
         expect(body.error.code).toBe(ApiErrorCode.ValidationFailed);
         expect(body.error.errorsByPath).toEqual(coreResult.normalized.errorsByPath);
       }
+    }
+  });
+
+  it('rejects non-string and whitespace-only text values directly in the shared invoice schema', async () => {
+    const engine = new EavEngine(createConformanceEngineOptions());
+    const validation = new EavValidation(engine);
+    try {
+      const transformed = new SchemaTransform().transform(createInvoiceSchema('2026-03-15'));
+      engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
+      engine.appendItem('items', { description: 'Initial', quantity: 1, unitPrice: 10 });
+
+      for (const badText of [true, false, ['array'], [], 42, '   ', '']) {
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'items[0].description',
+          payload: badText,
+          origin: CommandOrigin.User,
+        });
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'customerName',
+          payload: badText,
+          origin: CommandOrigin.User,
+        });
+        const summary = await validation.getValidationSummary();
+        expect(summary.valid).toBe(false);
+        expect(summary.ready).toBe(false);
+        expect(summary.errorsByPath['items[0].description']).toContain(
+          'Description must be non-empty text',
+        );
+        expect(summary.errorsByPath['customerName']).toContain(
+          'Customer name must be non-empty text',
+        );
+      }
+    } finally {
+      validation.destroy();
+      engine.destroy();
     }
   });
 });

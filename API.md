@@ -98,16 +98,16 @@ class EavValidation {
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
-  validateAll(): ValidationResult[]
-  validatePaths(paths: readonly string[]): ValidationResult[]
-  validateSubtree(prefix: string): ValidationResult[]
+  validateAll(): readonly ValidationResult[]
+  validatePaths(paths: readonly string[]): readonly ValidationResult[]
+  validateSubtree(prefix: string): readonly ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
-  getValidationResults(): ValidationResult[]
+  getValidationResults(): readonly ValidationResult[]
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
-  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
   notifyValidationListeners(): void
   destroy(): void
 }
@@ -123,7 +123,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -387,7 +387,7 @@ type EavPathSource = string | Signal<string> | (() => string);
 
 class EavEngineService {
   readonly state: WritableSignal<Record<string, unknown>>;
-  readonly validations: WritableSignal<ValidationResult[]>;
+  readonly validations: WritableSignal<readonly ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
   registerFunction(
@@ -406,7 +406,7 @@ class EavEngineService {
   selectString(path: EavPathSource, fallback?: string): Signal<string>;
   selectBoolean(path: EavPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
-  getValidationResults(): ValidationResult[];
+  getValidationResults(): readonly ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
   getEngine(): EavEngine | null;
   getValidation(): EavValidation | null;

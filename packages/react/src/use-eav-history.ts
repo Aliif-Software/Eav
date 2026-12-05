@@ -11,19 +11,19 @@ import { useEavEngineContext } from './ui/eav-form';
 export interface UseEavHistoryResult {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  readonly depth: { undo: number; redo: number };
+  readonly depth: { readonly undo: number; readonly redo: number };
   undo(): boolean;
   redo(): boolean;
   clear(): void;
   migrate(policy: MigrationPolicy): void;
 }
 
-const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = {
+const EMPTY_HISTORY_SNAPSHOT: HistorySnapshot = Object.freeze({
   version: 0,
   canUndo: false,
   canRedo: false,
-  depth: { undo: 0, redo: 0 },
-};
+  depth: Object.freeze({ undo: 0, redo: 0 }),
+});
 
 /** React wrapper around EngineHistory with no render-time ref writes. */
 export function useEavHistory(engine?: EavEngine): UseEavHistoryResult {

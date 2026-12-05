@@ -110,7 +110,7 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
             label: '@aliifsoftware/eav-react',
             href: npm('eav-react'),
             description:
-              'React 19 hooks, form context, history, and headless field, node, and collection primitives.',
+              'React 18 and 19 hooks, form context, history, and headless field, node, and collection primitives.',
           },
         ],
       },
@@ -153,7 +153,7 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
         bullets: [
           'Node.js 24 (`^24.15.0`) or Node.js 26 (`^26.0.0`) across core and adapters.',
           'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
-          'Angular 22.3+ for the Angular adapter, React 19+ for the React adapter.',
+          'Angular 22.3+ for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
       },
       {

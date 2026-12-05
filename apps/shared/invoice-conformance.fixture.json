@@ -12,6 +12,10 @@
           {
             "rule": "required",
             "message": "Customer name is required"
+          },
+          {
+            "rule": "LEN(TRIM(value)) > 0",
+            "message": "Customer name must be non-empty text"
           }
         ],
         "ui": {
@@ -63,6 +67,10 @@
                   {
                     "rule": "required",
                     "message": "Description is required"
+                  },
+                  {
+                    "rule": "LEN(TRIM(value)) > 0",
+                    "message": "Description must be non-empty text"
                   }
                 ],
                 "ui": {
@@ -99,7 +107,7 @@
               },
               "lineTotal": {
                 "type": "computed",
-                "rule": "quantity * unitPrice",
+                "rule": "ROUND(quantity * unitPrice, 2)",
                 "precision": "DECIMAL",
                 "ui": {
                   "label": "Line Total"
@@ -158,7 +166,7 @@
       },
       "discountAmount": {
         "type": "computed",
-        "rule": "IF(subtotal > 1000, subtotal * discountRate, 0)",
+        "rule": "ROUND(IF(subtotal > 1000, subtotal * discountRate, 0), 2)",
         "precision": "DECIMAL",
         "ui": {
           "label": "Discount Amount"
@@ -192,7 +200,7 @@
       },
       "taxAmount": {
         "type": "computed",
-        "rule": "taxableAmount * taxRate",
+        "rule": "ROUND(taxableAmount * taxRate, 2)",
         "precision": "DECIMAL",
         "ui": {
           "label": "Tax Amount"
@@ -229,8 +237,33 @@
           "subtotal": 1000.3,
           "discountAmount": 100.03,
           "taxableAmount": 900.27,
-          "taxAmount": 72.0216,
-          "total": 972.2916
+          "taxAmount": 72.02,
+          "total": 972.29
+        },
+        "evaluationErrorCodes": {},
+        "errorsByPath": {}
+      }
+    },
+    {
+      "id": "monetary-rounding-half-away",
+      "invoiceDate": "2026-03-15",
+      "items": [
+        { "description": "Half-cent tie unit", "quantity": 1, "unitPrice": 1.005 },
+        { "description": "Tax tie base", "quantity": 1, "unitPrice": 9.04 }
+      ],
+      "inputs": {
+        "taxRate": 0.1
+      },
+      "expected": {
+        "valid": true,
+        "ready": true,
+        "discountRateVisible": false,
+        "values": {
+          "subtotal": 10.05,
+          "discountAmount": 0,
+          "taxableAmount": 10.05,
+          "taxAmount": 1.01,
+          "total": 11.06
         },
         "evaluationErrorCodes": {},
         "errorsByPath": {}

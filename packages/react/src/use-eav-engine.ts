@@ -113,7 +113,7 @@ function getCachedEngineVisibility(engine: EavEngine, version: number): Record<s
   if (cached && cached.version === version) {
     return cached.value;
   }
-  const value = engine.evaluateVisibility();
+  const value = Object.freeze(engine.evaluateVisibility());
   cachedVisibilities.set(engine, { version, value });
   return value;
 }

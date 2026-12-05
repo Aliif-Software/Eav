@@ -111,7 +111,9 @@ export class EavEngineService implements OnDestroy {
   private cachedSchema: Readonly<EavSchema> | null = null;
   private cachedSchemaRevision = -1;
   private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
-  private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
+  private readonly validationSubject = new BehaviorSubject<readonly ValidationResult[]>(
+    Object.freeze([]),
+  );
   private readonly changeSubject = new Subject<ChangeSet>();
   private readonly stateListeners = new Set<() => void>();
   private readonly compileListeners = new Set<() => void>();
@@ -121,7 +123,7 @@ export class EavEngineService implements OnDestroy {
   public readonly state = signal<Record<string, unknown>>({});
 
   /** Signal of the current validation results */
-  public readonly validations = signal<ValidationResult[]>([]);
+  public readonly validations = signal<readonly ValidationResult[]>(Object.freeze([]));
 
   /** Monotonically increasing signal version bumped on every state update */
   public readonly version = signal(0);
@@ -485,8 +487,8 @@ export class EavEngineService implements OnDestroy {
     return this.requireEngine().isFieldVisible(path);
   }
 
-  public validateAll(): ValidationResult[] {
-    return this.validation?.validateAll() ?? [];
+  public validateAll(): readonly ValidationResult[] {
+    return this.validation?.validateAll() ?? Object.freeze([]);
   }
 
   public validateField(path: string): ValidationResult | undefined {
@@ -495,14 +497,19 @@ export class EavEngineService implements OnDestroy {
 
   public validateFieldValue(path: string, value: EngineValue): ValidationResult {
     if (!this.validation) {
-      return { path, valid: true, errors: [], warnings: [] };
+      return Object.freeze({
+        path,
+        valid: true,
+        errors: Object.freeze([]),
+        warnings: Object.freeze([]),
+      });
     }
     return this.validation.validateFieldValue(path, value);
   }
 
   /** Merged synchronous and resolved asynchronous validation results. */
-  public getValidationResults(): ValidationResult[] {
-    return this.validation?.getValidationResults() ?? [];
+  public getValidationResults(): readonly ValidationResult[] {
+    return this.validation?.getValidationResults() ?? Object.freeze([]);
   }
 
   /** Await pending async validations and return the complete submit summary. */

@@ -176,7 +176,7 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 ```bash
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
-pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, and docs:check
+pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
 pnpm run test              # Run unit tests across all workspace packages and edge API
 pnpm run benchmark         # Run @aliifsoftware/eav-core smoke benchmarks
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
@@ -451,11 +451,13 @@ interface FieldVisibilityRule {
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
 - `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
-- `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
+- `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
   when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`).
+  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
+  deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
@@ -464,8 +466,9 @@ interface FieldVisibilityRule {
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
-- `ValidationSummary` contains `valid`, `ready`, `results: ValidationResult[]`,
-  `errorsByPath: Record<string, string[]>`, and `evaluationErrors: Record<string, EvalError>`.
+- `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
+  `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
+  `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
   `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
   blackboard error nodes (`node.kind === 'error'`) and `ready` requires `engine.isCompiled()`,
   `valid`, and no `evaluationErrors`.
@@ -487,7 +490,7 @@ interface FieldVisibilityRule {
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
 
-### 4.8 React 19 adapter
+### 4.8 React adapter (React 18 and 19)
 
 - `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
   calling `registerEngineValidation()` only) and guards initial extension registration and
@@ -747,16 +750,16 @@ class EavValidation {
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
-  validateAll(): ValidationResult[]
-  validatePaths(paths: readonly string[]): ValidationResult[]
-  validateSubtree(prefix: string): ValidationResult[]
+  validateAll(): readonly ValidationResult[]
+  validatePaths(paths: readonly string[]): readonly ValidationResult[]
+  validateSubtree(prefix: string): readonly ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
-  getValidationResults(): ValidationResult[]
+  getValidationResults(): readonly ValidationResult[]
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
-  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
   notifyValidationListeners(): void
   destroy(): void
 }
@@ -772,7 +775,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -1036,7 +1039,7 @@ type EavPathSource = string | Signal<string> | (() => string);
 
 class EavEngineService {
   readonly state: WritableSignal<Record<string, unknown>>;
-  readonly validations: WritableSignal<ValidationResult[]>;
+  readonly validations: WritableSignal<readonly ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
   registerFunction(
@@ -1055,7 +1058,7 @@ class EavEngineService {
   selectString(path: EavPathSource, fallback?: string): Signal<string>;
   selectBoolean(path: EavPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
-  getValidationResults(): ValidationResult[];
+  getValidationResults(): readonly ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
   getEngine(): EavEngine | null;
   getValidation(): EavValidation | null;
@@ -1358,6 +1361,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Made `ValidationResult`, `ValidationMessage`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` deeply frozen with `readonly` public types so caller mutations cannot corrupt cached validation state or form readiness.
+- Enforced strict string domain checks (`LEN(TRIM(value)) > 0`) on `customerName` and `items[*].description` in `apps/shared/invoice-schema.ts`, added schema-derived input type validation and streaming byte-limit enforcement (`RequestLimit.MaxBodyBytes`) in `apps/edge/rules-api`, and adopted explicit 2-decimal half-away-from-zero monetary rounding (`ROUND(..., 2)`) on `lineTotal`, `discountAmount`, and `taxAmount`.
+- Made `verify:release` (`node scripts/verify-release.mjs`) a mandatory gate in `pnpm run check`, CI, and release workflows, and aligned React 18/19 peer documentation across docs.
 - Updated supported Node.js `engines.node` requirement to `^24.15.0 || ^26.0.0` across the workspace root and all published packages (dropping Node 20 and 22).
 - Centralized synchronous custom validator exception handling in `EavValidation` so thrown exceptions are logged and converted into blocking validation errors consistently across `validateField()`, `validateFieldValue()`, `validateAll()`, and `getValidationSummary()`.
 - Aligned ternary expressions (`cond ? a : b`) with `IF(cond, a, b)` so non-boolean conditions fail with `ErrorCode.EvalTypeMismatch`.

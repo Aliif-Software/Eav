@@ -4,7 +4,7 @@ import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../sr
 import { EavEngine } from '../src/core/engine';
 import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { EavValidation, type ValidationResult } from '../src/validation/eav-validation';
 
 describe('EavValidation', () => {
   let engine: EavEngine;
@@ -1602,5 +1602,121 @@ describe('validation and hidden fields', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('returns deeply frozen validation results, summaries, slices, and async results so mutations cannot corrupt readiness', async () => {
+    const testEngine = new EavEngine();
+    const testValidation = new EavValidation(testEngine);
+    testEngine.compile({
+      requiredField: {
+        value: '',
+        validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+      },
+      tags: { value: ['alpha'] },
+      badComputed: { rule: '1 / 0' },
+      username: { value: 'taken' },
+    });
+
+    // Compile-time readonly checks for ValidationResult and ValidationSummary.
+    type AssertReadonlyErrors = 'push' extends keyof ValidationResult['errors'] ? never : true;
+    type AssertReadonlyResults = 'push' extends keyof Awaited<
+      ReturnType<EavValidation['getValidationSummary']>
+    >['results']
+      ? never
+      : true;
+    const readonlyChecks: readonly [AssertReadonlyErrors, AssertReadonlyResults] = [true, true];
+    expect(readonlyChecks).toEqual([true, true]);
+
+    // Exact reproduction reported for cached sync validation result mutation.
+    const fieldResult = testValidation.validateField('requiredField');
+    expect(Object.isFrozen(fieldResult)).toBe(true);
+    expect(Object.isFrozen(fieldResult.errors)).toBe(true);
+    expect(Object.isFrozen(fieldResult.errors[0])).toBe(true);
+    expect(Object.isFrozen(fieldResult.warnings)).toBe(true);
+
+    const mutableResult = fieldResult as unknown as {
+      valid: boolean;
+      errors: Array<{ message: string; rule: string }>;
+    };
+    expect(() => {
+      mutableResult.valid = true;
+    }).toThrow(TypeError);
+    expect(() => {
+      mutableResult.errors.length = 0;
+    }).toThrow(TypeError);
+    expect(() => {
+      const first = mutableResult.errors[0];
+      if (first) first.message = 'tampered';
+    }).toThrow(TypeError);
+
+    // Collections returned by validateAll, validatePaths, validateSubtree, getValidationResults are frozen.
+    expect(Object.isFrozen(testValidation.validateAll())).toBe(true);
+    expect(Object.isFrozen(testValidation.validatePaths(['requiredField']))).toBe(true);
+    expect(Object.isFrozen(testValidation.validateSubtree('requiredField'))).toBe(true);
+    expect(Object.isFrozen(testValidation.validateFieldValue('requiredField', ''))).toBe(true);
+    expect(Object.isFrozen(testValidation.getValidationResults())).toBe(true);
+
+    // Cached FieldSlice value array is also deeply frozen.
+    const slice = testValidation.getFieldSlice('tags');
+    expect(Object.isFrozen(slice)).toBe(true);
+    expect(Object.isFrozen(slice.value)).toBe(true);
+    expect(() => {
+      if (Array.isArray(slice.value)) {
+        (slice.value as string[]).push('tampered');
+      }
+    }).toThrow(TypeError);
+
+    // AsyncValidationService resolved results and waitForPending outputs are deeply frozen.
+    const asyncService = new AsyncValidationService(testValidation, { debounceMs: 0 });
+    asyncService.registerAsyncValidator('username', async ({ path }) => ({
+      path,
+      valid: false,
+      message: 'Already taken',
+    }));
+    const emitted: Array<readonly ValidationResult[]> = [];
+    const unsub = testValidation.subscribeToValidations((results) => {
+      emitted.push(results);
+    });
+
+    const asyncResult = await asyncService.validateAsync('username', 'taken');
+    expect(Object.isFrozen(asyncResult)).toBe(true);
+    expect(Object.isFrozen(asyncResult.errors)).toBe(true);
+    expect(Object.isFrozen(asyncResult.errors[0])).toBe(true);
+
+    const resolved = asyncService.getResolvedResults();
+    expect(Object.isFrozen(resolved)).toBe(true);
+    expect(Object.isFrozen(resolved[0])).toBe(true);
+    expect(Object.isFrozen(resolved[0]?.errors)).toBe(true);
+    expect(Object.isFrozen(resolved[0]?.errors[0])).toBe(true);
+    expect(() => {
+      const mutableAsync = resolved[0] as unknown as { valid: boolean; errors: unknown[] };
+      mutableAsync.valid = true;
+    }).toThrow(TypeError);
+    expect(() => {
+      const mutableAsync = resolved[0] as unknown as { errors: unknown[] };
+      mutableAsync.errors.length = 0;
+    }).toThrow(TypeError);
+    expect(Object.isFrozen(emitted[0])).toBe(true);
+
+    const waited = await asyncService.waitForPending();
+    expect(Object.isFrozen(waited)).toBe(true);
+
+    // Summary and all nested containers remain uncorrupted and deeply frozen.
+    const summary = await testValidation.getValidationSummary();
+    expect(summary.valid).toBe(false);
+    expect(summary.ready).toBe(false);
+    expect(summary.errorsByPath['requiredField']).toEqual(['Required']);
+    expect(summary.errorsByPath['username']).toEqual(['Already taken']);
+    expect(Object.isFrozen(summary)).toBe(true);
+    expect(Object.isFrozen(summary.results)).toBe(true);
+    expect(Object.isFrozen(summary.errorsByPath)).toBe(true);
+    expect(Object.isFrozen(summary.errorsByPath['requiredField'])).toBe(true);
+    expect(Object.isFrozen(summary.evaluationErrors)).toBe(true);
+    expect(Object.isFrozen(summary.evaluationErrors['badComputed'])).toBe(true);
+
+    unsub();
+    asyncService.destroy();
+    testValidation.destroy();
+    testEngine.destroy();
   });
 });
