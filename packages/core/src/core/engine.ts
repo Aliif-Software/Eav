@@ -30,6 +30,7 @@ import {
   evaluateFieldExpression,
   evaluateFieldVisibilityLive,
   invalidateTxVisibilityCacheFor,
+  normalizeWildcardPath,
   readRawNode,
   recomputeCollectionDependents,
   recomputeDependents,
@@ -152,7 +153,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   private wildcardConcretePaths = new Map<string, Set<string>>();
   private readonly effectiveDecimalCache = new Map<string, boolean>();
-  private hasPatchedConcreteRowPrecision = false;
+  private overriddenWildcardPaths = new Set<string>();
   private readonly visibilityStore = new VisibilityStateStore();
   private readonly rowRegistry = new CollectionRowRegistry();
   private readonly frameManager = new TransactionFrameManager();
@@ -269,7 +270,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       transactionCoordinator: this.transactionCoordinator,
       getWildcardConcretePaths: () => this.wildcardConcretePaths,
       effectiveDecimalCache: this.effectiveDecimalCache,
-      hasPatchedConcreteRowPrecision: () => this.hasPatchedConcreteRowPrecision,
+      hasWildcardPrecisionOverride: (normalizedPath) =>
+        this.overriddenWildcardPaths.has(normalizedPath),
       evaluator: this.evaluator,
       getDecimalEvaluator: () => this.decimalEvaluator,
       precisionContext: this.precisionContext,
@@ -310,8 +312,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       bumpSchemaRevision: () => {
         this.bumpSchemaRevision();
       },
-      markConcreteRowPrecisionOverride: () => {
-        this.hasPatchedConcreteRowPrecision = true;
+      markWildcardPrecisionOverride: (normalizedPath) => {
+        this.overriddenWildcardPaths.add(normalizedPath);
       },
     };
     this[ENGINE_INTERNAL_HOST] = {
@@ -386,7 +388,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           schemaVersion: this.schemaVersion,
           schemaRevision: this.schemaRevision,
           hasDecimalEvaluator: this.decimalEvaluator !== null,
-          hasPatchedConcreteRowPrecision: this.hasPatchedConcreteRowPrecision,
+          overriddenWildcardPaths: new Set(this.overriddenWildcardPaths),
         }
       : null;
 
@@ -444,7 +446,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         this.visibilityStore.restoreCommitted(priorState.committedVisibility);
         this.schemaVersion = priorState.schemaVersion;
         this.schemaRevision = priorState.schemaRevision;
-        this.hasPatchedConcreteRowPrecision = priorState.hasPatchedConcreteRowPrecision;
+        this.overriddenWildcardPaths = new Set(priorState.overriddenWildcardPaths);
         this.effectiveDecimalCache.clear();
         if (priorState.hasDecimalEvaluator) {
           this.ensureDecimalEvaluator();
@@ -544,7 +546,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const frame = this.frameManager.pushFrame();
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
-    const savedHasPatchedConcreteRowPrecision = this.hasPatchedConcreteRowPrecision;
+    const savedOverriddenWildcardPaths = new Set(this.overriddenWildcardPaths);
     this.txDerivedCommandCount = 0;
     this.transactionCoordinator.beginPreview();
     this.frameManager.clearPending();
@@ -574,7 +576,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.rollbackFrameSavepoint(frame, true);
       this.rowRegistry.setRowKeySeq(savedRowKeySeq);
       this.schemaRevision = savedSchemaRevision;
-      this.hasPatchedConcreteRowPrecision = savedHasPatchedConcreteRowPrecision;
+      this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
       this.effectiveDecimalCache.clear();
       this.txDerivedCommandCount = 0;
       this.inPreview = false;
@@ -825,7 +827,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.compiledFields.clear();
     this.decimalEvaluator = null;
     this.effectiveDecimalCache.clear();
-    this.hasPatchedConcreteRowPrecision = false;
+    this.overriddenWildcardPaths.clear();
     this.dependencyGraph = new DependencyGraph();
     this.frameManager.clearAll();
     this.wildcardConcretePaths.clear();
@@ -912,7 +914,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       command.path.includes('[') &&
       ('precision' in command.payload || 'rule' in command.payload)
     ) {
-      this.hasPatchedConcreteRowPrecision = true;
+      this.overriddenWildcardPaths.add(normalizeWildcardPath(command.path));
     }
     this.bumpSchemaRevision();
     recompileField(this.compilerRuntime, command.path, newField);
@@ -1016,14 +1018,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       rowRegistry: this.rowRegistry,
       visibilityStore: this.visibilityStore,
       wildcardConcretePaths: this.wildcardConcretePaths,
-      hasPatchedConcreteRowPrecision: this.hasPatchedConcreteRowPrecision,
+      overriddenWildcardPaths: this.overriddenWildcardPaths,
     });
   }
 
   private restoreStateBackup(backup: EngineStateBackup): void {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
     this.schema = restored.schema;
-    this.hasPatchedConcreteRowPrecision = restored.hasPatchedConcreteRowPrecision;
+    this.overriddenWildcardPaths = restored.overriddenWildcardPaths;
     this.bumpSchemaRevision();
     this.compiledFields = restored.compiledFields;
     this.dependencyGraph = restored.dependencyGraph;

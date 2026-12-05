@@ -186,6 +186,20 @@ describe('Invoice Demo: Visual', () => {
       cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
       cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
     });
+
+    it('advances the summary error banner to the next remaining validation error', () => {
+      cy.get('[data-eav-field="customerName"]').clear().blur();
+      cy.get('[data-eav-field="customerEmail"]').clear().blur();
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
+
+      cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Email is required').should('be.visible');
+
+      cy.get('[data-eav-field="customerEmail"]').type('billing@acme.com').blur();
+      cy.get('eav-invoice-summary-panel').contains('Email is required').should('not.exist');
+    });
   });
 
   describe('Finalized invoices history', () => {

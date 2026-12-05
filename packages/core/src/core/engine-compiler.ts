@@ -8,7 +8,11 @@ import {
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
 } from './collection-runtime';
-import { hasConcreteRowPrecisionOverride, resolveFieldPrecision } from './engine-evaluation';
+import {
+  hasConcreteRowPrecisionOverride,
+  normalizeWildcardPath,
+  resolveFieldPrecision,
+} from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
 import { EavProtocolError } from './errors';
@@ -57,7 +61,7 @@ export interface EngineCompilerRuntime {
   readonly clearDecimalEvaluator: () => void;
   readonly restoreStateBackup: (backup: EngineStateBackup) => void;
   readonly bumpSchemaRevision: () => void;
-  readonly markConcreteRowPrecisionOverride: () => void;
+  readonly markWildcardPrecisionOverride: (normalizedWildcardPath: string) => void;
 }
 
 function notifyLifecycleObservers(
@@ -70,9 +74,9 @@ function notifyLifecycleObservers(
   }
 }
 
-function normalizeWildcardPath(path: string): string | undefined {
+function toConcreteWildcardKey(path: string): string | undefined {
   if (!path.includes('[')) return undefined;
-  const normalized = path.replace(/\[\d+\]/g, '[*]');
+  const normalized = normalizeWildcardPath(path);
   return normalized === path ? undefined : normalized;
 }
 
@@ -80,7 +84,7 @@ export function registerWildcardConcretePath(
   wildcardConcretePaths: Map<string, Set<string>>,
   path: string,
 ): void {
-  const normalized = normalizeWildcardPath(path);
+  const normalized = toConcreteWildcardKey(path);
   if (!normalized) return;
   let bucket = wildcardConcretePaths.get(normalized);
   if (!bucket) {
@@ -94,7 +98,7 @@ export function unregisterWildcardConcretePath(
   wildcardConcretePaths: Map<string, Set<string>>,
   path: string,
 ): void {
-  const normalized = normalizeWildcardPath(path);
+  const normalized = toConcreteWildcardKey(path);
   if (!normalized) return;
   const bucket = wildcardConcretePaths.get(normalized);
   if (!bucket) return;
@@ -168,8 +172,12 @@ export function compileField(
   if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
     rt.ensureDecimalEvaluator();
   }
-  if (hasConcreteRowPrecisionOverride(rt.getSchema(), path, field)) {
-    rt.markConcreteRowPrecisionOverride();
+  const normalizedOverrideKey = toConcreteWildcardKey(path);
+  if (
+    normalizedOverrideKey !== undefined &&
+    hasConcreteRowPrecisionOverride(rt.getSchema(), path, field)
+  ) {
+    rt.markWildcardPrecisionOverride(normalizedOverrideKey);
   }
   rt.visibilityStore.updateIndexes(path, compiled);
   registerWildcardConcretePath(rt.getWildcardConcretePaths(), path);
@@ -215,12 +223,26 @@ export function initializeComputedValues(rt: EngineCompilerRuntime): void {
   });
 }
 
+function schemaHasDecimalField(
+  schema: EavSchema,
+  defaultPrecision: PrecisionMode | undefined,
+): boolean {
+  for (const field of Object.values(schema)) {
+    if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
+      return true;
+    }
+    const itemSchema: EavSchema | undefined = field.collection?.itemSchema;
+    if (itemSchema !== undefined && schemaHasDecimalField(itemSchema, defaultPrecision)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function initializePrecision(rt: EngineCompilerRuntime): void {
   const hasDecimal =
     rt.defaultPrecision === PrecisionMode.Decimal ||
-    Array.from(rt.getCompiledFields().values()).some(
-      (f) => resolveFieldPrecision(f.field, rt.defaultPrecision) === PrecisionMode.Decimal,
-    );
+    schemaHasDecimalField(rt.getSchema(), rt.defaultPrecision);
   if (hasDecimal) {
     rt.ensureDecimalEvaluator();
   } else {

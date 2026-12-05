@@ -79,6 +79,7 @@ engine.compile({
 ```
 
 - Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
+- Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
 - `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding and enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`.
 - Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
@@ -177,8 +178,8 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
 pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
-pnpm run test              # Run unit tests across all workspace packages and edge API
-pnpm run benchmark         # Run @aliifsoftware/eav-core smoke benchmarks
+pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
+pnpm run benchmark         # Run @aliifsoftware/eav-core and @aliifsoftware/eav-react smoke benchmarks
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
 ```
@@ -186,13 +187,14 @@ pnpm run build             # Build all packages and apps
 ## Repository Layout
 
 ```
-apps/shared/invoice-schema.ts  Shared invoice schema executed across edge, Angular, and React
-apps/edge/rules-api            Cloudflare Workers + Hono stateless rules API reference app
-apps/angular/invoice-demo      Angular 22 invoice demo application
-apps/react/invoice-demo        React 19 invoice demo application
-packages/core                  Zero-dependency deterministic computation and rules runtime
-packages/angular               Angular Signal Forms adapter and field registry
-packages/react                 React hooks, form context, and headless primitives
+apps/shared/invoice-schema.ts      Shared invoice schema executed across edge, Angular, and React
+apps/shared/invoice-validation.ts  Shared deriveValidationBannerError() helper used by Angular and React demos
+apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API reference app
+apps/angular/invoice-demo          Angular 22 invoice demo application
+apps/react/invoice-demo            React 19 invoice demo application
+packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/angular                   Angular Signal Forms adapter and field registry
+packages/react                     React hooks, form context, and headless primitives
 ```
 
 ## Documentation
@@ -529,9 +531,20 @@ interface FieldVisibilityRule {
   for fields without an explicit `field.precision`. `recomputeField()` also promotes unannotated rule
   fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or
   wildcard dependency resolves to `PrecisionMode.Decimal` (matching `PrecisionPolicy` promotion while
-  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). `ensureDecimalEvaluator()`
-  lazily instantiates `decimalEvaluator` whenever any field (including dynamically appended collection
-  item fields or `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
+  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). Wildcard resolution memoizes
+  results per schema revision (`effectiveDecimalCache`), tracks concrete-row overrides per normalized
+  wildcard key (`overriddenWildcardPaths`, restored across rollback and `preview()`), uses the O(1)
+  template shortcut only for unoverridden leaf or explicitly annotated columns, scans all matching
+  concrete rows (short-circuiting on the first decimal match) for unannotated rule or overridden
+  columns so precision never depends on row declaration order, and falls back to the nearest
+  concrete collection's declared `itemSchema` before checking the normalized root template when no
+  concrete rows match (`resolveWildcardTemplateField()`). `hasConcreteRowPrecisionOverride()` checks
+  concrete rows against every matching concrete ancestor collection template so cross-group and
+  intermediate wildcards never take a stale template shortcut. `normalizeWildcardPath()` is defined
+  once in `engine-evaluation.ts` and reused by `engine-compiler.ts` (`toConcreteWildcardKey()`).
+  `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, and `ensureDecimalEvaluator()` lazily instantiates
+  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
+  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
   emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
@@ -732,7 +745,7 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
-- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. Unannotated rule fields (`field.precision === undefined`) automatically promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs. Wildcard promotion scans all matching concrete rows for unannotated rule or overridden columns (independent of declaration order) and falls back to the nearest concrete collection's `itemSchema` before the normalized root template when no concrete rows match. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
@@ -1287,7 +1300,7 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Numeric Precision
 
-- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed-point arithmetic with six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
+- Fields with `precision: PrecisionMode.Decimal` (or engines configured with `EngineOptions.defaultPrecision: PrecisionMode.Decimal`) use `ScaledBigIntDecimalAdapter`, which performs fixed-point arithmetic with six decimal places in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) and half-away-from-zero rounding. Unannotated rule fields also promote to `ScaledBigIntDecimalAdapter` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (unless explicitly marked `PrecisionMode.Standard`), using order-independent row scanning and nearest concrete collection `itemSchema` fallback when empty. Other fields use `Ieee754Adapter`. `PrecisionPolicy` still validates that mixed precision modes are compatible. `ROUND` requires two arguments and rejects digit counts outside the range from `-15` to `15`. Run `lintSchema(schema, { defaultPrecision })` to flag `ROUND` calls on non-decimal fields (`SchemaLintCode.NonDecimalRound`).
 - The decimal adapter enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`) across all inputs, `BigInt` intermediates (`add`, `sub`, `mul`, `div`, `SUM`, `AVG`), and formatted outputs, surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`. Because scaled intermediates remain safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values (up to 15 significant digits total) are exact to six decimal places throughout the entire supported `[-1e9, 1e9]` range. Keep values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Plugins
@@ -1357,22 +1370,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `ErrorCode.CollectionLimitExceeded` (`EAV_COLLECTION_LIMIT_EXCEEDED`) and `ErrorCode.MaxDerivedCommandsExceeded` (`EAV_MAX_DERIVED_COMMANDS_EXCEEDED`) with compatibility ceilings in `EngineLimit` (`MaxCollectionRows: 100_000`, `MaxTotalCollectionRows: 100_000`, `MaxCollectionIndex: 1_000_000`, `MaxDerivedCommands: 256`) and corresponding `EngineOptions` overrides enforced across `compile()`, `AppendItem`, `importState()` (after post-prune target validation), and plugin derivation loops (including `preview()`).
-- Service-level `timeoutMs` execution timeout on `AsyncValidationService` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable) routed through a single request-finalization path that aborts hung validators, settles pending promises and `getValidationSummary()` with `'Async validation timed out'`, and discards late completions.
-- `ReadonlyBlackboard` interface (`get`, `snapshot`) exported from `@aliifsoftware/eav-core`, typed as the return value of `IEavEngine.getBlackboard()`, `EavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and `EavEngineService.getBlackboard()` while preserving node cloning and runtime mutation guards.
-
-### Changed
-
-- Made `ValidationResult`, `ValidationMessage`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` deeply frozen with `readonly` public types so caller mutations cannot corrupt cached validation state or form readiness.
-- Enforced strict string domain checks (`LEN(TRIM(value)) > 0`) on `customerName` and `items[*].description` in `apps/shared/invoice-schema.ts`, added schema-derived input type validation and streaming byte-limit enforcement (`RequestLimit.MaxBodyBytes`) in `apps/edge/rules-api`, and adopted explicit 2-decimal half-away-from-zero monetary rounding (`ROUND(..., 2)`) on `lineTotal`, `discountAmount`, and `taxAmount`.
-- Made `verify:release` (`node scripts/verify-release.mjs`) a mandatory gate in `pnpm run check`, CI, and release workflows, and aligned React 18/19 peer documentation across docs.
-- Updated supported Node.js `engines.node` requirement to `^24.15.0 || ^26.0.0` across the workspace root and all published packages (dropping Node 20 and 22).
-- Centralized synchronous custom validator exception handling in `EavValidation` so thrown exceptions are logged and converted into blocking validation errors consistently across `validateField()`, `validateFieldValue()`, `validateAll()`, and `getValidationSummary()`.
-- Aligned ternary expressions (`cond ? a : b`) with `IF(cond, a, b)` so non-boolean conditions fail with `ErrorCode.EvalTypeMismatch`.
-- Removed internal runtime helpers (`getNextCollectionIndex`, `listCollectionIndices`, `syncCollectionWildcards`, `buildExportedState`, `buildFieldExplanation`, `existingCollectionIndices`, `findDependents`, `neededCollectionMaxIndex`, `presentCollectionIndices`, `evaluateAllVisibility`, `evaluateFieldVisibility`, `VisibilityEvaluatorResolver`, and `CompiledField`) from the public `packages/core/src/core/index.ts` barrel.
-
 ## [0.1.0-rc.6] - 2026-12-05
 
 ### Upgrading from 0.1.0-rc.5
@@ -1381,15 +1378,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `importState()` now rejects snapshots whose defined `schemaVersion` differs from the compiled schema with `ErrorCode.SchemaVersionMismatch` unless `{ allowSchemaVersionMismatch: true }` is passed.
 - `<EavForm>` now gates `onValidSubmit` on `ValidationSummary.ready` (`valid` with zero active visible `ValidationSummary.evaluationErrors`), routing visible blackboard calculation errors to `onInvalidSubmit`.
 - `@aliifsoftware/eav-angular` components replace demo Tailwind utility classes and `data-cy` attributes with `.eav-*` classes backed by `--eav-color-*` CSS variables and `data-eav-field` / `data-eav-action` attributes.
+- Supported Node.js `engines.node` requirement is updated to `^24.15.0 || ^26.0.0` (dropping Node 20 and 22), and internal runtime helpers are removed from the public `@aliifsoftware/eav-core` barrel.
 
 ### Added
 
 - `ErrorCode.SchemaVersionMismatch` (`EAV_SCHEMA_VERSION_MISMATCH`) and `ImportStateOptions` (`allowSchemaVersionMismatch`) in `@aliifsoftware/eav-core`, `useEavEngine()`, and `EavEngineService`, plus `ValidationSummary.evaluationErrors` and `ValidationSummary.ready` (`valid` with zero active visible blackboard evaluation errors).
+- `ErrorCode.CollectionLimitExceeded` (`EAV_COLLECTION_LIMIT_EXCEEDED`) and `ErrorCode.MaxDerivedCommandsExceeded` (`EAV_MAX_DERIVED_COMMANDS_EXCEEDED`) with compatibility ceilings in `EngineLimit` (`MaxCollectionRows: 100_000`, `MaxTotalCollectionRows: 100_000`, `MaxCollectionIndex: 1_000_000`, `MaxDerivedCommands: 256`) and corresponding `EngineOptions` overrides enforced across `compile()`, `AppendItem`, `importState()` (after post-prune target validation), and plugin derivation loops (including `preview()`).
+- Service-level `timeoutMs` execution timeout on `AsyncValidationService` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable) routed through a single request-finalization path that aborts hung validators, settles pending promises and `getValidationSummary()` with `'Async validation timed out'`, and discards late completions.
+- `ReadonlyBlackboard` interface (`get`, `snapshot`) exported from `@aliifsoftware/eav-core`, typed as the return value of `IEavEngine.getBlackboard()`, `EavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and `EavEngineService.getBlackboard()` while preserving node cloning and runtime mutation guards.
+- Optional `@aliifsoftware/eav-angular/styles.css` stylesheet export, `IFunctionRegistryView` read-only registry facade in `@aliifsoftware/eav-core`, sanitized JSON `500` error handling (`ApiErrorCode.InternalError`) in `apps/edge/rules-api`, shared `deriveValidationBannerError()` helper in `apps/shared/invoice-validation.ts`, and a Vitest plus Testing Library integration suite under `apps/react/invoice-demo`.
 - Root-scoped `EavFormIdSequence` service in `@aliifsoftware/eav-angular` (`providedIn: 'root'`) so SSR requests start deterministically at `eav-form-1` while multiple forms within the same application still receive unique DOM ID prefixes.
 - `ApiErrorCode.EvaluationFailed` (`EVALUATION_FAILED`) HTTP `400` response in `apps/edge/rules-api` when `!summary.ready`.
 
 ### Changed
 
+- Froze `FunctionDefinition` entries and `ReadonlyBlackboard` `ValueNode` snapshots in `@aliifsoftware/eav-core`, deferred function registry freezing in `compile()` until limit checks succeed, extracted duplicated inline CSS out of `@aliifsoftware/eav-angular/runtime`, and added per-path `FieldSubscriptionHub` subscriptions in `@aliifsoftware/eav-react`.
+- Made wildcard decimal promotion deterministic and order-independent in `@aliifsoftware/eav-core`: unannotated rule and overridden columns scan all matching concrete rows (short-circuiting on the first decimal match) with `effectiveDecimalCache` memoization and per-wildcard `overriddenWildcardPaths` tracking restored across rollback and `preview()`, empty collections resolve the nearest concrete nested collection's `itemSchema` before falling back to the normalized root template, concrete rows are checked against every matching concrete ancestor template, and `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively.
+- Gated Angular `<eav-form>` submission on `ValidationSummary.ready` with destroy guards, `novalidate`, `ngOnInit`/`ngOnChanges` compilation, post-sync `valueChange`/`statusChange` via `EavFormService.onModelSync()`, and aligned `EavFieldComponent.isRequired()`; fixed React stale `EngineStoreSnapshot` deduplication, `EavCustomFieldBridge` subscriptions, boolean `<EavField type="select"/>` option preservation, and `EavCollection.clear()` notification; switched both invoice demos to derive multi-error summary banners synchronously from already-published reactive snapshots via `deriveValidationBannerError()` without extra `getValidationSummary()` calls or validation-banner `useEffect` / `onStateChange` wiring.
+- Made `ValidationResult`, `ValidationMessage`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` deeply frozen with `readonly` public types so caller mutations cannot corrupt cached validation state or form readiness.
+- Enforced strict string domain checks (`LEN(TRIM(value)) > 0`) on `customerName` and `items[*].description` in `apps/shared/invoice-schema.ts`, added schema-derived input type validation and streaming byte-limit enforcement (`RequestLimit.MaxBodyBytes`) in `apps/edge/rules-api`, and adopted explicit 2-decimal half-away-from-zero monetary rounding (`ROUND(..., 2)`) on `lineTotal`, `discountAmount`, and `taxAmount`.
+- Made `verify:release` (`node scripts/verify-release.mjs`) a mandatory gate in `pnpm run check`, CI, and release workflows, and aligned React 18/19 peer documentation across docs.
+- Updated supported Node.js `engines.node` requirement to `^24.15.0 || ^26.0.0` across the workspace root and all published packages (dropping Node 20 and 22).
+- Centralized synchronous custom validator exception handling in `EavValidation` so thrown exceptions are logged and converted into blocking validation errors consistently across `validateField()`, `validateFieldValue()`, `validateAll()`, and `getValidationSummary()`.
+- Aligned ternary expressions (`cond ? a : b`) with `IF(cond, a, b)` so non-boolean conditions fail with `ErrorCode.EvalTypeMismatch`.
+- Removed internal runtime helpers (`getNextCollectionIndex`, `listCollectionIndices`, `syncCollectionWildcards`, `buildExportedState`, `buildFieldExplanation`, `existingCollectionIndices`, `findDependents`, `neededCollectionMaxIndex`, `presentCollectionIndices`, `evaluateAllVisibility`, `evaluateFieldVisibility`, `VisibilityEvaluatorResolver`, and `CompiledField`) from the public `packages/core/src/core/index.ts` barrel.
 - Made `EavEngine.compile()` and Angular `EavEngineService.compile()` atomic so invalid schemas or compile-time cycle errors leave prior compiled state, blackboard values, visibility snapshots, and `schemaVersion` intact.
 - Added calendar-aware `invoiceDate` validation (`DATE_DIFF(value, value) == 0`), `itemCount >= 1`, and `PrecisionMode.Decimal` plus `0..1` bounds on `taxRate` and `discountRate` in `apps/shared/invoice-schema.ts`, and aligned root and core README decimal magnitude limits (`1e9`).
 - Scoped generated field DOM IDs per form instance in `@aliifsoftware/eav-react` (`useId()`) and `@aliifsoftware/eav-angular` (`EavFormService.getFieldIdPrefix()` via root-scoped `EavFormIdSequence`).

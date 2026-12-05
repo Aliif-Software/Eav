@@ -29,7 +29,7 @@ export interface EngineStateBackup {
   omitVisibilityPaths: Set<string>;
   resetVisibilityPaths: Set<string>;
   wildcardConcretePaths: Map<string, Set<string>>;
-  hasPatchedConcreteRowPrecision: boolean;
+  overriddenWildcardPaths: Set<string>;
 }
 
 export function createEngineStateBackup(params: {
@@ -39,7 +39,7 @@ export function createEngineStateBackup(params: {
   readonly rowRegistry: CollectionRowRegistry;
   readonly visibilityStore: VisibilityStateStore;
   readonly wildcardConcretePaths: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly hasPatchedConcreteRowPrecision: boolean;
+  readonly overriddenWildcardPaths: ReadonlySet<string>;
 }): EngineStateBackup {
   const compiledFieldsCopy = new Map<string, CompiledField>();
   for (const [path, compiled] of params.compiledFields.entries()) {
@@ -59,7 +59,7 @@ export function createEngineStateBackup(params: {
     omitVisibilityPaths: params.visibilityStore.cloneOmitPaths(),
     resetVisibilityPaths: params.visibilityStore.cloneResetPaths(),
     wildcardConcretePaths: wildcardConcreteCopy,
-    hasPatchedConcreteRowPrecision: params.hasPatchedConcreteRowPrecision,
+    overriddenWildcardPaths: new Set(params.overriddenWildcardPaths),
   };
 }
 
@@ -72,7 +72,7 @@ export function restoreEngineStateBackup(
   readonly compiledFields: Map<string, CompiledField>;
   readonly dependencyGraph: DependencyGraph;
   readonly wildcardConcretePaths: Map<string, Set<string>>;
-  readonly hasPatchedConcreteRowPrecision: boolean;
+  readonly overriddenWildcardPaths: Set<string>;
 } {
   const restoredCompiledFields = new Map<string, CompiledField>();
   for (const [path, compiled] of backup.compiledFields.entries()) {
@@ -89,7 +89,7 @@ export function restoreEngineStateBackup(
     compiledFields: restoredCompiledFields,
     dependencyGraph: backup.dependencyGraph.clone(),
     wildcardConcretePaths: restoredWildcards,
-    hasPatchedConcreteRowPrecision: backup.hasPatchedConcreteRowPrecision,
+    overriddenWildcardPaths: new Set(backup.overriddenWildcardPaths),
   };
 }
 

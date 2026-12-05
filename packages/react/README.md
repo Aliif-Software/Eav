@@ -73,7 +73,7 @@ export function App() {
 ```
 
 - `<EavForm>` accepts either a flat `EavSchema` or a versioned `AuthoringSchema` (`{ version, fields }`).
-- `<EavForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, results, errorsByPath }` after a failed submit.
+- `<EavForm>` requires `onValidSubmit`. Use optional `onInvalidSubmit` to inspect `{ valid, ready, results, errorsByPath, evaluationErrors }` after a failed submit.
 - `<EavField>` and `<EavCollection>` automatically consume the nearest `<EavForm>` context (or an explicit `engine` prop).
 - Pass `renderers={{ number: MyNumberInput }}` to `<EavForm>` to override built-in field inputs with your own design-system components.
 - Pass `textResolver` (`EavTextResolver`) to `<EavForm>` (or `<EavField>`) for reactive localized labels, hints, validation messages, and option labels via `EavTextResolverContext` (`useEavTextResolver()`).

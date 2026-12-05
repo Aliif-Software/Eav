@@ -1,6 +1,6 @@
-import { EngineLimit, ErrorCode } from '@aliifsoftware/eav-core';
+import { EavValidation, EngineLimit, ErrorCode } from '@aliifsoftware/eav-core';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InvoiceWorkspace } from '../src/InvoiceWorkspace';
 
@@ -101,5 +101,35 @@ describe('InvoiceWorkspace integration', () => {
       expect(screen.getByText(new RegExp(ErrorCode.EvalNumericOverflow))).toBeTruthy();
     });
     expect(screen.queryByText('Invoice finalized.')).toBeNull();
+  });
+
+  it('advances the summary validation banner synchronously without polling getValidationSummary', async () => {
+    const summarySpy = vi.spyOn(EavValidation.prototype, 'getValidationSummary');
+    try {
+      render(<InvoiceWorkspace />);
+
+      const customerNameInput = screen.getByLabelText(/Customer Name/i);
+      const emailInput = screen.getByLabelText(/Email/i);
+      fireEvent.change(customerNameInput, { target: { value: '' } });
+      fireEvent.change(emailInput, { target: { value: '' } });
+      expect(summarySpy).toHaveBeenCalledTimes(0);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Finalize Invoice' }));
+      await waitFor(() => {
+        expect(screen.getAllByText('Customer name is required').length).toBeGreaterThan(1);
+      });
+      expect(summarySpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(customerNameInput, { target: { value: 'Ada Lovelace' } });
+      expect(screen.queryByText('Customer name is required')).toBeNull();
+      expect(screen.getAllByText('Email is required').length).toBeGreaterThan(1);
+      expect(summarySpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.change(emailInput, { target: { value: 'ada@example.com' } });
+      expect(screen.queryByText('Email is required')).toBeNull();
+      expect(summarySpy).toHaveBeenCalledTimes(1);
+    } finally {
+      summarySpy.mockRestore();
+    }
   });
 });

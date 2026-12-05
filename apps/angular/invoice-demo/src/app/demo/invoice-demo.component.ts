@@ -13,18 +13,17 @@ import {
   PrecisionMode,
   ResetMode,
   ResetScope,
-  type ValidationSummary,
 } from '@aliifsoftware/eav-core';
 import {
   ChangeDetectionStrategy,
   Component,
-  DestroyRef,
   afterNextRender,
   computed,
   inject,
   signal,
 } from '@angular/core';
 
+import { deriveValidationBannerError } from '../../../../../shared/invoice-validation';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
@@ -47,11 +46,7 @@ import { invoiceSchema } from './invoice.schema';
     InvoiceSummaryPanelComponent,
   ],
   template: `
-    <eav-form
-      [schema]="schema"
-      (submitted)="onValidSubmit()"
-      (invalidSubmit)="onInvalidSubmit($event)"
-    >
+    <eav-form [schema]="schema" (submitted)="onValidSubmit()" (invalidSubmit)="onInvalidSubmit()">
       <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -157,24 +152,7 @@ export class InvoiceDemoComponent {
     { description: 'Deployment & Launch', quantity: 8, unitPrice: 160 },
   ];
 
-  private readonly destroyRef = inject(DestroyRef);
-  private destroyed = false;
-  private readinessCheckSeq = 0;
-
   constructor() {
-    const unsubState = this.engineService.onStateChange(() => {
-      if (this.validationError() === null) return;
-      const seq = ++this.readinessCheckSeq;
-      void this.engineService.getValidationSummary()?.then((summary) => {
-        if (!this.destroyed && seq === this.readinessCheckSeq && summary.ready) {
-          this.validationError.set(null);
-        }
-      });
-    });
-    this.destroyRef.onDestroy(() => {
-      this.destroyed = true;
-      unsubState();
-    });
     afterNextRender(() => {
       this.addSampleItems();
       this.history.clear();
@@ -206,7 +184,17 @@ export class InvoiceDemoComponent {
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
-  readonly validationError = signal<string | null>(null);
+  private readonly showValidationBanner = signal(false);
+
+  readonly validationError = computed<string | null>(() => {
+    if (!this.showValidationBanner()) return null;
+    this.engineService.version();
+    return deriveValidationBannerError({
+      validations: this.engineService.validations(),
+      state: this.engineState(),
+      isVisible: (path) => this.formService.isFieldVisibleSafe(path),
+    });
+  });
 
   readonly historyPageSize = 10;
   readonly historyCurrentPage = signal(0);
@@ -263,8 +251,7 @@ export class InvoiceDemoComponent {
   });
 
   onValidSubmit(): void {
-    this.readinessCheckSeq += 1;
-    this.validationError.set(null);
+    this.showValidationBanner.set(false);
 
     const captured = this.captureSummary();
     const invoice: FinalizedInvoice = {
@@ -280,30 +267,15 @@ export class InvoiceDemoComponent {
     this.engineService.clearCollection('items');
   }
 
-  onInvalidSubmit(summary: ValidationSummary): void {
-    this.readinessCheckSeq += 1;
+  onInvalidSubmit(): void {
+    this.showValidationBanner.set(true);
     this.formService.markAllTouched();
-    const firstValidationError = Object.values(summary.errorsByPath)[0]?.[0];
-    if (firstValidationError) {
-      this.validationError.set(firstValidationError);
-      return;
-    }
-    const firstEvaluationEntry = Object.entries(summary.evaluationErrors)[0];
-    if (firstEvaluationEntry) {
-      const [fieldPath, evalError] = firstEvaluationEntry;
-      this.validationError.set(
-        `Calculation error on ${fieldPath}: ${evalError.message} (${evalError.code})`,
-      );
-      return;
-    }
-    this.validationError.set('Please fix the highlighted errors before finalizing.');
   }
 
   reset(): void {
-    this.readinessCheckSeq += 1;
     this.isFinalized.set(false);
     this.snapshot.set(null);
-    this.validationError.set(null);
+    this.showValidationBanner.set(false);
     this.historyCurrentPage.set(0);
     this.engineService.batch((dispatch) => {
       for (const path of [

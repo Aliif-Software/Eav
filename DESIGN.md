@@ -314,9 +314,20 @@ interface FieldVisibilityRule {
   for fields without an explicit `field.precision`. `recomputeField()` also promotes unannotated rule
   fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or
   wildcard dependency resolves to `PrecisionMode.Decimal` (matching `PrecisionPolicy` promotion while
-  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). `ensureDecimalEvaluator()`
-  lazily instantiates `decimalEvaluator` whenever any field (including dynamically appended collection
-  item fields or `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
+  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). Wildcard resolution memoizes
+  results per schema revision (`effectiveDecimalCache`), tracks concrete-row overrides per normalized
+  wildcard key (`overriddenWildcardPaths`, restored across rollback and `preview()`), uses the O(1)
+  template shortcut only for unoverridden leaf or explicitly annotated columns, scans all matching
+  concrete rows (short-circuiting on the first decimal match) for unannotated rule or overridden
+  columns so precision never depends on row declaration order, and falls back to the nearest
+  concrete collection's declared `itemSchema` before checking the normalized root template when no
+  concrete rows match (`resolveWildcardTemplateField()`). `hasConcreteRowPrecisionOverride()` checks
+  concrete rows against every matching concrete ancestor collection template so cross-group and
+  intermediate wildcards never take a stale template shortcut. `normalizeWildcardPath()` is defined
+  once in `engine-evaluation.ts` and reused by `engine-compiler.ts` (`toConcreteWildcardKey()`).
+  `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, and `ensureDecimalEvaluator()` lazily instantiates
+  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
+  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
   emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
