@@ -30,6 +30,7 @@ import {
   evaluateFieldExpression,
   evaluateFieldVisibilityLive,
   invalidateTxVisibilityCacheFor,
+  normalizeWildcardPath,
   readRawNode,
   recomputeCollectionDependents,
   recomputeDependents,
@@ -76,10 +77,12 @@ import {
   FunctionArity,
   FunctionCallback,
   FunctionRegistrationOptions,
+  IFunctionRegistryView,
   FieldExplanation,
   ExportedEngineState,
   IBlackboard,
   PrecisionMode,
+  ReadonlyBlackboard,
 } from './model';
 import { FunctionRegistry, IFunctionRegistry } from './registry';
 import { createEvalRuntimeContext } from './runtime-clock';
@@ -114,6 +117,10 @@ export interface EngineOptions {
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
+  readonly maxCollectionRows?: number;
+  readonly maxTotalCollectionRows?: number;
+  readonly maxCollectionIndex?: number;
+  readonly maxDerivedCommands?: number;
   readonly defaultPrecision?: PrecisionMode;
   readonly clock?: () => number;
   readonly timeZone?: string;
@@ -126,9 +133,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private blackboard: IBlackboard;
   private transactionCoordinator: TransactionCoordinator;
   private functionRegistry: IFunctionRegistry;
+  private readonly functionRegistryView: IFunctionRegistryView;
   private schema: EavSchema = {};
   private schemaVersion: string | undefined = undefined;
   private compiled = false;
+  private compiling = false;
   private listeners: Set<(cs: ChangeSet) => void> = new Set();
   private compileListeners: Set<() => void> = new Set();
   private readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
@@ -143,6 +152,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private decimalEvaluator: Evaluator | null = null;
 
   private wildcardConcretePaths = new Map<string, Set<string>>();
+  private readonly effectiveDecimalCache = new Map<string, boolean>();
+  private overriddenWildcardPaths = new Set<string>();
   private readonly visibilityStore = new VisibilityStateStore();
   private readonly rowRegistry = new CollectionRowRegistry();
   private readonly frameManager = new TransactionFrameManager();
@@ -155,6 +166,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private readonly maxQueuedDispatchDepth: number;
   private readonly maxDerivationPasses: number;
   private readonly maxHiddenResetPasses: number;
+  private readonly maxCollectionRows: number;
+  private readonly maxTotalCollectionRows: number;
+  private readonly maxCollectionIndex: number;
+  private readonly maxDerivedCommands: number;
+  private txDerivedCommandCount = 0;
   private readonly defaultPrecision: PrecisionMode | undefined;
   private readonly clockFn: () => number;
   private readonly idGeneratorFn: (() => string) | undefined;
@@ -192,9 +208,18 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.maxQueuedDispatchDepth = depth;
     const derivationPasses = options.maxDerivationPasses ?? EngineLimit.MaxDerivationPasses;
     const hiddenResetPasses = options.maxHiddenResetPasses ?? EngineLimit.MaxHiddenResetPasses;
+    const maxCollectionRows = options.maxCollectionRows ?? EngineLimit.MaxCollectionRows;
+    const maxTotalCollectionRows =
+      options.maxTotalCollectionRows ?? EngineLimit.MaxTotalCollectionRows;
+    const maxCollectionIndex = options.maxCollectionIndex ?? EngineLimit.MaxCollectionIndex;
+    const maxDerivedCommands = options.maxDerivedCommands ?? EngineLimit.MaxDerivedCommands;
     for (const [name, value] of [
       ['maxDerivationPasses', derivationPasses],
       ['maxHiddenResetPasses', hiddenResetPasses],
+      ['maxCollectionRows', maxCollectionRows],
+      ['maxTotalCollectionRows', maxTotalCollectionRows],
+      ['maxCollectionIndex', maxCollectionIndex],
+      ['maxDerivedCommands', maxDerivedCommands],
     ] as const) {
       if (!Number.isInteger(value) || value < 1) {
         throw new RangeError(`${name} must be a positive integer`);
@@ -202,6 +227,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
     this.maxDerivationPasses = derivationPasses;
     this.maxHiddenResetPasses = hiddenResetPasses;
+    this.maxCollectionRows = maxCollectionRows;
+    this.maxTotalCollectionRows = maxTotalCollectionRows;
+    this.maxCollectionIndex = maxCollectionIndex;
+    this.maxDerivedCommands = maxDerivedCommands;
     this.defaultPrecision = options.defaultPrecision;
     this.clockFn = options.clock ?? (() => Date.now());
     this.idGeneratorFn = options.idGenerator;
@@ -213,6 +242,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     });
     this.blackboard = options.blackboard ?? new InMemoryBlackboard();
     this.functionRegistry = options.registry ?? FunctionRegistry.createWithBuiltins();
+    this.functionRegistryView = Object.freeze({
+      get: (name: string) => this.functionRegistry.get(name),
+      isFrozen: () => this.functionRegistry.isFrozen(),
+    });
     this.transactionCoordinator = new TransactionCoordinator(
       this.blackboard,
       () => this.generateTransactionId(),
@@ -236,6 +269,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       frameManager: this.frameManager,
       transactionCoordinator: this.transactionCoordinator,
       getWildcardConcretePaths: () => this.wildcardConcretePaths,
+      effectiveDecimalCache: this.effectiveDecimalCache,
+      hasWildcardPrecisionOverride: (normalizedPath) =>
+        this.overriddenWildcardPaths.has(normalizedPath),
       evaluator: this.evaluator,
       getDecimalEvaluator: () => this.decimalEvaluator,
       precisionContext: this.precisionContext,
@@ -261,6 +297,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       frameManager: this.frameManager,
       lifecycleObservers: this.lifecycleObservers,
       defaultPrecision: this.defaultPrecision,
+      maxCollectionRows: this.maxCollectionRows,
+      maxTotalCollectionRows: this.maxTotalCollectionRows,
+      maxCollectionIndex: this.maxCollectionIndex,
       stagePendingValue: (path, node) => this.stagePendingValue(path, node),
       stagePendingDeletion: (path) => this.stagePendingDeletion(path),
       recomputeField: (path) =>
@@ -271,7 +310,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       },
       restoreStateBackup: (backup) => this.restoreStateBackup(backup),
       bumpSchemaRevision: () => {
-        this.schemaRevision += 1;
+        this.bumpSchemaRevision();
+      },
+      markWildcardPrecisionOverride: (normalizedPath) => {
+        this.overriddenWildcardPaths.add(normalizedPath);
       },
     };
     this[ENGINE_INTERNAL_HOST] = {
@@ -303,6 +345,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
+    if (this.compiling) {
+      throw new EavProtocolError(
+        ErrorCode.RegistryFrozen,
+        `Cannot register function "${name}": registry cannot be modified during compile().`,
+      );
+    }
     this.functionRegistry.registerFunction(name, arity, evaluate, options);
   }
 
@@ -340,15 +388,17 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           schemaVersion: this.schemaVersion,
           schemaRevision: this.schemaRevision,
           hasDecimalEvaluator: this.decimalEvaluator !== null,
+          overriddenWildcardPaths: new Set(this.overriddenWildcardPaths),
         }
       : null;
 
+    this.compiling = true;
     try {
       this.compiled = false;
       this.clearState();
       this.schemaVersion = nextSchemaVersion;
       this.schema = cloneSchema(schema);
-      this.schemaRevision += 1;
+      this.bumpSchemaRevision();
 
       for (const [path, field] of Object.entries(this.schema)) {
         compileField(this.compilerRuntime, path, field);
@@ -366,17 +416,18 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         );
       }
 
-      if (!this.functionRegistry.isFrozen()) {
-        this.functionRegistry.freeze();
-      }
       initializePrecision(this.compilerRuntime);
+      this.rowRegistry.reconcileAll(this.schema);
+      this.assertCompiledCollectionLimits();
       initializeComputedValues(this.compilerRuntime);
       this.compiled = true;
-      this.rowRegistry.reconcileAll(this.schema);
       applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
         this.evaluateFieldVisibilityLive(path),
       );
+      if (!this.functionRegistry.isFrozen()) {
+        this.functionRegistry.freeze();
+      }
     } catch (error) {
       this.clearState();
       if (priorState) {
@@ -395,6 +446,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         this.visibilityStore.restoreCommitted(priorState.committedVisibility);
         this.schemaVersion = priorState.schemaVersion;
         this.schemaRevision = priorState.schemaRevision;
+        this.overriddenWildcardPaths = new Set(priorState.overriddenWildcardPaths);
+        this.effectiveDecimalCache.clear();
         if (priorState.hasDecimalEvaluator) {
           this.ensureDecimalEvaluator();
         }
@@ -405,6 +458,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         this.compiled = false;
       }
       throw error;
+    } finally {
+      this.compiling = false;
     }
 
     for (const observer of Array.from(this.lifecycleObservers)) {
@@ -491,6 +546,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const frame = this.frameManager.pushFrame();
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
+    const savedOverriddenWildcardPaths = new Set(this.overriddenWildcardPaths);
+    this.txDerivedCommandCount = 0;
     this.transactionCoordinator.beginPreview();
     this.frameManager.clearPending();
     this.visibilityStore.beginTransaction();
@@ -519,6 +576,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.rollbackFrameSavepoint(frame, true);
       this.rowRegistry.setRowKeySeq(savedRowKeySeq);
       this.schemaRevision = savedSchemaRevision;
+      this.overriddenWildcardPaths = savedOverriddenWildcardPaths;
+      this.effectiveDecimalCache.clear();
+      this.txDerivedCommandCount = 0;
       this.inPreview = false;
     }
   }
@@ -528,6 +588,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const frame = this.frameManager.pushFrame();
 
     if (isOutermost) {
+      this.txDerivedCommandCount = 0;
       this.transactionCoordinator.begin();
       this.frameManager.clearPending();
       this.visibilityStore.beginTransaction();
@@ -559,6 +620,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       }
 
       this.frameManager.clearPending();
+      this.txDerivedCommandCount = 0;
       changeSet.visibilityChanges = this.visibilityStore.computeVisibilityChanges(
         frame.affectedVisibilityPaths,
         new Set(changeSet.deletedPaths),
@@ -598,6 +660,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           this.logger.error?.('Evaluation trace listener error:', traceError);
         }
       }
+      if (frame.importedState) {
+        for (const observer of Array.from(this.lifecycleObservers)) {
+          observer.onAfterImportCommit?.();
+        }
+      }
       if (hasChanges) {
         this.emit(changeSet);
       } else {
@@ -613,6 +680,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.frameManager.popFrame();
       this.rollbackFrameSavepoint(frame, isOutermost);
       if (isOutermost) {
+        this.txDerivedCommandCount = 0;
         this.activeTrace = null;
       }
       throw error;
@@ -620,9 +688,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
-    this.frameManager.rollbackFrame(frame, isOutermost, (op) =>
-      applyStructuralUndoOp(this.compilerRuntime, op),
-    );
+    let hadStructuralUndo = false;
+    this.frameManager.rollbackFrame(frame, isOutermost, (op) => {
+      hadStructuralUndo = true;
+      applyStructuralUndoOp(this.compilerRuntime, op);
+    });
+    if (hadStructuralUndo) {
+      this.effectiveDecimalCache.clear();
+    }
     if (isOutermost) {
       this.visibilityStore.endTransaction();
       if (!this.inPreview) {
@@ -664,7 +737,16 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const derivedCommands: ActionCommand[] = [];
     for (const plugin of this.plugins) {
       const derived = plugin.deriveCommands?.(command, this.readonlyView);
-      for (const next of derived ?? []) derivedCommands.push(next);
+      for (const next of derived ?? []) {
+        this.txDerivedCommandCount += 1;
+        if (this.txDerivedCommandCount > this.maxDerivedCommands) {
+          throw new EavProtocolError(
+            ErrorCode.MaxDerivedCommandsExceeded,
+            `Derived command limit (${this.maxDerivedCommands}) exceeded in transaction`,
+          );
+        }
+        derivedCommands.push(next);
+      }
     }
     if (derivedCommands.length === 0) return;
     if (depth >= this.maxDerivationPasses) {
@@ -728,9 +810,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.decimalEvaluator = null;
     this.compiled = false;
     this.schema = {};
-    this.schemaRevision += 1;
+    this.bumpSchemaRevision();
     this.schemaVersion = undefined;
     this.clearState();
+  }
+
+  private bumpSchemaRevision(): void {
+    this.schemaRevision += 1;
+    this.effectiveDecimalCache.clear();
   }
 
   private clearState(): void {
@@ -739,6 +826,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
     this.compiledFields.clear();
     this.decimalEvaluator = null;
+    this.effectiveDecimalCache.clear();
+    this.overriddenWildcardPaths.clear();
     this.dependencyGraph = new DependencyGraph();
     this.frameManager.clearAll();
     this.wildcardConcretePaths.clear();
@@ -821,7 +910,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       }
     }
     this.schema[command.path] = newField;
-    this.schemaRevision += 1;
+    if (
+      command.path.includes('[') &&
+      ('precision' in command.payload || 'rule' in command.payload)
+    ) {
+      this.overriddenWildcardPaths.add(normalizeWildcardPath(command.path));
+    }
+    this.bumpSchemaRevision();
     recompileField(this.compilerRuntime, command.path, newField);
 
     const cycles = this.dependencyGraph.detectCycles();
@@ -923,13 +1018,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       rowRegistry: this.rowRegistry,
       visibilityStore: this.visibilityStore,
       wildcardConcretePaths: this.wildcardConcretePaths,
+      overriddenWildcardPaths: this.overriddenWildcardPaths,
     });
   }
 
   private restoreStateBackup(backup: EngineStateBackup): void {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
     this.schema = restored.schema;
-    this.schemaRevision += 1;
+    this.overriddenWildcardPaths = restored.overriddenWildcardPaths;
+    this.bumpSchemaRevision();
     this.compiledFields = restored.compiledFields;
     this.dependencyGraph = restored.dependencyGraph;
     this.wildcardConcretePaths = restored.wildcardConcretePaths;
@@ -1019,9 +1116,6 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
 
   importState(state: ExportedEngineState, options?: ImportStateOptions): ChangeSet {
     this.assertNotEmitting('importState');
-    for (const observer of Array.from(this.lifecycleObservers)) {
-      observer.onBeforeImportState?.();
-    }
     return importEngineState(
       this,
       {
@@ -1033,6 +1127,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           ),
         recomputeCollectionDependents: (collectionPath) =>
           this.recomputeCollectionDependents(collectionPath),
+        restoreCollectionRows: (rows) => this.restoreCollectionRows(rows),
+        markStateImported: () => this.frameManager.markImportedState(),
       },
       state,
       options,
@@ -1141,8 +1237,67 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     return `txn-${this.clockFn()}-${Math.random().toString(36).substring(2, 9)}`;
   }
 
-  getBlackboard(): IBlackboard {
+  getBlackboard(): ReadonlyBlackboard {
     return createReadOnlyBlackboardView(this.blackboard, cloneValueNode);
+  }
+
+  getCollectionLimits(): {
+    readonly maxCollectionRows: number;
+    readonly maxTotalCollectionRows: number;
+    readonly maxCollectionIndex: number;
+  } {
+    return {
+      maxCollectionRows: this.maxCollectionRows,
+      maxTotalCollectionRows: this.maxTotalCollectionRows,
+      maxCollectionIndex: this.maxCollectionIndex,
+    };
+  }
+
+  private assertCompiledCollectionLimits(): void {
+    for (const schemaKey of Object.keys(this.schema)) {
+      for (const match of schemaKey.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
+        if (match.index === undefined || match[1] === undefined) continue;
+        const prefix = schemaKey.slice(0, match.index);
+        if (
+          !this.schema[prefix]?.collection &&
+          !this.rowRegistry.getTrackedCollections().has(prefix)
+        ) {
+          continue;
+        }
+        const rawToken = match[1];
+        const parsed = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+        if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > this.maxCollectionIndex) {
+          throw new EavProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Collection "${prefix}" index "${rawToken}" exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+          );
+        }
+      }
+    }
+    let totalRows = 0;
+    for (const [collectionPath, rows] of this.rowRegistry.getTrackedCollections()) {
+      for (const index of rows.values()) {
+        if (!Number.isSafeInteger(index) || index < 0 || index > this.maxCollectionIndex) {
+          throw new EavProtocolError(
+            ErrorCode.CollectionLimitExceeded,
+            `Collection "${collectionPath}" index ${index} exceeds allowed range [0, ${this.maxCollectionIndex}]`,
+          );
+        }
+      }
+      if (rows.size > this.maxCollectionRows) {
+        throw new EavProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Collection "${collectionPath}" exceeds maximum rows (${this.maxCollectionRows})`,
+        );
+      }
+      totalRows += rows.size;
+      if (totalRows > this.maxTotalCollectionRows) {
+        throw new EavProtocolError(
+          ErrorCode.CollectionLimitExceeded,
+          `Engine total collection rows exceed maximum (${this.maxTotalCollectionRows})`,
+        );
+      }
+    }
   }
 
   getSchema(): EavSchema {
@@ -1158,8 +1313,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     return this.schemaVersion;
   }
 
-  getFunctionRegistry(): IFunctionRegistry {
-    return this.functionRegistry;
+  getFunctionRegistry(): IFunctionRegistryView {
+    return this.functionRegistryView;
   }
 
   isCompiled(): boolean {
@@ -1195,7 +1350,9 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   /** Restores exported row identity inside an importState() transaction, preventing phantom rows. */
-  restoreCollectionRows(rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>): void {
+  private restoreCollectionRows(
+    rows?: Readonly<Record<string, readonly CollectionRowEntry[]>>,
+  ): void {
     this.ensureStructuralBackup();
     this.rowRegistry.restoreRows(this.schema, rows);
   }

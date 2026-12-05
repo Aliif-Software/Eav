@@ -1,0 +1,136 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import '@angular/compiler';
+import {
+  CommandOrigin,
+  CommandType,
+  PrecisionMode,
+  type AuthoringSchema,
+  type EngineOptions,
+  type EngineValue,
+} from '@aliifsoftware/eav-core';
+import { describe, expect, it } from 'vitest';
+
+import { EAV_ENGINE_OPTIONS } from '../../src/services/eav-engine.service';
+import { createFormScope } from '../helpers/form-scope';
+
+const CONFORMANCE_KEY_FIELDS = [
+  'subtotal',
+  'discountAmount',
+  'taxableAmount',
+  'taxAmount',
+  'total',
+] as const;
+
+interface ConformanceCase {
+  readonly id: string;
+  readonly invoiceDate: string;
+  readonly items: readonly Readonly<Record<string, EngineValue>>[];
+  readonly inputs: Readonly<Record<string, EngineValue>>;
+  readonly expected: {
+    readonly valid: boolean;
+    readonly ready: boolean;
+    readonly discountRateVisible: boolean;
+    readonly values: Readonly<Record<string, EngineValue>>;
+    readonly evaluationErrorCodes: Readonly<Record<string, string>>;
+    readonly errorsByPath: Readonly<Record<string, readonly string[]>>;
+  };
+}
+
+interface ConformanceFixture {
+  readonly clockMs: number;
+  readonly timeZone: string;
+  readonly idPrefix: string;
+  readonly schema: AuthoringSchema;
+  readonly cases: readonly ConformanceCase[];
+}
+
+function loadFixture(): ConformanceFixture {
+  const raw = readFileSync(
+    resolve(__dirname, '../../../../apps/shared/invoice-conformance.fixture.json'),
+    'utf8',
+  );
+  return JSON.parse(raw) as ConformanceFixture;
+}
+
+function createSequentialIdGenerator(prefix: string): () => string {
+  let seq = 0;
+  return () => {
+    seq += 1;
+    return `${prefix}-${seq}`;
+  };
+}
+
+describe('Cross-runtime invoice conformance (Angular EavEngineService + EavFormService)', () => {
+  it('matches canonical conformance outputs across standard, overflow, and validation failure cases', async () => {
+    const fixture = loadFixture();
+    for (const testCase of fixture.cases) {
+      const engineOptions: EngineOptions = {
+        defaultPrecision: PrecisionMode.Decimal,
+        clock: () => fixture.clockMs,
+        timeZone: fixture.timeZone,
+        idGenerator: createSequentialIdGenerator(fixture.idPrefix),
+      };
+      const scope = createFormScope([{ provide: EAV_ENGINE_OPTIONS, useValue: engineOptions }]);
+      try {
+        scope.formService.createForm(fixture.schema);
+        scope.engineService.batch((dispatch) => {
+          dispatch({
+            type: CommandType.SetValue,
+            path: 'invoiceDate',
+            payload: testCase.invoiceDate,
+            origin: CommandOrigin.User,
+          });
+          for (const item of testCase.items) {
+            dispatch({
+              type: CommandType.AppendItem,
+              path: 'items',
+              payload: { ...item },
+              origin: CommandOrigin.User,
+            });
+          }
+          for (const [path, value] of Object.entries(testCase.inputs)) {
+            dispatch({
+              type: CommandType.SetValue,
+              path,
+              payload: value,
+              origin: CommandOrigin.User,
+            });
+          }
+        });
+
+        const summary = await scope.engineService.getValidationSummary();
+        expect(summary).not.toBeNull();
+        if (!summary) continue;
+
+        const blackboard = scope.engineService.getBlackboard();
+        const values: Record<string, EngineValue> = {};
+        if (blackboard) {
+          const snapshot = blackboard.snapshot();
+          for (const key of CONFORMANCE_KEY_FIELDS) {
+            const node = snapshot[key];
+            if (node?.kind === 'value') {
+              values[key] = node.value;
+            }
+          }
+        }
+        const evaluationErrorCodes: Record<string, string> = {};
+        for (const [path, evalError] of Object.entries(summary.evaluationErrors)) {
+          evaluationErrorCodes[path] = evalError.code;
+        }
+
+        expect({
+          valid: summary.valid,
+          ready: summary.ready,
+          discountRateVisible: scope.engineService.isFieldVisible('discountRate'),
+          values,
+          evaluationErrorCodes,
+          errorsByPath: summary.errorsByPath,
+        }).toEqual(testCase.expected);
+      } finally {
+        scope.destroy();
+      }
+    }
+  });
+});

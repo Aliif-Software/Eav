@@ -1,5 +1,9 @@
 import { EvalPhase } from '../constants';
-import { type DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import {
+  type DependencyGraph,
+  extractDependencies,
+  wildcardPatternToRegex,
+} from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
@@ -52,6 +56,8 @@ export interface EngineEvaluationRuntime {
   readonly frameManager: TransactionFrameManager;
   readonly transactionCoordinator: TransactionCoordinator;
   readonly getWildcardConcretePaths: () => Map<string, Set<string>>;
+  readonly effectiveDecimalCache: Map<string, boolean>;
+  readonly hasWildcardPrecisionOverride: (normalizedWildcardPath: string) => boolean;
   readonly evaluator: Evaluator;
   readonly getDecimalEvaluator: () => Evaluator | null;
   readonly precisionContext: EnginePrecisionState;
@@ -84,6 +90,215 @@ export function readRawNode(rt: EngineEvaluationRuntime, path: string): ValueNod
   return rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
 }
 
+const CONCRETE_INDEX_PATTERN = /\[\d+\]/g;
+const INDEX_SEGMENT_SEPARATOR = /\[(?:\*|\d+)\]\./g;
+const WILDCARD_INDEX_TOKEN = '[*]';
+
+function walkItemSchemaField(
+  collectionField: EavField | undefined,
+  tailSegments: readonly string[],
+): EavField | undefined {
+  let current = collectionField;
+  for (const segment of tailSegments) {
+    const itemSchema: EavSchema | undefined = current?.collection?.itemSchema;
+    if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
+      return undefined;
+    }
+    current = itemSchema[segment];
+  }
+  return current;
+}
+
+function findWildcardTemplateField(
+  schema: EavSchema,
+  path: string,
+  predicate: (templateField: EavField) => boolean,
+): EavField | undefined {
+  if (!path.includes('[')) return undefined;
+  const separatorMatches = Array.from(path.matchAll(INDEX_SEGMENT_SEPARATOR));
+  for (let i = separatorMatches.length - 1; i >= 0; i -= 1) {
+    const match = separatorMatches[i];
+    if (!match || match.index === undefined) continue;
+    const collectionKey = path.slice(0, match.index);
+    if (!collectionKey || collectionKey.includes(WILDCARD_INDEX_TOKEN)) continue;
+    if (!Object.hasOwn(schema, collectionKey)) continue;
+    const tail = path.slice(match.index + match[0].length);
+    const templateField = walkItemSchemaField(
+      schema[collectionKey],
+      tail.split(INDEX_SEGMENT_SEPARATOR),
+    );
+    if (templateField !== undefined && predicate(templateField)) {
+      return templateField;
+    }
+  }
+  return undefined;
+}
+
+export function resolveWildcardTemplateField(
+  schema: EavSchema,
+  path: string,
+): EavField | undefined {
+  return findWildcardTemplateField(schema, path, () => true);
+}
+
+export function normalizeWildcardPath(path: string): string {
+  return path.replace(CONCRETE_INDEX_PATTERN, WILDCARD_INDEX_TOKEN);
+}
+
+export function hasConcreteRowPrecisionOverride(
+  schema: EavSchema,
+  path: string,
+  field: EavField,
+): boolean {
+  return (
+    findWildcardTemplateField(
+      schema,
+      path,
+      (templateField) =>
+        field.precision !== templateField.precision || field.rule !== templateField.rule,
+    ) !== undefined
+  );
+}
+
+function resolveEmptyWildcardDecimal(
+  templateField: EavField | undefined,
+  defaultPrecision: PrecisionMode | undefined,
+): boolean {
+  if (templateField === undefined) return false;
+  if (templateField.precision === PrecisionMode.Standard) return false;
+  return resolveFieldPrecision(templateField, defaultPrecision) === PrecisionMode.Decimal;
+}
+
+function resolveWildcardEffectiveDecimal(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  visiting: Set<string>,
+): { readonly value: boolean; readonly complete: boolean } {
+  const normalizedKey = normalizeWildcardPath(path);
+  const templateField = resolveWildcardTemplateField(rt.getSchema(), path);
+
+  // Per-wildcard O(1) fast path applies only when no concrete row overrides this wildcard column
+  // and the column's precision cannot vary across rows via transitive rule dependencies.
+  if (templateField !== undefined && !rt.hasWildcardPrecisionOverride(normalizedKey)) {
+    if (templateField.precision === PrecisionMode.Standard) {
+      return { value: false, complete: true };
+    }
+    if (resolveFieldPrecision(templateField, rt.defaultPrecision) === PrecisionMode.Decimal) {
+      return { value: true, complete: true };
+    }
+    if (!rt.precisionContext.policy.promotionEnabled || templateField.rule === undefined) {
+      return { value: false, complete: true };
+    }
+  }
+
+  const concretePaths = rt.getWildcardConcretePaths().get(normalizedKey);
+  if (!concretePaths || concretePaths.size === 0) {
+    return {
+      value: resolveEmptyWildcardDecimal(templateField, rt.defaultPrecision),
+      complete: true,
+    };
+  }
+  const matcher = path === normalizedKey ? null : wildcardPatternToRegex(path);
+  let matchedAny = false;
+  let complete = true;
+  for (const concretePath of concretePaths) {
+    if (matcher && !matcher.test(concretePath)) continue;
+    matchedAny = true;
+    const outcome = evaluateEffectiveDecimalPath(rt, concretePath, visiting);
+    if (outcome.value) return { value: true, complete: true };
+    if (!outcome.complete) complete = false;
+  }
+  if (!matchedAny) {
+    return {
+      value: resolveEmptyWildcardDecimal(templateField, rt.defaultPrecision),
+      complete: true,
+    };
+  }
+  return { value: false, complete };
+}
+
+function evaluateEffectiveDecimalPath(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  visiting: Set<string>,
+): { readonly value: boolean; readonly complete: boolean } {
+  const cached = rt.effectiveDecimalCache.get(path);
+  if (cached !== undefined) {
+    return { value: cached, complete: true };
+  }
+  if (visiting.has(path)) {
+    return { value: false, complete: false };
+  }
+  visiting.add(path);
+  try {
+    if (path.includes(WILDCARD_INDEX_TOKEN)) {
+      const outcome = resolveWildcardEffectiveDecimal(rt, path, visiting);
+      if (outcome.complete) {
+        rt.effectiveDecimalCache.set(path, outcome.value);
+      }
+      return outcome;
+    }
+
+    const compiled = rt.getCompiledFields().get(path);
+    if (!compiled) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    if (compiled.field.precision === PrecisionMode.Standard) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    if (resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal) {
+      rt.effectiveDecimalCache.set(path, true);
+      return { value: true, complete: true };
+    }
+    if (!rt.precisionContext.policy.promotionEnabled || !compiled.ruleAST?.ok) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    const rawDeps = compiled.rawRuleDependencies ?? [];
+    if (rawDeps.length === 0) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
+    let complete = true;
+    for (const dep of deps) {
+      const outcome = evaluateEffectiveDecimalPath(rt, dep, visiting);
+      if (outcome.value) {
+        rt.effectiveDecimalCache.set(path, true);
+        return { value: true, complete: true };
+      }
+      if (!outcome.complete) complete = false;
+    }
+    if (complete) {
+      rt.effectiveDecimalCache.set(path, false);
+    }
+    return { value: false, complete };
+  } finally {
+    visiting.delete(path);
+  }
+}
+
+function isEffectiveDecimalPath(rt: EngineEvaluationRuntime, path: string): boolean {
+  const cached = rt.effectiveDecimalCache.get(path);
+  if (cached !== undefined) return cached;
+  return evaluateEffectiveDecimalPath(rt, path, new Set<string>()).value;
+}
+
+function hasDecimalDependency(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  rawDeps: readonly string[],
+): boolean {
+  if (rawDeps.length === 0) return false;
+  const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
+  for (const dep of deps) {
+    if (isEffectiveDecimalPath(rt, dep)) return true;
+  }
+  return false;
+}
+
 function resolveEvaluatorForDependencies(
   rt: EngineEvaluationRuntime,
   path: string,
@@ -95,14 +310,7 @@ function resolveEvaluatorForDependencies(
   if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
     return decimalEvaluator;
   }
-  const compiledFields = rt.getCompiledFields();
-  const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
-  const usesDecimal = deps.some(
-    (dep) =>
-      resolveFieldPrecision(compiledFields.get(dep)?.field, rt.defaultPrecision) ===
-      PrecisionMode.Decimal,
-  );
-  return usesDecimal ? decimalEvaluator : rt.evaluator;
+  return hasDecimalDependency(rt, path, rawDeps) ? decimalEvaluator : rt.evaluator;
 }
 
 export function createVisibilityEvaluatorResolver(
@@ -255,11 +463,12 @@ export function recomputeField(
   rt.precisionContext.ownerPath = path;
   let result: EvalResult<EngineValue>;
   try {
-    const decimalEvaluator =
-      resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal
-        ? rt.getDecimalEvaluator()
-        : null;
-    result = (decimalEvaluator ?? rt.evaluator).evaluate(compiled.ruleAST.node, context);
+    const decimalEvaluator = rt.getDecimalEvaluator();
+    const selectedEvaluator =
+      decimalEvaluator !== null && isEffectiveDecimalPath(rt, path)
+        ? decimalEvaluator
+        : rt.evaluator;
+    result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
   } finally {
     rt.precisionContext.ownerPath = previousOwner;
   }

@@ -16,5 +16,5 @@
       "@aliifsoftware/eav-react": ["../../../packages/react/src/index.ts"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "tests"]
 }

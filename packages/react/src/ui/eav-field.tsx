@@ -1,6 +1,7 @@
 import { ValidationRuleName } from '@aliifsoftware/eav-core';
 import { useId, useState, type ComponentType } from 'react';
 
+import { useEavEngineSubscription, type UseEavEngineResult } from '../use-eav-engine';
 import { useEavField } from '../use-eav-field';
 import { EavCheckboxField } from './eav-checkbox-field';
 import { EavComputedField } from './eav-computed-field';
@@ -22,7 +23,20 @@ interface EavCustomFieldBridgeProps extends Omit<EavCustomFieldRendererProps, 'e
   CustomRenderer: ComponentType<EavCustomFieldRendererProps>;
 }
 
-/** Isolates volatile EavFormContext reads to custom renderers inside <EavForm>. */
+interface EavSubscribedCustomFieldProps extends EavCustomFieldBridgeProps {
+  readonly lifecycle: UseEavEngineResult;
+}
+
+function EavSubscribedCustomField({
+  CustomRenderer,
+  lifecycle,
+  ...props
+}: EavSubscribedCustomFieldProps) {
+  const subscribedEngine = useEavEngineSubscription(lifecycle);
+  return <CustomRenderer {...props} engine={subscribedEngine} />;
+}
+
+/** Isolates whole-engine subscription strictly to custom renderers inside <EavForm>. */
 function EavCustomFieldBridge({ CustomRenderer, ...props }: EavCustomFieldBridgeProps) {
   const formCtx = useEavFormContext();
   if (!formCtx) {
@@ -30,7 +44,13 @@ function EavCustomFieldBridge({ CustomRenderer, ...props }: EavCustomFieldBridge
       `EavField custom renderer at "${props.path}" requires either an engine prop or an enclosing <EavForm>.`,
     );
   }
-  return <CustomRenderer {...props} engine={formCtx.engine} />;
+  return (
+    <EavSubscribedCustomField
+      {...props}
+      CustomRenderer={CustomRenderer}
+      lifecycle={formCtx.engine}
+    />
+  );
 }
 
 function normalizeUiOptions(
@@ -39,7 +59,7 @@ function normalizeUiOptions(
   if (!options) return undefined;
   return options.map((option) => ({
     label: option.label,
-    value: typeof option.value === 'boolean' ? String(option.value) : option.value,
+    value: option.value,
   }));
 }
 

@@ -57,6 +57,53 @@ export function neededCollectionMaxIndex(state: ExportedEngineState): Map<string
   return needed;
 }
 
+function collectBracketedIndices(path: string): Array<{
+  readonly collectionPath: string;
+  readonly rawToken: string;
+}> {
+  const segments: Array<{ readonly collectionPath: string; readonly rawToken: string }> = [];
+  for (const match of path.matchAll(/\[([^[\]]*)\](?=\.)/g)) {
+    if (match.index === undefined || match[1] === undefined) continue;
+    const collectionPath = path.slice(0, match.index);
+    if (collectionPath.length > 0) {
+      segments.push({ collectionPath, rawToken: match[1] });
+    }
+  }
+  return segments;
+}
+
+export function collectAllPresentCollectionIndices(
+  state: ExportedEngineState,
+): Map<string, Set<number>> {
+  const present = new Map<string, Set<number>>();
+  const allPaths = [...Object.keys(state.values), ...Object.keys(state.errors)];
+  for (const path of allPaths) {
+    for (const { collectionPath, rawToken } of collectBracketedIndices(path)) {
+      const index = /^(?:0|[1-9]\d*)$/.test(rawToken) ? Number(rawToken) : Number.NaN;
+      let bucket = present.get(collectionPath);
+      if (!bucket) {
+        bucket = new Set();
+        present.set(collectionPath, bucket);
+      }
+      bucket.add(index);
+    }
+  }
+  if (state.rowKeys) {
+    for (const [collectionPath, entries] of Object.entries(state.rowKeys)) {
+      if (entries.length === 0) continue;
+      let bucket = present.get(collectionPath);
+      if (!bucket) {
+        bucket = new Set();
+        present.set(collectionPath, bucket);
+      }
+      for (const entry of entries) {
+        bucket.add(entry.index);
+      }
+    }
+  }
+  return present;
+}
+
 /** Collect the set of present indices per collection path from an exported state. */
 export function presentCollectionIndices(state: ExportedEngineState): Map<string, Set<number>> {
   const present = new Map<string, Set<number>>();

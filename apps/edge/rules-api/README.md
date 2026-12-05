@@ -9,6 +9,7 @@ It executes the shared invoice schema in `apps/shared/invoice-schema.ts`, the sa
 - `GET /health`: returns `{ "status": "ok" }`.
 - `POST /evaluate`: evaluates invoice inputs and line items in a single transaction batch and returns `{ values, errors, changeSet, state }`.
 - `POST /explain`: evaluates the same request with tracing enabled and returns `{ explanation, trace }` for the requested field `path`.
+- Unexpected runtime errors return a sanitized JSON `500` response with `ApiErrorCode.InternalError` (`INTERNAL_ERROR`).
 
 ## Example Request
 

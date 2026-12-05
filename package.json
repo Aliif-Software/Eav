@@ -2,6 +2,9 @@
   "name": "eav-monorepo",
   "private": true,
   "packageManager": "pnpm@11.0.9",
+  "engines": {
+    "node": "^24.15.0 || ^26.0.0"
+  },
   "scripts": {
     "demo:angular": "pnpm --filter @aliifsoftware/angular-invoice-demo run start",
     "demo:react": "pnpm --filter @aliifsoftware/react-invoice-demo run start",
@@ -11,13 +14,14 @@
     "benchmark:report": "pnpm --filter @aliifsoftware/eav-core run build && node --expose-gc packages/core/benchmarks/run-benchmarks.mjs",
     "build": "pnpm -r run build",
     "verify:pack": "node scripts/verify-pack.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
     "docs:generate": "node scripts/generate-llms.mjs",
     "docs:check": "node scripts/generate-llms.mjs --check",
     "lint": "pnpm -r run lint",
     "lint:fix": "pnpm -r run lint:fix",
     "format": "pnpm -r run format",
     "format:check": "pnpm -r run format:check",
-    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build && pnpm run verify:pack && pnpm run docs:check"
+    "check": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run benchmark && pnpm run build && pnpm run verify:pack && pnpm run docs:check && pnpm run verify:release"
   },
   "devDependencies": {
     "@angular/cli": "^22.3.0",

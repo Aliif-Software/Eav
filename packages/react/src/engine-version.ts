@@ -32,6 +32,19 @@ const engineStoreSnapshots = new WeakMap<EavEngine, EngineStoreSnapshot>();
 const engineNotifiers = new WeakMap<EavEngine, Set<() => void>>();
 const engineValidations = new WeakMap<EavEngine, EavValidation>();
 const bareFieldSlices = new WeakMap<EavEngine, Map<string, FieldSlice>>();
+interface FieldSubscriptionHub {
+  readonly byPath: Map<string, Set<() => void>>;
+  totalListeners: number;
+  prevValidations: Map<string, ValidationResult>;
+  readonly unsubState: () => void;
+  readonly unsubValidation: (() => void) | undefined;
+  readonly unsubCompile: () => void;
+}
+
+const fieldSubscriptionHubs = new WeakMap<
+  EavEngine,
+  Map<EavValidation | null, FieldSubscriptionHub>
+>();
 const collectionRowSnapshots = new WeakMap<
   EavEngine,
   Map<
@@ -57,7 +70,7 @@ function bareValuesEqual(left: EngineValue | undefined, right: EngineValue | und
 
 function cloneBareValue(value: EngineValue): EngineValue {
   if (!Array.isArray(value)) return value;
-  return value.map((item) => cloneBareValue(item));
+  return Object.freeze(value.map((item) => cloneBareValue(item))) as EngineValue;
 }
 
 export function getEngineFieldSlice(
@@ -107,7 +120,7 @@ export function hasChangeSetEntries(changeSet: ChangeSet | null): boolean {
 /** Bump an engine's version, ignoring duplicate emissions of the same ChangeSet. */
 export function bumpEngineVersion(engine: EavEngine, changeSet?: ChangeSet): void {
   if (changeSet) {
-    if (lastEngineChangeSets.get(engine) === changeSet) return;
+    if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
     lastEngineChangeSets.set(engine, changeSet);
   }
   const previous = engineVersions.get(engine) ?? (engine.isCompiled() ? 1 : 0);
@@ -140,24 +153,158 @@ export function subscribeEngine(engine: EavEngine, onStoreChange: () => void): (
   });
 }
 
-/** Subscribes to state changes, validation updates (including async), and schema compiles. */
+function validationResultsEqual(
+  left: ValidationResult | undefined,
+  right: ValidationResult,
+): boolean {
+  if (left === right) return true;
+  if (
+    !left ||
+    left.valid !== right.valid ||
+    left.errors.length !== right.errors.length ||
+    left.warnings.length !== right.warnings.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < left.errors.length; i += 1) {
+    const a = left.errors[i];
+    const b = right.errors[i];
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+  }
+  for (let i = 0; i < left.warnings.length; i += 1) {
+    const a = left.warnings[i];
+    const b = right.warnings[i];
+    if (!a || !b || a.message !== b.message || a.rule !== b.rule) return false;
+  }
+  return true;
+}
+
+function indexValidationResults(
+  results: readonly ValidationResult[],
+): Map<string, ValidationResult> {
+  const map = new Map<string, ValidationResult>();
+  for (const result of results) {
+    map.set(result.path, result);
+  }
+  return map;
+}
+
+function notifyPathListeners(hub: FieldSubscriptionHub, path: string): void {
+  const listeners = hub.byPath.get(path);
+  if (!listeners || listeners.size === 0) return;
+  for (const listener of Array.from(listeners)) {
+    listener();
+  }
+}
+
+function getOrCreateFieldHub(
+  engine: EavEngine,
+  activeValidation: EavValidation | undefined,
+): FieldSubscriptionHub {
+  let byValidation = fieldSubscriptionHubs.get(engine);
+  if (!byValidation) {
+    byValidation = new Map();
+    fieldSubscriptionHubs.set(engine, byValidation);
+  }
+  const key = activeValidation ?? null;
+  const existing = byValidation.get(key);
+  if (existing) return existing;
+
+  const byPath = new Map<string, Set<() => void>>();
+  const initialValidations = activeValidation
+    ? indexValidationResults(activeValidation.getValidationResults())
+    : new Map<string, ValidationResult>();
+
+  const hub: FieldSubscriptionHub = {
+    byPath,
+    totalListeners: 0,
+    prevValidations: initialValidations,
+    unsubState: engine.subscribe((changeSet) => {
+      bumpEngineVersion(engine, changeSet);
+      const dirtyPaths = new Set<string>();
+      for (const path of Object.keys(changeSet.changes)) dirtyPaths.add(path);
+      for (const path of changeSet.deletedPaths) dirtyPaths.add(path);
+      for (const path of Object.keys(changeSet.errors)) dirtyPaths.add(path);
+      for (const path of Object.keys(changeSet.visibilityChanges)) dirtyPaths.add(path);
+      for (const path of dirtyPaths) {
+        notifyPathListeners(hub, path);
+      }
+    }),
+    unsubValidation: activeValidation?.subscribeToValidations((results) => {
+      const nextValidations = new Map<string, ValidationResult>();
+      const dirtyPaths = new Set<string>();
+      for (const result of results) {
+        nextValidations.set(result.path, result);
+        if (!validationResultsEqual(hub.prevValidations.get(result.path), result)) {
+          dirtyPaths.add(result.path);
+        }
+      }
+      for (const prevPath of hub.prevValidations.keys()) {
+        if (!nextValidations.has(prevPath)) {
+          dirtyPaths.add(prevPath);
+        }
+      }
+      hub.prevValidations = nextValidations;
+      for (const path of dirtyPaths) {
+        notifyPathListeners(hub, path);
+      }
+    }),
+    unsubCompile: engine.subscribeToCompiles(() => {
+      const nextValidations = activeValidation
+        ? indexValidationResults(activeValidation.getValidationResults())
+        : new Map<string, ValidationResult>();
+      hub.prevValidations = nextValidations;
+      for (const path of Array.from(hub.byPath.keys())) {
+        notifyPathListeners(hub, path);
+      }
+    }),
+  };
+
+  byValidation.set(key, hub);
+  return hub;
+}
+
+/**
+ * Subscribes a single field path via a shared per-engine hub so unrelated field edits notify only
+ * dirty paths in O(|changed|) instead of fanning out across all mounted fields.
+ */
 export function subscribeEngineField(
   engine: EavEngine,
+  path: string,
   onStoreChange: () => void,
   validation?: EavValidation,
 ): () => void {
-  const unsubState = subscribeEngine(engine, onStoreChange);
   const activeValidation = validation ?? engineValidations.get(engine);
-  const unsubValidation = activeValidation?.subscribeToValidations(() => {
-    onStoreChange();
-  });
-  const unsubCompile = engine.subscribeToCompiles(() => {
-    onStoreChange();
-  });
+  const hub = getOrCreateFieldHub(engine, activeValidation);
+  let listeners = hub.byPath.get(path);
+  if (!listeners) {
+    listeners = new Set();
+    hub.byPath.set(path, listeners);
+  }
+  listeners.add(onStoreChange);
+  hub.totalListeners += 1;
+
+  let disposed = false;
   return () => {
-    unsubState();
-    unsubValidation?.();
-    unsubCompile();
+    if (disposed) return;
+    disposed = true;
+    const pathListeners = hub.byPath.get(path);
+    if (pathListeners?.delete(onStoreChange)) {
+      hub.totalListeners -= 1;
+      if (pathListeners.size === 0) {
+        hub.byPath.delete(path);
+      }
+    }
+    if (hub.totalListeners === 0) {
+      hub.unsubState();
+      hub.unsubValidation?.();
+      hub.unsubCompile();
+      const byValidation = fieldSubscriptionHubs.get(engine);
+      byValidation?.delete(activeValidation ?? null);
+      if (byValidation && byValidation.size === 0) {
+        fieldSubscriptionHubs.delete(engine);
+      }
+    }
   };
 }
 
@@ -193,9 +340,9 @@ export function publishEngineStoreSnapshot(
   if (changeSet === null) {
     lastEngineChangeSets.delete(engine);
   }
-  if (changeSet && lastEngineChangeSets.get(engine) === changeSet) {
+  if (changeSet) {
     const existing = engineStoreSnapshots.get(engine);
-    if (existing) return existing;
+    if (existing && existing.changeSet === changeSet) return existing;
   }
   bumpEngineVersion(engine, changeSet ?? undefined);
   const activeValidation = validation ?? engineValidations.get(engine);
@@ -230,7 +377,7 @@ export function publishIfUnpublishedChange(
   validation?: EavValidation,
 ): void {
   if (!hasChangeSetEntries(changeSet)) return;
-  if (lastEngineChangeSets.get(engine) === changeSet) return;
+  if (engineStoreSnapshots.get(engine)?.changeSet === changeSet) return;
   publishEngineStoreSnapshot(engine, changeSet, validation);
   notifyEngineListeners(engine);
 }

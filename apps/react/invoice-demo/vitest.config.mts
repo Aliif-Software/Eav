@@ -1,0 +1,25 @@
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    dir: 'tests',
+    environment: 'jsdom',
+  },
+  resolve: {
+    alias: [
+      {
+        find: '@aliifsoftware/eav-core/package.json',
+        replacement: fileURLToPath(new URL('../../../packages/core/package.json', import.meta.url)),
+      },
+      {
+        find: /^@aliifsoftware\/eav-core$/,
+        replacement: fileURLToPath(new URL('../../../packages/core/src/index.ts', import.meta.url)),
+      },
+      {
+        find: /^@aliifsoftware\/eav-react$/,
+        replacement: fileURLToPath(new URL('../../../packages/react/src/index.ts', import.meta.url)),
+      },
+    ],
+  },
+});

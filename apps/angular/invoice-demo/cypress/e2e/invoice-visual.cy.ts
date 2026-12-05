@@ -121,7 +121,9 @@ describe('Invoice Demo: Visual', () => {
       cy.contains('Customer name is required').should('be.visible');
 
       // Customer header fields keep consistent total height when errors appear
-      cy.get('section eav-field').then(($fields) => {
+      cy.contains('section', 'Customer')
+        .find('eav-field')
+        .then(($fields) => {
         const heights = $fields.map((_, el) => el.getBoundingClientRect().height).get();
         const firstHeight = heights[0];
         heights.forEach((h) => {
@@ -158,7 +160,7 @@ describe('Invoice Demo: Visual', () => {
       cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
 
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
     });
 
     it('clears validation error when deleting the invalid item', () => {
@@ -168,21 +170,35 @@ describe('Invoice Demo: Visual', () => {
       cy.get('eav-collection tbody tr').eq(1).find('[data-eav-field$=".description"]').type('Support').blur();
       cy.get('eav-collection tbody tr').first().find('[data-eav-field$=".description"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Description is required').should('be.visible');
 
       // Delete the invalid item: error should disappear automatically.
       cy.get('tbody tr').first().find('[data-eav-action="remove-item"]').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Description is required').should('not.exist');
     });
 
     it('clears validation error automatically when fixing fields', () => {
       cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
 
       // Fix the field: error should disappear without clicking Finalize again.
       cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
+    });
+
+    it('advances the summary error banner to the next remaining validation error', () => {
+      cy.get('[data-eav-field="customerName"]').clear().blur();
+      cy.get('[data-eav-field="customerEmail"]').clear().blur();
+      cy.contains('button', 'Finalize Invoice').click();
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
+
+      cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Email is required').should('be.visible');
+
+      cy.get('[data-eav-field="customerEmail"]').type('billing@acme.com').blur();
+      cy.get('eav-invoice-summary-panel').contains('Email is required').should('not.exist');
     });
   });
 

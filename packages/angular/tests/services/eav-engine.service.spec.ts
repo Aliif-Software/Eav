@@ -106,7 +106,7 @@ describe('EavEngineService', () => {
   it('should stream state$, changes$, and validations$ reactively', () => {
     const states: Array<Record<string, unknown>> = [];
     const changes: ChangeSet[] = [];
-    const validations: ValidationResult[][] = [];
+    const validations: Array<readonly ValidationResult[]> = [];
 
     const sub1 = service.state$.subscribe((s) => states.push(s));
     const sub2 = service.changes$.subscribe((c) => changes.push(c));
@@ -728,5 +728,55 @@ describe('EavEngineService', () => {
     } finally {
       serviceInjector.destroy();
     }
+  });
+
+  it('should deeply freeze cached schema and UI schema without freezing caller input', () => {
+    expect(Object.isFrozen(service.getCachedSchema())).toBe(true);
+    expect(Object.isFrozen(service.getState())).toBe(true);
+
+    const options = [{ label: 'Standard', value: 'std' }];
+    const callerSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        tier: {
+          type: 'select',
+          value: 'std',
+          ui: { label: 'Tier', options },
+        },
+        tags: {
+          type: 'text',
+          value: ['a'],
+          ui: { label: 'Tags' },
+        },
+      },
+    };
+
+    service.compile(callerSchema);
+
+    const cachedSchema = service.getCachedSchema();
+    const uiSchema = service.getUiSchema();
+    const tierUi = service.resolveUiField('tier');
+
+    expect(Object.isFrozen(cachedSchema)).toBe(true);
+    expect(Object.isFrozen(cachedSchema['tags'])).toBe(true);
+    expect(Object.isFrozen(cachedSchema['tags']?.value)).toBe(true);
+    expect(Object.isFrozen(uiSchema)).toBe(true);
+    expect(Object.isFrozen(uiSchema?.fields)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui?.options)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui?.options?.[0])).toBe(true);
+
+    expect(Object.isFrozen(callerSchema)).toBe(false);
+    expect(Object.isFrozen(options)).toBe(false);
+    expect(Object.isFrozen(options[0])).toBe(false);
+
+    expect(service.resolveUiField('toString')).toBeUndefined();
+    expect(service.resolveUiField('__proto__')).toBeUndefined();
+
+    const compiledState = service.getState();
+    expect(Object.isFrozen(compiledState)).toBe(true);
+    const tagsNode = compiledState['tags'] as { kind?: string; value?: unknown } | undefined;
+    expect(Object.isFrozen(tagsNode)).toBe(true);
+    expect(Object.isFrozen(tagsNode?.value)).toBe(true);
   });
 });

@@ -25,7 +25,7 @@ class EavEngine implements IEavEngine, IExecutionEngine {
   registerPlugin(plugin: EavPlugin): void
   destroy(): void
 
-  getBlackboard(): IBlackboard
+  getBlackboard(): ReadonlyBlackboard
   getSchema(): EavSchema
   getSchemaRevision(): number
   getSchemaVersion(): string | undefined
@@ -58,6 +58,10 @@ interface EngineOptions {
   readonly maxReentrantQueueDepth?: number;
   readonly maxDerivationPasses?: number;
   readonly maxHiddenResetPasses?: number;
+  readonly maxCollectionRows?: number;
+  readonly maxTotalCollectionRows?: number;
+  readonly maxCollectionIndex?: number;
+  readonly maxDerivedCommands?: number;
   readonly defaultPrecision?: PrecisionMode;
   readonly clock?: () => number;
   readonly timeZone?: string;
@@ -73,7 +77,7 @@ interface FunctionRegistrationOptions {
 
 Custom functions must be registered before calling `compile()`. `FunctionArity` is a discriminated union with `exact`, `range`, and `variadic` variants. Use the exported `ArityKind`, `FunctionMode`, `FunctionName`, `TimeZone`, `DateConstant`, `EvalPhase`, and `SchemaLintCode` constants instead of raw strings.
 
-- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
+- `EngineOptions.defaultPrecision` sets the engine-wide default `PrecisionMode` (`PrecisionMode.Standard` or `PrecisionMode.Decimal`) for fields without an explicit `field.precision` (for example `PrecisionMode.Decimal` for financial schemas). Individual fields can still override with explicit `field.precision`. Unannotated rule fields (`field.precision === undefined`) automatically promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal`, while honoring explicit `PrecisionMode.Standard` opt-outs. Wildcard promotion scans all matching concrete rows for unannotated rule or overridden columns (independent of declaration order) and falls back to the nearest concrete collection's `itemSchema` before the normalized root template when no concrete rows match. `EavEngine.getSchemaRevision()` returns a counter incremented on every schema entry change (used by adapters for zero-clone schema caching), and `EavEngine.exportCollectionRows()` returns current transactional row key mappings without cloning blackboard values.
 - `EngineOptions.clock` defaults to `() => Date.now()`. `EngineOptions.timeZone` defaults to `TimeZone.Utc` (`UTC`) and is validated as an IANA time zone at construction (invalid zones throw `EavProtocolError` with `ErrorCode.InvalidTimeZone`). `EngineOptions.idGenerator` overrides transaction ID generation. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `FunctionRegistrationOptions.pure` (and `FunctionDefinition.pure` / `EavFunctionRegistration.pure`) defaults to `true`. Built-in `TODAY` is marked `pure: false`. `pure` is an author-declared static-analysis contract indicating whether a function depends on hidden external or contextual state; the engine trusts the declaration and does not alter runtime scheduling, dependency tracking, or caching based on `pure`.
 - `EngineOptions.onTrace` is an opt-in per-transaction profiling callback. `durationMs` uses wall-clock `performance.now()` (not `EngineOptions.clock`), and `onTrace` never mutates state or affects `ChangeSet` equality. When omitted, tracing performs zero allocations and zero timing calls.
@@ -94,16 +98,16 @@ class EavValidation {
   hasValidator(name: string): boolean
   validateField(path: string): ValidationResult
   validateFieldValue(path: string, value: EngineValue): ValidationResult
-  validateAll(): ValidationResult[]
-  validatePaths(paths: readonly string[]): ValidationResult[]
-  validateSubtree(prefix: string): ValidationResult[]
+  validateAll(): readonly ValidationResult[]
+  validatePaths(paths: readonly string[]): readonly ValidationResult[]
+  validateSubtree(prefix: string): readonly ValidationResult[]
   setAsyncValidationSource(source: AsyncValidationSource | null): void
   clearAsyncValidationSource(source: AsyncValidationSource): void
-  getValidationResults(): ValidationResult[]
+  getValidationResults(): readonly ValidationResult[]
   getValidationSummary(): Promise<ValidationSummary>
   getValidationState(path: string): ValidationResult | undefined
   getFieldSlice(path: string): FieldSlice
-  subscribeToValidations(listener: (results: ValidationResult[]) => void): () => void
+  subscribeToValidations(listener: (results: readonly ValidationResult[]) => void): () => void
   notifyValidationListeners(): void
   destroy(): void
 }
@@ -119,7 +123,7 @@ Validation rule forms:
 | Custom named validator | Registered via `registerValidator('iban', (value, ctx) => boolean)` where `ctx` is `{ path, engine }` |
 | Expression | Any valid EAV expression where `value` aliases the field under validation (e.g. `value > 0`) |
 
-`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
+`validateField()` and `validateAll()` skip hidden paths. Synchronous validation outcomes are cached per field and deeply frozen along with all returned `ValidationResult`, `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots so callers cannot mutate cached readiness state. Cached entries are invalidated incrementally on dependency, visibility, and wildcard edits, while validation rules referencing `pure: false` functions (such as `TODAY()`) bypass the synchronous cache so direct `validateField()` and `validateAll()` calls always read current runtime state. Named custom JS validators registered with `registerValidator()` re-evaluate when their owning field or its visibility dependencies change, whereas cross-field rules should be written as expression rules so dependencies are tracked automatically. `getValidationResults()` merges synchronous results with resolved async results and returns the same list used by React `validations`. `getValidationSummary()` awaits in-flight async validators and returns `{ valid, ready, results, errorsByPath, evaluationErrors }`, where `evaluationErrors` contains active visible blackboard error nodes and `ready` is `engine.isCompiled() && valid && Object.keys(evaluationErrors).length === 0`. An `AsyncValidationSource` implements `waitForPending()` and `getResolvedResults()`.
 
 ### `SchemaTransform` & `AuthoringSchema`
 
@@ -139,7 +143,7 @@ Nested object fields inside a collection item schema are flattened into dotted p
 
 ### `AsyncValidationService`
 
-Constructed with `new AsyncValidationService(validation, options?)`, managing debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits, hidden transitions, compile, and destroy. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
+Constructed with `new AsyncValidationService(validation, options?)` (`{ debounceMs?: number; timeoutMs?: number }`), managing debounced asynchronous field validators with automatic `AbortController` cancellation on superseding edits, hidden transitions, compile, and destroy, plus a service-level execution timeout (`timeoutMs`, defaulting to `EngineLimit.AsyncValidationTimeoutMs` = `5000`, or `0` to disable; excluding `debounceMs`). Timed-out requests run through a single finalization path that aborts `AbortController`, records an `'Async validation timed out'` failure result once so `validateAsync()` and `getValidationSummary()` settle cleanly, and discards any late completion or throw. The latest resolved result for each path is retained until that path is edited again, so submit gating still sees async failures.
 
 ### `lintSchema(schema, options?)`
 
@@ -334,7 +338,9 @@ interface EavPlugin {
 }
 ```
 
-`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after 10 passes. `afterTransaction` is read-only and skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64); exceeding the bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
+`deriveCommands` is the only mutation channel for a plugin. It runs inside the transaction and stops with `MAX_DERIVATION_PASSES_EXCEEDED` after `maxDerivationPasses` passes (default 10) or `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` once cumulative derived commands in the transaction or `preview()` exceed `maxDerivedCommands` (default 256). `afterTransaction` is read-only and skipped on no-op commits. Re-entrant `dispatch()` during `emit()` queues in bounded FIFO order (up to `maxReentrantQueueDepth`, default 64); exceeding the bound or calling `batch()`, `execute()`, `compile()`, `importState()`, `removeItemByKey()`, `undo()`, or `redo()` during `emit()` throws `EavProtocolError` with `REENTRANT_TRANSACTION`.
+
+Collections enforce `maxCollectionRows` (default `EngineLimit.MaxCollectionRows` = `100_000`), `maxTotalCollectionRows` (default `EngineLimit.MaxTotalCollectionRows` = `100_000`), and `maxCollectionIndex` (default `EngineLimit.MaxCollectionIndex` = `1_000_000`) across `compile()`, `AppendItem`, and `importState()`, rejecting overflows with `ErrorCode.CollectionLimitExceeded`. These defaults are compatibility ceilings; untrusted or public-facing endpoints must configure tighter bounds via `EngineOptions`.
 
 ---
 
@@ -346,7 +352,7 @@ interface EavPlugin {
 | `MIN` / `MAX` | Variadic (1+) | Minimum or maximum numeric value across arguments or collection wildcards. `null` operands are skipped and an all-null set returns `null` |
 | `ROUND` | 2 | Round a number to an integer digit count between `-15` and `15`, with halves away from zero |
 | `SUM` / `COUNT` / `AVG` | Variadic (1+) | Sum, count, or average across arguments or collection wildcards. `null` operands are skipped |
-| `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)` |
+| `IF` | 3 | Lazy conditional branch `IF(condition, whenTrue, whenFalse)`. Both `IF` and ternary `cond ? a : b` require a boolean condition (`EVAL_TYPE_MISMATCH` otherwise) |
 | `COALESCE` / `IS_NULL` | Variadic / 1 | Lazy first non-null value, and null check |
 | `SUM_IF` / `COUNT_IF` / `ANY` / `ALL` | 2 or 3 | Lazy filtered aggregates that bind `$item` from an array |
 | `TEXT` / `UPPER` / `LOWER` | 1 | Converts a finite `number`, `boolean`, or `string` to `string` (`TEXT`, rejecting `null` and arrays with `EVAL_TYPE_MISMATCH`), and uppercases or lowercases a `string` |
@@ -381,7 +387,7 @@ type EavPathSource = string | Signal<string> | (() => string);
 
 class EavEngineService {
   readonly state: WritableSignal<Record<string, unknown>>;
-  readonly validations: WritableSignal<ValidationResult[]>;
+  readonly validations: WritableSignal<readonly ValidationResult[]>;
   readonly version: WritableSignal<number>;
 
   registerFunction(
@@ -392,15 +398,15 @@ class EavEngineService {
   ): void;
   registerValidator(name: string, validate: CustomValidatorFn): void;
   registerPlugin(plugin: EavPlugin): void;
-  getUiSchema(): AuthoringSchema | undefined;
+  getUiSchema(): Readonly<AuthoringSchema> | undefined;
   getCachedSchema(): Readonly<EavSchema>;
-  resolveUiField(path: string): AuthoringField | undefined;
+  resolveUiField(path: string): Readonly<AuthoringField> | undefined;
   selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
   selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
   selectString(path: EavPathSource, fallback?: string): Signal<string>;
   selectBoolean(path: EavPathSource, fallback?: boolean): Signal<boolean>;
   selectFieldSlice(path: EavPathSource): Signal<FieldSlice>;
-  getValidationResults(): ValidationResult[];
+  getValidationResults(): readonly ValidationResult[];
   getValidationSummary(): Promise<ValidationSummary> | null;
   getEngine(): EavEngine | null;
   getValidation(): EavValidation | null;
@@ -474,7 +480,8 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`, or 
 
 ### Components & Directives
 
-- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`
+- `@aliifsoftware/eav-angular/styles.css`: Optional shared stylesheet defining `.eav-*` classes backed by `--eav-*` tokens (kept out of the JS bundle so `runtime.mjs` carries no duplicated component CSS)
 - `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
 - `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
 - `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts
@@ -551,3 +558,5 @@ Public core throws use `EavProtocolError` carrying a canonical `ErrorCode` from 
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option |
 | `EAV_INVALID_COMMAND` | Command has an unknown type, missing or blank path, invalid origin, or malformed payload |
 | `EAV_READONLY_COMPUTED_FIELD` | Direct `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeted a rule-bearing computed field |
+| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection rows exceeded `maxCollectionRows` or `maxTotalCollectionRows`, or a concrete index exceeded `[0, maxCollectionIndex]` |
+| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceeded `maxDerivedCommands` in one transaction or `preview()` |

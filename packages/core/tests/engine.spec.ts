@@ -16,6 +16,7 @@ import {
   type EngineLogger,
   FunctionName,
   HiddenValueBehavior,
+  type IBlackboard,
   PrecisionMode,
   SetValueCommand,
   DeleteCommand,
@@ -75,6 +76,84 @@ describe('EavEngine', () => {
       engine.compile(schema);
 
       expect(engine.getFunctionRegistry().isFrozen()).toBe(true);
+    });
+
+    it('should return a frozen read-only function registry view even before compile', () => {
+      const view = engine.getFunctionRegistry();
+      expect(Object.isFrozen(view)).toBe(true);
+      expect(view.isFrozen()).toBe(false);
+      const absDef = view.get(FunctionName.Abs);
+      expect(absDef).toBeDefined();
+      expect(Object.isFrozen(absDef)).toBe(true);
+      expect(Object.isFrozen(absDef?.arity)).toBe(true);
+      expect('register' in view).toBe(false);
+      expect('registerFunction' in view).toBe(false);
+      expect('freeze' in view).toBe(false);
+      expect(engine.getFunctionRegistry()).toBe(view);
+
+      engine.compile({ Price: { value: 100 } });
+      expect(view.isFrozen()).toBe(true);
+    });
+
+    it('should leave function registry unfrozen when initial compile fails collection limits', () => {
+      const bounded = new EavEngine({ maxCollectionRows: 1 });
+      try {
+        let caught: unknown;
+        try {
+          bounded.compile({
+            items: { collection: { itemSchema: { qty: { value: 1 } } } },
+            'items[0].qty': { value: 1 },
+            'items[1].qty': { value: 2 },
+          });
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toMatchObject({ code: ErrorCode.CollectionLimitExceeded });
+
+        expect(bounded.isCompiled()).toBe(false);
+        expect(bounded.getFunctionRegistry().isFrozen()).toBe(false);
+
+        bounded.registerFunction(
+          'ADD_TEN',
+          { kind: ArityKind.Exact, count: 1 },
+          ([value]) => Number(value) + 10,
+        );
+        bounded.compile({
+          base: { value: 5 },
+          out: { rule: 'ADD_TEN(base)' },
+        });
+        expect(bounded.getFunctionRegistry().isFrozen()).toBe(true);
+        expect(bounded.getBlackboard().get('out')).toEqual({ kind: 'value', value: 15 });
+      } finally {
+        bounded.destroy();
+      }
+    });
+
+    it('should deeply freeze ValueNode entries returned by ReadonlyBlackboard get() and snapshot()', () => {
+      engine.compile({
+        tags: { value: ['alpha', 'beta'] },
+        broken: { rule: '1 / 0' },
+      });
+
+      const tagsNode = engine.getBlackboard().get('tags');
+      expect(tagsNode?.kind).toBe('value');
+      expect(Object.isFrozen(tagsNode)).toBe(true);
+      if (tagsNode?.kind === 'value') {
+        expect(Object.isFrozen(tagsNode.value)).toBe(true);
+      }
+
+      const snapshot = engine.getBlackboard().snapshot();
+      expect(Object.isFrozen(snapshot)).toBe(true);
+      expect(Object.isFrozen(snapshot['tags'])).toBe(true);
+      const brokenNode = snapshot['broken'];
+      expect(brokenNode?.kind).toBe('error');
+      expect(Object.isFrozen(brokenNode)).toBe(true);
+      if (brokenNode?.kind === 'error') {
+        expect(Object.isFrozen(brokenNode.error)).toBe(true);
+        if (brokenNode.error.dependencyChain !== undefined) {
+          expect(Object.isFrozen(brokenNode.error.dependencyChain)).toBe(true);
+        }
+      }
     });
   });
 
@@ -654,7 +733,7 @@ describe('EavEngine', () => {
 
     it('should expose blackboard as read-only through the public engine API', () => {
       engine.compile({ Price: { value: 100 } });
-      const blackboard = engine.getBlackboard();
+      const blackboard = engine.getBlackboard() as unknown as IBlackboard;
 
       expect(() => blackboard.set('Price', { kind: 'value', value: 999 })).toThrow('read-only');
       expect(() => blackboard.delete('Price')).toThrow('read-only');

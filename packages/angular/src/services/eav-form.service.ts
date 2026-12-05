@@ -1,4 +1,8 @@
-import { CommandType } from '@aliifsoftware/eav-core';
+import {
+  CommandType,
+  freezeSchemaSnapshot,
+  resolveAuthoringUiField,
+} from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
   EnvironmentInjector,
@@ -164,11 +168,12 @@ export class EavFormService implements OnDestroy {
   private readonlySource: Signal<boolean> | null = null;
   private disabledSource: Signal<boolean> | null = null;
 
-  private uiSchema?: NgEavSchema;
+  private uiSchema?: Readonly<NgEavSchema>;
   private compiledSchema?: NgEavSchema;
   private isSyncing = false;
   private transformOptions: SchemaTransformOptions = {};
   private unsubState: (() => void) | null = null;
+  private readonly modelSyncListeners = new Set<() => void>();
   private readonly destroyCallbacks: Array<() => void> = [];
 
   constructor() {
@@ -201,18 +206,30 @@ export class EavFormService implements OnDestroy {
     if (inputs.disabled) this.disabledSource = inputs.disabled;
   }
 
+  /** Subscribe to model updates after Signal Form <-> engine synchronization completes. */
+  public onModelSync(listener: () => void): () => void {
+    this.modelSyncListeners.add(listener);
+    return () => {
+      this.modelSyncListeners.delete(listener);
+    };
+  }
+
+  /** True while `syncToEngine`, `syncFromEngine`, or `refreshModelFromEngine` is in progress. */
+  public isSyncingModel(): boolean {
+    return this.isSyncing;
+  }
+
   /** Per-form unique DOM ID prefix so identical paths across multiple forms never collide. */
   public getFieldIdPrefix(): string {
     return this.fieldIdPrefix;
   }
 
-  public getUiSchema(): NgEavSchema | undefined {
+  public getUiSchema(): Readonly<NgEavSchema> | undefined {
     return this.uiSchema;
   }
 
-  public resolveField(canonicalPath: string): NgEavField | undefined {
-    if (!this.uiSchema) return undefined;
-    return this.resolveUiField(this.uiSchema, canonicalPath);
+  public resolveField(canonicalPath: string): Readonly<NgEavField> | undefined {
+    return resolveAuthoringUiField(this.uiSchema, canonicalPath);
   }
 
   public setReadonly(isReadonly: boolean): void {
@@ -337,16 +354,21 @@ export class EavFormService implements OnDestroy {
     }
     this.uiSchema =
       this.engineService.getUiSchema() ??
-      new SchemaTransform(this.transformOptions).transform(schema).uiSchema;
+      freezeSchemaSnapshot(new SchemaTransform(this.transformOptions).transform(schema).uiSchema);
   }
 
   private refreshModelFromEngine(): void {
     this.isSyncing = true;
+    let synced = false;
     try {
       this.rawSetModel(this.model.buildModel());
       this.schemaVersionSignal.update((v) => v + 1);
+      synced = true;
     } finally {
       this.isSyncing = false;
+    }
+    if (synced) {
+      this.notifyModelSync();
     }
   }
 
@@ -426,6 +448,7 @@ export class EavFormService implements OnDestroy {
   private syncToEngine(values: EavFormModel): void {
     if (!this.engineService.isCompiled()) return;
     this.isSyncing = true;
+    let synced = false;
     try {
       this.engineService.batch((dispatch) => {
         for (const [path, value] of Object.entries(values)) {
@@ -441,37 +464,34 @@ export class EavFormService implements OnDestroy {
         }
       });
       this.rawSetModel(this.model.buildModel());
+      synced = true;
     } finally {
       this.isSyncing = false;
+    }
+    if (synced) {
+      this.notifyModelSync();
     }
   }
 
   private syncFromEngine(): void {
     if (!this.uiSchema) return;
     this.isSyncing = true;
+    let synced = false;
     try {
       this.rawSetModel(this.model.buildModel());
+      synced = true;
     } finally {
       this.isSyncing = false;
     }
+    if (synced) {
+      this.notifyModelSync();
+    }
   }
 
-  private resolveUiField(schema: NgEavSchema, path: string): NgEavField | undefined {
-    const parts = path.replace(/\[\d+\]/g, '').split('.');
-    let current: NgEavField | undefined;
-    let currentFields: Record<string, NgEavField> | undefined = schema.fields;
-
-    for (const part of parts) {
-      if (!currentFields) return undefined;
-      current = currentFields[part];
-      if (!current) return undefined;
-
-      const itemSchema: NgEavSchema | string | undefined = current.collection?.itemSchema;
-      currentFields =
-        itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
+  private notifyModelSync(): void {
+    for (const listener of Array.from(this.modelSyncListeners)) {
+      listener();
     }
-
-    return current;
   }
 
   private toSafeKey(canonicalPath: string): string {
@@ -486,6 +506,7 @@ export class EavFormService implements OnDestroy {
     for (const cb of this.destroyCallbacks.splice(0)) {
       cb();
     }
+    this.modelSyncListeners.clear();
     this.unsubState?.();
     this.unsubState = null;
   }

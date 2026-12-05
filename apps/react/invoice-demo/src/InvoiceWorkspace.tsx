@@ -4,22 +4,27 @@ import {
   PrecisionMode,
   ResetMode,
   ResetScope,
-  type ValidationSummary,
 } from '@aliifsoftware/eav-core';
 import {
   EavField,
   EavForm,
   useEavHistory,
+  type UseEavEngineOptions,
   type UseEavEngineResult,
 } from '@aliifsoftware/eav-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { deriveValidationBannerError } from '../../../shared/invoice-validation';
 import { EngineStatePanel } from './components/EngineStatePanel';
 import { InvoiceHistoryTable } from './components/InvoiceHistoryTable';
 import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
 import { LineItemsTable } from './components/LineItemsTable';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
+
+const INVOICE_FORM_OPTIONS: UseEavEngineOptions = {
+  engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+};
 
 const EDITABLE_RESET_PATHS = [
   'customerName',
@@ -61,25 +66,19 @@ function clearEngineItems(eav: UseEavEngineResult): void {
   });
 }
 
-function isErrorNode(node: unknown): node is { kind: 'error' } {
-  return typeof node === 'object' && node !== null && 'kind' in node && node.kind === 'error';
-}
-
 function InvoiceWorkspaceBody({
   eav,
   isFinalized,
-  validationError,
+  showValidationBanner,
   finalizedInvoices,
   snapshot,
-  onClearValidationError,
   onResetInvoice,
 }: {
   eav: UseEavEngineResult;
   isFinalized: boolean;
-  validationError: string | null;
+  showValidationBanner: boolean;
   finalizedInvoices: FinalizedInvoice[];
   snapshot: FinalizedInvoice | null;
-  onClearValidationError: () => void;
   onResetInvoice: (eav: UseEavEngineResult, clearHistory: () => void) => void;
 }) {
   const history = useEavHistory(eav.engine);
@@ -106,14 +105,13 @@ function InvoiceWorkspaceBody({
     }
   }, [eav.compiled, seedSampleItems]);
 
-  useEffect(() => {
-    const hasEvalError = Object.entries(eav.snapshot).some(
-      ([path, node]) => isErrorNode(node) && eav.visibility[path] !== false,
-    );
-    if (validationError && !hasEvalError && eav.validations.every((result) => result.valid)) {
-      onClearValidationError();
-    }
-  }, [eav.snapshot, eav.validations, eav.visibility, onClearValidationError, validationError]);
+  const validationError = showValidationBanner
+    ? deriveValidationBannerError({
+        validations: eav.validations,
+        state: eav.snapshot,
+        isVisible: (path) => eav.visibility[path] !== false,
+      })
+    : null;
 
   const values = readSummary(eav);
   const summary = isFinalized && snapshot ? snapshot : values;
@@ -215,12 +213,12 @@ function InvoiceWorkspaceBody({
 export function InvoiceWorkspace() {
   const nextIdRef = useRef(1);
   const [isFinalized, setIsFinalized] = useState(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [showValidationBanner, setShowValidationBanner] = useState(false);
   const [finalizedInvoices, setFinalizedInvoices] = useState<FinalizedInvoice[]>([]);
   const [snapshot, setSnapshot] = useState<FinalizedInvoice | null>(null);
 
   const handleValidSubmit = useCallback((api: UseEavEngineResult) => {
-    setValidationError(null);
+    setShowValidationBanner(false);
     const record: FinalizedInvoice = {
       id: nextIdRef.current++,
       ...readSummary(api),
@@ -232,34 +230,14 @@ export function InvoiceWorkspace() {
     clearEngineItems(api);
   }, []);
 
-  const handleInvalidSubmit = useCallback(
-    (_api: UseEavEngineResult, validationSummary: ValidationSummary) => {
-      const firstValidationError = Object.values(validationSummary.errorsByPath)[0]?.[0];
-      if (firstValidationError) {
-        setValidationError(firstValidationError);
-        return;
-      }
-      const firstEvaluationEntry = Object.entries(validationSummary.evaluationErrors)[0];
-      if (firstEvaluationEntry) {
-        const [fieldPath, evalError] = firstEvaluationEntry;
-        setValidationError(
-          `Calculation error on ${fieldPath}: ${evalError.message} (${evalError.code})`,
-        );
-        return;
-      }
-      setValidationError('Please fix the highlighted errors before finalizing.');
-    },
-    [],
-  );
-
-  const clearValidationError = useCallback(() => {
-    setValidationError(null);
+  const handleInvalidSubmit = useCallback(() => {
+    setShowValidationBanner(true);
   }, []);
 
   const resetInvoice = useCallback((api: UseEavEngineResult, clearHistory: () => void) => {
     setIsFinalized(false);
     setSnapshot(null);
-    setValidationError(null);
+    setShowValidationBanner(false);
     api.batch((dispatch) => {
       for (const path of EDITABLE_RESET_PATHS) {
         dispatch({
@@ -284,7 +262,7 @@ export function InvoiceWorkspace() {
   return (
     <EavForm
       schema={invoiceSchema}
-      options={{ engineOptions: { defaultPrecision: PrecisionMode.Decimal } }}
+      options={INVOICE_FORM_OPTIONS}
       onValidSubmit={handleValidSubmit}
       onInvalidSubmit={handleInvalidSubmit}
     >
@@ -292,10 +270,9 @@ export function InvoiceWorkspace() {
         <InvoiceWorkspaceBody
           eav={eav}
           isFinalized={isFinalized}
-          validationError={validationError}
+          showValidationBanner={showValidationBanner}
           finalizedInvoices={finalizedInvoices}
           snapshot={snapshot}
-          onClearValidationError={clearValidationError}
           onResetInvoice={resetInvoice}
         />
       )}

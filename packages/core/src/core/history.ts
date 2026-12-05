@@ -33,7 +33,7 @@ export interface HistorySnapshot {
   readonly version: number;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  readonly depth: { undo: number; redo: number };
+  readonly depth: { readonly undo: number; readonly redo: number };
 }
 
 export interface EngineHistoryOptions {
@@ -57,12 +57,12 @@ export class EngineHistory {
   private unsubCompile: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private snapshotVersion = 0;
-  private snapshot: HistorySnapshot = {
+  private snapshot: HistorySnapshot = Object.freeze({
     version: 0,
     canUndo: false,
     canRedo: false,
-    depth: { undo: 0, redo: 0 },
-  };
+    depth: Object.freeze({ undo: 0, redo: 0 }),
+  });
   private suppressNextEmit = false;
   private manuallyAttached = false;
   private readonly maxDepth: number;
@@ -182,12 +182,12 @@ export class EngineHistory {
 
   private refresh(): void {
     this.snapshotVersion++;
-    this.snapshot = {
+    this.snapshot = Object.freeze({
       version: this.snapshotVersion,
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),
-      depth: this.depth(),
-    };
+      depth: Object.freeze(this.depth()),
+    });
     for (const listener of this.listeners) listener();
   }
 

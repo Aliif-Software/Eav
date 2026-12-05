@@ -3,6 +3,7 @@ export type {
   AsyncValidationSource,
   CustomValidatorFn,
   FieldSlice,
+  ValidationMessage,
   ValidationResult,
   ValidationSummary,
 } from './eav-validation';

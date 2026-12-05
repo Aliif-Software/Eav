@@ -7,6 +7,8 @@ import {
   PrecisionMode,
   SchemaTransform,
   TimeZone,
+  type AuthoringField,
+  type AuthoringSchema,
   type ChangeSet,
   type EngineOptions,
   type EngineValue,
@@ -24,6 +26,7 @@ export const HttpStatus = {
   Ok: 200,
   BadRequest: 400,
   PayloadTooLarge: 413,
+  InternalError: 500,
 } as const;
 
 export const ApiErrorCode = {
@@ -32,6 +35,7 @@ export const ApiErrorCode = {
   PayloadTooLarge: 'PAYLOAD_TOO_LARGE',
   ValidationFailed: 'VALIDATION_FAILED',
   EvaluationFailed: 'EVALUATION_FAILED',
+  InternalError: 'INTERNAL_ERROR',
 } as const;
 
 export const RequestLimit = {
@@ -47,8 +51,6 @@ export const RequestLimit = {
 const ITEMS_COLLECTION_PATH = 'items';
 const INVOICE_DATE_PATH = 'invoiceDate';
 const DEFAULT_ID_PREFIX = 'edge-tx';
-
-const TEXT_ENCODER = new TextEncoder();
 
 let cachedInvoiceSchema: ReturnType<SchemaTransform['transform']> | null = null;
 
@@ -86,9 +88,9 @@ type ExecutionOutcome =
       readonly ok: false;
       readonly code: string;
       readonly message: string;
-      readonly errorsByPath: Record<string, string[]>;
-      readonly details: ValidationResult[];
-      readonly evaluationErrors?: Record<string, EvalError>;
+      readonly errorsByPath: Readonly<Record<string, readonly string[]>>;
+      readonly details: readonly ValidationResult[];
+      readonly evaluationErrors?: Readonly<Record<string, Readonly<EvalError>>>;
     };
 
 type ParseResult<T> =
@@ -230,6 +232,82 @@ function validateBoundedString(
   return { ok: true, value: rawValue };
 }
 
+function resolveAuthoringField(
+  fieldPath: string,
+  rootFields: Readonly<Record<string, AuthoringField>>,
+): AuthoringField | undefined {
+  const segments = fieldPath.split(/\[(?:0|[1-9]\d*)\]\./);
+  if (segments.length === 0 || segments.some((segment) => segment.length === 0)) {
+    return undefined;
+  }
+  let currentFields: Readonly<Record<string, AuthoringField>> | undefined = rootFields;
+  let current: AuthoringField | undefined;
+  for (let i = 0; i < segments.length; i += 1) {
+    const segment = segments[i];
+    if (!segment || !currentFields || !Object.hasOwn(currentFields, segment)) {
+      return undefined;
+    }
+    current = currentFields[segment];
+    if (i < segments.length - 1) {
+      const itemSchema: AuthoringSchema | string | undefined = current?.collection?.itemSchema;
+      currentFields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : undefined;
+    }
+  }
+  return current;
+}
+
+function validateDomainFieldValue(
+  field: AuthoringField,
+  value: EngineValue,
+  fieldPath: string,
+): ParseResult<EngineValue> {
+  switch (field.type) {
+    case 'text':
+    case 'email':
+    case 'date':
+    case 'textarea':
+      if (typeof value !== 'string') {
+        return {
+          ok: false,
+          status: HttpStatus.BadRequest,
+          code: ApiErrorCode.InvalidPayload,
+          message: `Field "${fieldPath}" must be a string`,
+        };
+      }
+      return { ok: true, value };
+    case 'number':
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return {
+          ok: false,
+          status: HttpStatus.BadRequest,
+          code: ApiErrorCode.InvalidPayload,
+          message: `Field "${fieldPath}" must be a finite number`,
+        };
+      }
+      return { ok: true, value };
+    case 'checkbox':
+      if (typeof value !== 'boolean') {
+        return {
+          ok: false,
+          status: HttpStatus.BadRequest,
+          code: ApiErrorCode.InvalidPayload,
+          message: `Field "${fieldPath}" must be a boolean`,
+        };
+      }
+      return { ok: true, value };
+    case 'computed':
+    case 'collection':
+      return {
+        ok: false,
+        status: HttpStatus.BadRequest,
+        code: ApiErrorCode.InvalidPayload,
+        message: `Field "${fieldPath}" is not directly editable`,
+      };
+    default:
+      return { ok: true, value };
+  }
+}
+
 function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
   if (!isPlainRecord(raw)) {
     return {
@@ -240,6 +318,11 @@ function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
     };
   }
 
+  const rootFields = getTransformedInvoiceSchema().uiSchema.fields;
+  const itemsDef = rootFields[ITEMS_COLLECTION_PATH]?.collection?.itemSchema;
+  const itemFields: Readonly<Record<string, AuthoringField>> =
+    itemsDef && typeof itemsDef === 'object' ? itemsDef.fields : {};
+
   let inputs: Record<string, EngineValue> | undefined;
   if (raw['inputs'] !== undefined) {
     const parsedInputs = parseEngineValueRecord(
@@ -248,6 +331,19 @@ function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
       RequestLimit.MaxInputsKeys,
     );
     if (!parsedInputs.ok) return parsedInputs;
+    for (const [key, entryValue] of Object.entries(parsedInputs.value)) {
+      const field = resolveAuthoringField(key, rootFields);
+      if (!field) {
+        return {
+          ok: false,
+          status: HttpStatus.BadRequest,
+          code: ApiErrorCode.InvalidPayload,
+          message: `Unknown input field "${key}"`,
+        };
+      }
+      const typedEntry = validateDomainFieldValue(field, entryValue, `inputs.${key}`);
+      if (!typedEntry.ok) return typedEntry;
+    }
     inputs = parsedInputs.value;
   }
 
@@ -277,6 +373,19 @@ function parseEvaluateBody(raw: unknown): ParseResult<EvaluateRequestBody> {
         RequestLimit.MaxItemKeys,
       );
       if (!parsedItem.ok) return parsedItem;
+      for (const [key, entryValue] of Object.entries(parsedItem.value)) {
+        const field = Object.hasOwn(itemFields, key) ? itemFields[key] : undefined;
+        if (!field) {
+          return {
+            ok: false,
+            status: HttpStatus.BadRequest,
+            code: ApiErrorCode.InvalidPayload,
+            message: `Unknown item field "items[${i}].${key}"`,
+          };
+        }
+        const typedEntry = validateDomainFieldValue(field, entryValue, `items[${i}].${key}`);
+        if (!typedEntry.ok) return typedEntry;
+      }
       items.push(parsedItem.value);
     }
   }
@@ -364,9 +473,19 @@ async function readBoundedJsonBody(c: Context): Promise<ParseResult<unknown>> {
     }
   }
 
-  let rawText: string;
+  const bodyStream = c.req.raw.body;
+  if (bodyStream === null) {
+    return {
+      ok: false,
+      status: HttpStatus.BadRequest,
+      code: ApiErrorCode.InvalidJson,
+      message: 'Request body must be valid JSON',
+    };
+  }
+
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
   try {
-    rawText = await c.req.text();
+    reader = bodyStream.getReader();
   } catch {
     return {
       ok: false,
@@ -376,16 +495,40 @@ async function readBoundedJsonBody(c: Context): Promise<ParseResult<unknown>> {
     };
   }
 
-  const byteLength = TEXT_ENCODER.encode(rawText).byteLength;
-  if (byteLength > RequestLimit.MaxBodyBytes) {
+  let totalBytes = 0;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const parts: string[] = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value === undefined) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > RequestLimit.MaxBodyBytes) {
+        await reader.cancel().catch(() => {});
+        return {
+          ok: false,
+          status: HttpStatus.PayloadTooLarge,
+          code: ApiErrorCode.PayloadTooLarge,
+          message: `Request body exceeds maximum size of ${RequestLimit.MaxBodyBytes} bytes`,
+        };
+      }
+      parts.push(decoder.decode(value, { stream: true }));
+    }
+    parts.push(decoder.decode());
+  } catch {
+    await reader.cancel().catch(() => {});
     return {
       ok: false,
-      status: HttpStatus.PayloadTooLarge,
-      code: ApiErrorCode.PayloadTooLarge,
-      message: `Request body exceeds maximum size of ${RequestLimit.MaxBodyBytes} bytes`,
+      status: HttpStatus.BadRequest,
+      code: ApiErrorCode.InvalidJson,
+      message: 'Request body must be valid JSON',
     };
+  } finally {
+    reader.releaseLock();
   }
 
+  const rawText = parts.join('');
   try {
     return { ok: true, value: JSON.parse(rawText) as unknown };
   } catch {
@@ -432,9 +575,9 @@ async function executeInvoiceRules(
     const transformed = getTransformedInvoiceSchema();
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
 
-    const changeSet = engine.batch(() => {
+    const changeSet = engine.batch((dispatch) => {
       if (payload.invoiceDate !== undefined) {
-        engine.dispatch({
+        dispatch({
           type: CommandType.SetValue,
           path: INVOICE_DATE_PATH,
           payload: payload.invoiceDate,
@@ -443,7 +586,7 @@ async function executeInvoiceRules(
       }
       if (payload.items !== undefined) {
         for (const item of payload.items) {
-          engine.dispatch({
+          dispatch({
             type: CommandType.AppendItem,
             path: ITEMS_COLLECTION_PATH,
             payload: item,
@@ -453,7 +596,7 @@ async function executeInvoiceRules(
       }
       if (payload.inputs !== undefined) {
         for (const [path, value] of Object.entries(payload.inputs)) {
-          engine.dispatch({
+          dispatch({
             type: CommandType.SetValue,
             path,
             payload: value,
@@ -511,6 +654,18 @@ async function executeInvoiceRules(
 }
 
 export const app = new Hono();
+
+app.onError((_error, c) =>
+  c.json(
+    {
+      error: {
+        code: ApiErrorCode.InternalError,
+        message: 'Internal server error',
+      },
+    },
+    HttpStatus.InternalError,
+  ),
+);
 
 app.get('/health', (c) => c.json({ status: 'ok' }, HttpStatus.Ok));
 

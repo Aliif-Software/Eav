@@ -73,6 +73,7 @@ engine.compile({
 ```
 
 - Set `EngineOptions.defaultPrecision: PrecisionMode.Decimal` for whole-schema decimal evaluation, or set `precision: PrecisionMode.Decimal` on individual fields.
+- Unannotated rule fields promote automatically to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to `PrecisionMode.Decimal` (set `precision: PrecisionMode.Standard` to opt out). Wildcard aggregates evaluate matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection's `itemSchema` before the normalized root template.
 - `lintSchema(schema, { defaultPrecision })` emits a `SchemaLintCode.NonDecimalRound` warning when `ROUND(...)` is called on a non-decimal rule.
 - `ScaledBigIntDecimalAdapter` performs six-decimal fixed-point arithmetic in `BigInt` intermediates (`EngineLimit.ScaledDecimalPlaces = 6`) with half-away-from-zero rounding and enforces `EngineLimit.MaxDecimalMagnitude` (`1e9`, `MAX_SCALED_BIGINT = 1_000_000_000n * 1_000_000n`), surfacing `ErrorCode.EvalNumericOverflow` when any input or intermediate exceeds `1e9`.
 - Other fields use `Ieee754Adapter`. `ROUND(value, digits)` requires an integer digit count between `-15` and `15` and rounds halves away from zero.
@@ -159,8 +160,7 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 
 | Target | Supported Versions |
 |--------|--------------------|
-| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-react`) | `>= 20.0.0` |
-| Node.js (`@aliifsoftware/eav-angular`) | `>= 22.22.3` |
+| Node.js (`@aliifsoftware/eav-core`, `@aliifsoftware/eav-angular`, `@aliifsoftware/eav-react`) | `^24.15.0 \|\| ^26.0.0` |
 | Edge / Browser Runtimes (`@aliifsoftware/eav-core`) | ES2022 + `Intl.DateTimeFormat` (Cloudflare Workers, Deno, Bun, modern browsers) |
 | TypeScript | `5.x` / `6.x` (strict mode) |
 | Angular (`@aliifsoftware/eav-angular`) | `^22.0.0` (Signal Forms, partial Ivy) |
@@ -171,9 +171,9 @@ All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bu
 ```bash
 pnpm run demo:angular      # Start Angular invoice demo on :4200
 pnpm run demo:react        # Start React invoice demo on :4201
-pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, and docs:check
-pnpm run test              # Run unit tests across all workspace packages and edge API
-pnpm run benchmark         # Run @aliifsoftware/eav-core smoke benchmarks
+pnpm run check             # Run typecheck, lint, format:check, tests, benchmarks, build, verify:pack, docs:check, and verify:release
+pnpm run test              # Run unit and integration tests across packages, edge API, and React invoice demo
+pnpm run benchmark         # Run @aliifsoftware/eav-core and @aliifsoftware/eav-react smoke benchmarks
 pnpm run benchmark:report  # Run scale benchmark suite and print measured tables
 pnpm run build             # Build all packages and apps
 ```
@@ -181,13 +181,14 @@ pnpm run build             # Build all packages and apps
 ## Repository Layout
 
 ```
-apps/shared/invoice-schema.ts  Shared invoice schema executed across edge, Angular, and React
-apps/edge/rules-api            Cloudflare Workers + Hono stateless rules API reference app
-apps/angular/invoice-demo      Angular 22 invoice demo application
-apps/react/invoice-demo        React 19 invoice demo application
-packages/core                  Zero-dependency deterministic computation and rules runtime
-packages/angular               Angular Signal Forms adapter and field registry
-packages/react                 React hooks, form context, and headless primitives
+apps/shared/invoice-schema.ts      Shared invoice schema executed across edge, Angular, and React
+apps/shared/invoice-validation.ts  Shared deriveValidationBannerError() helper used by Angular and React demos
+apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API reference app
+apps/angular/invoice-demo          Angular 22 invoice demo application
+apps/react/invoice-demo            React 19 invoice demo application
+packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/angular                   Angular Signal Forms adapter and field registry
+packages/react                     React hooks, form context, and headless primitives
 ```
 
 ## Documentation

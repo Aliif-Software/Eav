@@ -23,7 +23,9 @@ import {
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
+  freezeSchemaSnapshot,
   isAuthoringSchema,
+  resolveAuthoringUiField,
 } from '@aliifsoftware/eav-core';
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -52,10 +54,10 @@ export interface UseEavEngineOptions extends CompileOptions, SchemaTransformOpti
 }
 
 export interface UseEavEngineResult {
-  compiled: boolean;
-  schemaVersion: string | undefined;
-  uiSchema: AuthoringSchema | undefined;
-  resolveUiField: (path: string) => AuthoringField | undefined;
+  readonly compiled: boolean;
+  readonly schemaVersion: string | undefined;
+  readonly uiSchema: Readonly<AuthoringSchema> | undefined;
+  resolveUiField: (path: string) => Readonly<AuthoringField> | undefined;
   compile: (
     schema: EavSchema | AuthoringSchema,
     options?: Omit<UseEavEngineOptions, 'engineOptions'>,
@@ -72,10 +74,10 @@ export interface UseEavEngineResult {
   setValue: (path: string, value: EngineValue) => void;
   batch: (fn: (dispatch: (cmd: ActionCommand) => void) => void) => ChangeSet;
   getValue: (path: string) => EngineValue | undefined;
-  snapshot: Record<string, unknown>;
-  changeSet: ChangeSet | null;
-  visibility: Record<string, boolean>;
-  validations: readonly ValidationResult[];
+  readonly snapshot: Readonly<Record<string, unknown>>;
+  readonly changeSet: ChangeSet | null;
+  readonly visibility: Readonly<Record<string, boolean>>;
+  readonly validations: readonly ValidationResult[];
   explain: (path: string) => FieldExplanation;
   exportState: () => ExportedEngineState;
   importState: (state: ExportedEngineState, options?: ImportStateOptions) => ChangeSet;
@@ -85,55 +87,46 @@ export interface UseEavEngineResult {
   validation: EavValidation;
 }
 
-const uiSchemas = new WeakMap<EavEngine, AuthoringSchema | undefined>();
+const uiSchemas = new WeakMap<EavEngine, Readonly<AuthoringSchema> | undefined>();
 const initializedEngines = new WeakSet<EavEngine>();
 const cachedSnapshots = new WeakMap<
   EavEngine,
-  { readonly version: number; readonly value: Record<string, unknown> }
+  { readonly version: number; readonly value: Readonly<Record<string, unknown>> }
 >();
 const cachedVisibilities = new WeakMap<
   EavEngine,
-  { readonly version: number; readonly value: Record<string, boolean> }
+  { readonly version: number; readonly value: Readonly<Record<string, boolean>> }
 >();
 
-function getCachedEngineSnapshot(engine: EavEngine, version: number): Record<string, unknown> {
-  if (!engine.isCompiled()) return {};
+const EMPTY_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({});
+const EMPTY_VISIBILITY: Readonly<Record<string, boolean>> = Object.freeze({});
+
+function getCachedEngineSnapshot(
+  engine: EavEngine,
+  version: number,
+): Readonly<Record<string, unknown>> {
+  if (!engine.isCompiled()) return EMPTY_SNAPSHOT;
   const cached = cachedSnapshots.get(engine);
   if (cached && cached.version === version) {
     return cached.value;
   }
-  const value = engine.getBlackboard().snapshot() as Record<string, unknown>;
+  const value = engine.getBlackboard().snapshot() as Readonly<Record<string, unknown>>;
   cachedSnapshots.set(engine, { version, value });
   return value;
 }
 
-function getCachedEngineVisibility(engine: EavEngine, version: number): Record<string, boolean> {
-  if (!engine.isCompiled()) return {};
+function getCachedEngineVisibility(
+  engine: EavEngine,
+  version: number,
+): Readonly<Record<string, boolean>> {
+  if (!engine.isCompiled()) return EMPTY_VISIBILITY;
   const cached = cachedVisibilities.get(engine);
   if (cached && cached.version === version) {
     return cached.value;
   }
-  const value = engine.evaluateVisibility();
+  const value = Object.freeze(engine.evaluateVisibility());
   cachedVisibilities.set(engine, { version, value });
   return value;
-}
-
-function lookupUiField(
-  schema: AuthoringSchema | undefined,
-  path: string,
-): AuthoringField | undefined {
-  if (!schema) return undefined;
-  const normalizedPath = path.replace(/\[\d+\]/g, '');
-  const parts = normalizedPath.split('.');
-  let current: AuthoringField | undefined;
-  let fields: Record<string, AuthoringField> | undefined = schema.fields;
-  for (const part of parts) {
-    current = fields?.[part];
-    if (!current) return undefined;
-    const itemSchema: AuthoringSchema | string | undefined = current.collection?.itemSchema;
-    fields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
-  }
-  return current;
 }
 
 function registerEngineExtensions(
@@ -186,14 +179,14 @@ export function useEavEngineLifecycle(
       const { engineOptions: _engineOptions, ...compileOpts } = options ?? {};
       if (isAuthoringSchema(initialSchema)) {
         const result = new SchemaTransform(compileOpts).transform(initialSchema);
-        uiSchemas.set(engine, result.uiSchema);
         engine.compile(result.coreSchema, {
           ...compileOpts,
           schemaVersion: compileOpts.schemaVersion ?? result.schemaVersion,
         });
+        uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
       } else {
-        uiSchemas.set(engine, undefined);
         engine.compile(initialSchema, options ? compileOpts : undefined);
+        uiSchemas.set(engine, undefined);
       }
     }
     publishEngineStoreSnapshot(engine, null, validation);
@@ -207,14 +200,14 @@ export function useEavEngineLifecycle(
       registerEngineExtensions(engine, validation, compileOpts);
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOpts).transform(schema);
-        uiSchemas.set(engine, result.uiSchema);
         engine.compile(result.coreSchema, {
           ...compileOpts,
           schemaVersion: compileOpts?.schemaVersion ?? result.schemaVersion,
         });
+        uiSchemas.set(engine, freezeSchemaSnapshot(result.uiSchema));
       } else {
-        uiSchemas.set(engine, undefined);
         engine.compile(schema, compileOpts);
+        uiSchemas.set(engine, undefined);
       }
       publishEngineStoreSnapshot(engine, null, validation);
       notifyEngineListeners(engine);
@@ -240,7 +233,7 @@ export function useEavEngineLifecycle(
     [engine],
   );
   const resolveUiField = useCallback(
-    (path: string) => lookupUiField(uiSchemas.get(engine), path),
+    (path: string) => resolveAuthoringUiField(uiSchemas.get(engine), path),
     [engine],
   );
   const dispatch = useCallback(

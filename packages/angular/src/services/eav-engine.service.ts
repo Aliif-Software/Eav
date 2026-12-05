@@ -22,13 +22,15 @@ import {
   FunctionArity,
   FunctionCallback,
   FunctionRegistrationOptions,
-  IBlackboard,
   ImportStateOptions,
+  ReadonlyBlackboard,
   SchemaTransform,
   SchemaTransformOptions,
   ValidationResult,
   ValidationSummary,
+  freezeSchemaSnapshot,
   isAuthoringSchema,
+  resolveAuthoringUiField,
 } from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
@@ -82,22 +84,8 @@ export const EAV_PLUGINS = new InjectionToken<readonly (readonly EavPlugin[])[]>
 /** A literal engine path, a path signal, or a lazy path getter. */
 export type EavPathSource = string | Signal<string> | (() => string);
 
-function lookupUiField(
-  schema: AuthoringSchema | undefined,
-  path: string,
-): AuthoringField | undefined {
-  if (!schema) return undefined;
-  const parts = path.replace(/\[\d+\]/g, '').split('.');
-  let current: AuthoringField | undefined;
-  let fields: Record<string, AuthoringField> | undefined = schema.fields;
-  for (const part of parts) {
-    current = fields?.[part];
-    if (!current) return undefined;
-    const itemSchema: AuthoringSchema | string | undefined = current.collection?.itemSchema;
-    fields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
-  }
-  return current;
-}
+const EMPTY_SCHEMA: Readonly<EavSchema> = Object.freeze({});
+const EMPTY_STATE: Readonly<Record<string, unknown>> = Object.freeze({});
 
 /**
  * Injectable service wrapping the EAV engine for Angular with Signal and Observable state streams.
@@ -107,21 +95,25 @@ function lookupUiField(
 export class EavEngineService implements OnDestroy {
   private engine: EavEngine | null = null;
   private validation: EavValidation | null = null;
-  private uiSchema: AuthoringSchema | undefined;
+  private uiSchema: Readonly<AuthoringSchema> | undefined;
   private cachedSchema: Readonly<EavSchema> | null = null;
   private cachedSchemaRevision = -1;
-  private readonly stateSubject = new BehaviorSubject<Record<string, unknown>>({});
-  private readonly validationSubject = new BehaviorSubject<ValidationResult[]>([]);
+  private readonly stateSubject = new BehaviorSubject<Readonly<Record<string, unknown>>>(
+    EMPTY_STATE,
+  );
+  private readonly validationSubject = new BehaviorSubject<readonly ValidationResult[]>(
+    Object.freeze([]),
+  );
   private readonly changeSubject = new Subject<ChangeSet>();
   private readonly stateListeners = new Set<() => void>();
   private readonly compileListeners = new Set<() => void>();
   private unsubValidation: (() => void) | null = null;
 
   /** Signal of the current engine blackboard snapshot */
-  public readonly state = signal<Record<string, unknown>>({});
+  public readonly state = signal<Readonly<Record<string, unknown>>>(EMPTY_STATE);
 
   /** Signal of the current validation results */
-  public readonly validations = signal<ValidationResult[]>([]);
+  public readonly validations = signal<readonly ValidationResult[]>(Object.freeze([]));
 
   /** Monotonically increasing signal version bumped on every state update */
   public readonly version = signal(0);
@@ -239,11 +231,11 @@ export class EavEngineService implements OnDestroy {
       candidateEngine.registerPlugin(plugin);
     }
 
-    let candidateUiSchema: AuthoringSchema | undefined;
+    let candidateUiSchema: Readonly<AuthoringSchema> | undefined;
     try {
       if (isAuthoringSchema(schema)) {
         const result = new SchemaTransform(compileOptions).transform(schema);
-        candidateUiSchema = result.uiSchema;
+        candidateUiSchema = freezeSchemaSnapshot(result.uiSchema);
         candidateEngine.compile(result.coreSchema, {
           ...compileOptions,
           schemaVersion: compileOptions.schemaVersion ?? result.schemaVersion,
@@ -284,12 +276,12 @@ export class EavEngineService implements OnDestroy {
     for (const listener of this.compileListeners) listener();
   }
 
-  public getBlackboard(): IBlackboard | null {
+  public getBlackboard(): ReadonlyBlackboard | null {
     return this.engine?.getBlackboard() ?? null;
   }
 
-  public getState(): Record<string, unknown> {
-    return this.engine?.getBlackboard().snapshot() ?? {};
+  public getState(): Readonly<Record<string, unknown>> {
+    return this.engine?.getBlackboard().snapshot() ?? EMPTY_STATE;
   }
 
   public getSchema(): EavSchema {
@@ -301,12 +293,12 @@ export class EavEngineService implements OnDestroy {
    * changes. Avoids cloning on form hot paths.
    */
   public getCachedSchema(): Readonly<EavSchema> {
-    if (!this.engine) return {};
+    if (!this.engine) return EMPTY_SCHEMA;
     const revision = this.engine.getSchemaRevision();
     if (this.cachedSchema !== null && this.cachedSchemaRevision === revision) {
       return this.cachedSchema;
     }
-    this.cachedSchema = this.engine.getSchema();
+    this.cachedSchema = freezeSchemaSnapshot(this.engine.getSchema());
     this.cachedSchemaRevision = revision;
     return this.cachedSchema;
   }
@@ -316,13 +308,13 @@ export class EavEngineService implements OnDestroy {
   }
 
   /** Resolved authoring UI schema when compiled from an `AuthoringSchema`, otherwise undefined. */
-  public getUiSchema(): AuthoringSchema | undefined {
+  public getUiSchema(): Readonly<AuthoringSchema> | undefined {
     return this.uiSchema;
   }
 
   /** Resolve authoring field metadata by canonical path (normalizing concrete collection indices). */
-  public resolveUiField(path: string): AuthoringField | undefined {
-    return lookupUiField(this.uiSchema, path);
+  public resolveUiField(path: string): Readonly<AuthoringField> | undefined {
+    return resolveAuthoringUiField(this.uiSchema, path);
   }
 
   public getValue(path: string): unknown {
@@ -485,8 +477,8 @@ export class EavEngineService implements OnDestroy {
     return this.requireEngine().isFieldVisible(path);
   }
 
-  public validateAll(): ValidationResult[] {
-    return this.validation?.validateAll() ?? [];
+  public validateAll(): readonly ValidationResult[] {
+    return this.validation?.validateAll() ?? Object.freeze([]);
   }
 
   public validateField(path: string): ValidationResult | undefined {
@@ -495,14 +487,19 @@ export class EavEngineService implements OnDestroy {
 
   public validateFieldValue(path: string, value: EngineValue): ValidationResult {
     if (!this.validation) {
-      return { path, valid: true, errors: [], warnings: [] };
+      return Object.freeze({
+        path,
+        valid: true,
+        errors: Object.freeze([]),
+        warnings: Object.freeze([]),
+      });
     }
     return this.validation.validateFieldValue(path, value);
   }
 
   /** Merged synchronous and resolved asynchronous validation results. */
-  public getValidationResults(): ValidationResult[] {
-    return this.validation?.getValidationResults() ?? [];
+  public getValidationResults(): readonly ValidationResult[] {
+    return this.validation?.getValidationResults() ?? Object.freeze([]);
   }
 
   /** Await pending async validations and return the complete submit summary. */

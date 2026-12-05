@@ -9,6 +9,10 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['24', '26']
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -16,7 +20,7 @@ jobs:
           version: 11.0.9
       - uses: actions/setup-node@v7
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node-version }}
           check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
@@ -30,6 +34,66 @@ jobs:
       - run: pnpm run build
       - run: pnpm run verify:pack
       - run: pnpm run docs:check
+      - run: pnpm run verify:release
+
+  react-18-compat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.0.9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @aliifsoftware/eav-core run build
+      - run: pnpm --filter @aliifsoftware/eav-react run build
+      - name: Verify @aliifsoftware/eav-react under React 18
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          CORE_TGZ="$(pnpm --dir packages/core pack --pack-destination "$TMP_DIR" | tail -n 1)"
+          REACT_TGZ="$(pnpm --dir packages/react pack --pack-destination "$TMP_DIR" | tail -n 1)"
+          npm install --prefix "$TMP_DIR" "$CORE_TGZ" "$REACT_TGZ" react@^18.3.1 react-dom@^18.3.1 jsdom --no-audit --no-fund
+          node --input-type=module -e "
+            import { createRequire } from 'node:module';
+            const require = createRequire('$TMP_DIR/package.json');
+            const { JSDOM } = require('jsdom');
+            const dom = new JSDOM('<!doctype html><html><body><div id=\"root\"></div></body></html>');
+            Object.assign(globalThis, { window: dom.window, document: dom.window.document });
+            const React = require('react');
+            const ReactDOM = require('react-dom');
+            const { createRoot } = require('react-dom/client');
+            const { EavForm, EavField } = require('@aliifsoftware/eav-react');
+            if (!React.version.startsWith('18.')) throw new Error('Expected React 18, got ' + React.version);
+            const container = document.getElementById('root');
+            const root = createRoot(container);
+            const schema = {
+              version: '1.0',
+              fields: {
+                price: { type: 'number', value: 25 },
+                qty: { type: 'number', value: 4 },
+                total: { type: 'computed', rule: 'price * qty' }
+              }
+            };
+            ReactDOM.flushSync(() => {
+              root.render(
+                React.createElement(
+                  EavForm,
+                  { schema, onValidSubmit: () => {} },
+                  React.createElement(EavField, { path: 'price' }),
+                  React.createElement(EavField, { path: 'total' })
+                )
+              );
+            });
+            const output = container.querySelector('[data-eav-computed=\"total\"]')?.textContent;
+            if (output !== '100') throw new Error('Expected computed total 100 under React 18, got ' + output);
+            root.unmount();
+            console.log('React ' + React.version + ' compat passed');
+          "
 
   e2e:
     runs-on: ubuntu-latest

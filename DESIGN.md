@@ -236,11 +236,13 @@ interface FieldVisibilityRule {
   and must be registered in all four places, including the named validator skip list in
   `schema-linter.ts`.
 - `<EavForm>` exposes `onValidSubmit(api)` and optional `onInvalidSubmit(api, summary)`.
-- `validateAll()` stays synchronous and returns `ValidationResult[]`. `validatePaths(paths)` and
+- `validateAll()` stays synchronous and returns `readonly ValidationResult[]`. `validatePaths(paths)` and
   `validateSubtree(prefix)` validate scoped subsets without scanning the full schema. Validation
   rule dependencies are cached at compile time, and expression validation selects `decimalEvaluator`
   when the field or its dependencies resolve to `PrecisionMode.Decimal` (via explicit
-  `field.precision` or `EngineOptions.defaultPrecision`).
+  `field.precision` or `EngineOptions.defaultPrecision`). All returned `ValidationResult`,
+  `ValidationSummary`, `FieldSlice`, and `AsyncValidationService.getResolvedResults()` snapshots are
+  deeply frozen so caller mutations cannot corrupt cached validation state or form readiness.
 - `EavValidation` maintains `syncResultCache` and reverse edges across each validated path's rule
   dependencies, visibility dependencies, and wildcard prefixes (`ENGINE_INTERNAL_HOST.getReadonlySchema()`
   avoids cloning `this.schema`). On `onBeforeEmit(changeSet)`, only dirty validated paths touched by
@@ -249,11 +251,12 @@ interface FieldVisibilityRule {
   current.
   `getValidationSummary()` awaits in-flight async validators and returns `Promise<ValidationSummary>`.
   `<EavForm>` awaits that result and gates `onValidSubmit` on `summary.ready`.
-- `ValidationSummary` contains `valid`, `ready`, `results: ValidationResult[]`,
-  `errorsByPath: Record<string, string[]>`, and `evaluationErrors: Record<string, EvalError>`.
+- `ValidationSummary` contains `readonly valid`, `readonly ready`, `readonly results: readonly ValidationResult[]`,
+  `readonly errorsByPath: Readonly<Record<string, readonly string[]>>`, and
+  `readonly evaluationErrors: Readonly<Record<string, Readonly<EvalError>>>`.
   `valid` strictly reflects validation rules, while `evaluationErrors` collects active visible
-  blackboard error nodes (`node.kind === 'error'`) and `ready` is `valid` with no
-  `evaluationErrors`.
+  blackboard error nodes (`node.kind === 'error'`) and `ready` requires `engine.isCompiled()`,
+  `valid`, and no `evaluationErrors`.
 - `getValidationResults()` merges synchronous and resolved async results. React `validations` reads
   that list, so async failures reach field components without a separate summary call.
 
@@ -272,7 +275,7 @@ interface FieldVisibilityRule {
   buckets. One `syncCollectionWildcards(collectionPath)` helper serves append, remove, and
   `importEngineState()`.
 
-### 4.8 React 19 adapter
+### 4.8 React adapter (React 18 and 19)
 
 - `useEavEngine()` keeps its `useState` lazy initializer pure (constructing `engine`, `validation`, and
   calling `registerEngineValidation()` only) and guards initial extension registration and
@@ -295,6 +298,10 @@ interface FieldVisibilityRule {
 - `undo()` and `redo()` reject calls inside an active batch (`EAV_UNDO_INSIDE_BATCH`,
   `EAV_REDO_INSIDE_BATCH`) or during `emit()` (`REENTRANT_TRANSACTION`). They update stacks before
   `importState()` and restore prior stacks if `importState()` throws.
+- `importState()` marks `TransactionFrameSavepoint.importedState` inside `batch()` and propagates it
+  through nested frame merges; `runTransaction()` fires `EngineLifecycleObserver.onAfterImportCommit()`
+  only after an outermost transaction commits cleanly so rejected or rolled-back imports never
+  cancel pending async validations.
 - `subscribeToCompiles()` clears history atomically when a new schema compiles.
 - `undo()` and `redo()` throw `HISTORY_SCHEMA_VERSION_MISMATCH` when a snapshot version differs
   from `engine.getSchemaVersion()`.
@@ -304,10 +311,24 @@ interface FieldVisibilityRule {
 - `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections). Structural rollback restores `RemoveItem` in two passes so parent-row dependents ordered after nested children recover dynamic wildcard edges cleanly.
 - `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
-  for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
+  for fields without an explicit `field.precision`. `recomputeField()` also promotes unannotated rule
+  fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or
+  wildcard dependency resolves to `PrecisionMode.Decimal` (matching `PrecisionPolicy` promotion while
+  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). Wildcard resolution memoizes
+  results per schema revision (`effectiveDecimalCache`), tracks concrete-row overrides per normalized
+  wildcard key (`overriddenWildcardPaths`, restored across rollback and `preview()`), uses the O(1)
+  template shortcut only for unoverridden leaf or explicitly annotated columns, scans all matching
+  concrete rows (short-circuiting on the first decimal match) for unannotated rule or overridden
+  columns so precision never depends on row declaration order, and falls back to the nearest
+  concrete collection's declared `itemSchema` before checking the normalized root template when no
+  concrete rows match (`resolveWildcardTemplateField()`). `hasConcreteRowPrecisionOverride()` checks
+  concrete rows against every matching concrete ancestor collection template so cross-group and
+  intermediate wildcards never take a stale template shortcut. `normalizeWildcardPath()` is defined
+  once in `engine-evaluation.ts` and reused by `engine-compiler.ts` (`toConcreteWildcardKey()`).
+  `initializePrecision()` inspects nested `collection.itemSchema` definitions recursively, and `ensureDecimalEvaluator()` lazily instantiates
   `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
-  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)` emits
-  `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
+  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
+  emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
@@ -317,13 +338,15 @@ interface FieldVisibilityRule {
 - Dependencies in collection item rules resolve to root paths only when no sibling or nested item
   field with the same name exists. Append inserts every sibling into the schema before compiling
   any of them so the check sees the full item.
-- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`.
+- Built ins include `SUM_IF`, `COUNT_IF`, `ANY`, `ALL`, `TEXT`, `UPPER`, `LOWER`, `DATE_ADD`, and string and date helpers. `CONCAT` stays strict on strings so callers convert explicitly with `TEXT(...)`, and both `IF(cond, a, b)` and ternary `cond ? a : b` require a boolean condition (`ErrorCode.EvalTypeMismatch` otherwise).
 - `validateSchemaDefinition()` rejects `collection` fields that also define `value` or `rule` (`ErrorCode.CompileInvalidMetadata`), including nested `itemSchema` fields, and `lintSchema()` emits `SchemaLintCode.InvalidCollectionField` errors and `SchemaLintCode.RedundantFieldValue` warnings.
 - `validateCommand()` rejects `SetValue`, `Delete`, and path-scoped `Reset` on undeclared paths (`!Object.hasOwn(schema, path)`) and collection roots with `ErrorCode.InvalidCommand`, while keeping `ResetScope.Subtree` working across dotted prefixes.
 
 ### 4.11 Determinism and injectable runtime sources
 
-- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
+- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `EavEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
+- `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.
 - Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and
@@ -402,6 +425,8 @@ Keep all error codes in `ErrorCode` inside `constants.ts` and document them in `
 | `EAV_INVALID_TIME_ZONE` | `EavEngine` receives a blank or invalid IANA `timeZone` option. |
 | `EAV_INVALID_COMMAND` | `dispatch()`, `execute()`, `batch()`, `preview()`, or `TransactionCoordinator.applyCommand()` receives an unknown command type, missing or blank path, invalid origin, non-finite or non-`EngineValue` payload, invalid command arguments, `SET_VALUE`, `DELETE`, or path-scoped `RESET` targeting an undeclared path or collection root, or `PATCH_METADATA` adding `value` or `rule` to a collection root. |
 | `EAV_READONLY_COMPUTED_FIELD` | `SET_VALUE`, `DELETE`, or path-scoped `RESET` targets a field with an active `rule`. Update its inputs, run a subtree `RESET`, or use `PATCH_METADATA` to change or clear the rule. |
+| `EAV_COLLECTION_LIMIT_EXCEEDED` | Collection `compile()`, `AppendItem`, or `importState()` exceeds `maxCollectionRows`, `maxTotalCollectionRows`, or `[0, maxCollectionIndex]`. |
+| `EAV_MAX_DERIVED_COMMANDS_EXCEEDED` | Cumulative plugin `deriveCommands()` emissions exceed `maxDerivedCommands` in one transaction or `preview()`. |
 
 ## 5. Working agreements
 

@@ -20,6 +20,7 @@ import {
   type IBlackboard,
   type PatchMetadataCommand,
   PrecisionMode,
+  type ReadonlyBlackboard,
   type ValueNode,
 } from './model';
 import { cloneEvalError, cloneValue } from './transaction';
@@ -582,14 +583,34 @@ export function cloneValueNode(node: ValueNode): ValueNode {
   return { kind: 'error', error: cloneEvalError(node.error) };
 }
 
+function freezeEngineValue(value: ValueNode extends { value: infer V } ? V : unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  for (const item of value) {
+    freezeEngineValue(item);
+  }
+  return Object.freeze(value);
+}
+
+function freezeClonedValueNode(node: ValueNode): ValueNode {
+  if (node.kind === 'value') {
+    freezeEngineValue(node.value);
+    return Object.freeze(node);
+  }
+  if (node.error.dependencyChain !== undefined) {
+    Object.freeze(node.error.dependencyChain);
+  }
+  Object.freeze(node.error);
+  return Object.freeze(node);
+}
+
 export function createReadOnlyBlackboardView(
   blackboard: IBlackboard,
   cloneNode: (node: ValueNode) => ValueNode = cloneValueNode,
-): IBlackboard {
-  return {
+): ReadonlyBlackboard {
+  const view: IBlackboard = {
     get: (path: string) => {
       const node = blackboard.get(path);
-      return node ? cloneNode(node) : undefined;
+      return node ? freezeClonedValueNode(cloneNode(node)) : undefined;
     },
     set: () => {
       throw new EavProtocolError(
@@ -606,9 +627,10 @@ export function createReadOnlyBlackboardView(
     snapshot: () => {
       const snapshot: Record<string, ValueNode> = {};
       for (const [path, node] of Object.entries(blackboard.snapshot())) {
-        snapshot[path] = cloneNode(node);
+        snapshot[path] = freezeClonedValueNode(cloneNode(node));
       }
       return Object.freeze(snapshot);
     },
   };
+  return view;
 }

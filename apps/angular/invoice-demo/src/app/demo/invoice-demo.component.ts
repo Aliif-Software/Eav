@@ -4,9 +4,16 @@ import {
   EavFormService,
   EavHistoryService,
   EavNodeComponent,
+  provideEavEngineOptions,
   provideEavForm,
 } from '@aliifsoftware/eav-angular/runtime';
-import { CommandOrigin, CommandType, ResetMode, ResetScope } from '@aliifsoftware/eav-core';
+import {
+  CommandOrigin,
+  CommandType,
+  PrecisionMode,
+  ResetMode,
+  ResetScope,
+} from '@aliifsoftware/eav-core';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -16,6 +23,7 @@ import {
   signal,
 } from '@angular/core';
 
+import { deriveValidationBannerError } from '../../../../../shared/invoice-validation';
 import { EngineStatePanelComponent } from './engine-state-panel.component';
 import { InvoiceHistoryTableComponent } from './invoice-history-table.component';
 import { InvoiceSummaryPanelComponent } from './invoice-summary-panel.component';
@@ -26,7 +34,10 @@ import { invoiceSchema } from './invoice.schema';
   selector: 'eav-invoice-demo',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  providers: provideEavForm(),
+  providers: [
+    ...provideEavForm(),
+    provideEavEngineOptions({ defaultPrecision: PrecisionMode.Decimal }),
+  ],
   imports: [
     EavFormComponent,
     EavNodeComponent,
@@ -35,7 +46,7 @@ import { invoiceSchema } from './invoice.schema';
     InvoiceSummaryPanelComponent,
   ],
   template: `
-    <eav-form [schema]="schema">
+    <eav-form [schema]="schema" (submitted)="onValidSubmit()" (invalidSubmit)="onInvalidSubmit()">
       <div class="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold text-foreground tracking-tight">Invoice</h1>
@@ -111,7 +122,6 @@ import { invoiceSchema } from './invoice.schema';
               [showDiscount]="showDiscount()"
               [isFinalized]="isFinalized()"
               [validationError]="validationError()"
-              (finalize)="finalize()"
             />
             <eav-engine-state-panel class="block" [rows]="engineRows()" />
           </div>
@@ -174,36 +184,16 @@ export class InvoiceDemoComponent {
 
   readonly isFinalized = signal(false);
   readonly finalizedInvoices = signal<FinalizedInvoice[]>([]);
-  private readonly finalizeAttempted = signal(false);
-
-  readonly evaluationErrorMessage = computed<string | null>(() => {
-    const state = this.engineState();
-    for (const [path, node] of Object.entries(state)) {
-      if (
-        typeof node === 'object' &&
-        node !== null &&
-        'kind' in node &&
-        node.kind === 'error' &&
-        'error' in node &&
-        typeof node.error === 'object' &&
-        node.error !== null &&
-        'message' in node.error &&
-        'code' in node.error &&
-        this.formService.isFieldVisibleSafe(path)
-      ) {
-        return `Calculation error on ${path}: ${String(node.error.message)} (${String(node.error.code)})`;
-      }
-    }
-    return null;
-  });
+  private readonly showValidationBanner = signal(false);
 
   readonly validationError = computed<string | null>(() => {
-    if (!this.finalizeAttempted()) return null;
-    const evalError = this.evaluationErrorMessage();
-    if (evalError) return evalError;
-    if (this.itemCount() < 1) return 'At least one line item is required';
-    if (this.formService.invalid()) return 'Please fix the highlighted errors before finalizing.';
-    return null;
+    if (!this.showValidationBanner()) return null;
+    this.engineService.version();
+    return deriveValidationBannerError({
+      validations: this.engineService.validations(),
+      state: this.engineState(),
+      isVisible: (path) => this.formService.isFieldVisibleSafe(path),
+    });
   });
 
   readonly historyPageSize = 10;
@@ -260,16 +250,8 @@ export class InvoiceDemoComponent {
     }));
   });
 
-  finalize(): void {
-    this.finalizeAttempted.set(true);
-    if (
-      this.formService.invalid() ||
-      this.evaluationErrorMessage() !== null ||
-      this.itemCount() < 1
-    ) {
-      this.formService.markAllTouched();
-      return;
-    }
+  onValidSubmit(): void {
+    this.showValidationBanner.set(false);
 
     const captured = this.captureSummary();
     const invoice: FinalizedInvoice = {
@@ -281,15 +263,19 @@ export class InvoiceDemoComponent {
     this.finalizedInvoices.update((list) => [invoice, ...list]);
     this.snapshot.set(captured);
     this.isFinalized.set(true);
-    this.finalizeAttempted.set(false);
 
     this.engineService.clearCollection('items');
+  }
+
+  onInvalidSubmit(): void {
+    this.showValidationBanner.set(true);
+    this.formService.markAllTouched();
   }
 
   reset(): void {
     this.isFinalized.set(false);
     this.snapshot.set(null);
-    this.finalizeAttempted.set(false);
+    this.showValidationBanner.set(false);
     this.historyCurrentPage.set(0);
     this.engineService.batch((dispatch) => {
       for (const path of [
@@ -306,8 +292,15 @@ export class InvoiceDemoComponent {
           origin: CommandOrigin.System,
         });
       }
+      for (const item of this.sampleItems) {
+        dispatch({
+          type: CommandType.AppendItem,
+          path: 'items',
+          payload: item,
+          origin: CommandOrigin.System,
+        });
+      }
     });
-    this.addSampleItems();
     this.history.clear();
   }
 

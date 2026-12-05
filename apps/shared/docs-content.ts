@@ -110,7 +110,7 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
             label: '@aliifsoftware/eav-react',
             href: npm('eav-react'),
             description:
-              'React 19 hooks, form context, history, and headless field, node, and collection primitives.',
+              'React 18 and 19 hooks, form context, history, and headless field, node, and collection primitives.',
           },
         ],
       },
@@ -151,9 +151,9 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
       {
         title: 'Requirements',
         bullets: [
-          'Node.js 20 or newer for core and React; Node.js 22.22.3 or newer for the Angular 22 adapter.',
+          'Node.js 24 (`^24.15.0`) or Node.js 26 (`^26.0.0`) across core and adapters.',
           'pnpm 11 or newer for the workspace. npm and yarn work for consuming the published packages.',
-          'Angular 22.3+ for the Angular adapter, React 19+ for the React adapter.',
+          'Angular 22.3+ for the Angular adapter, React 18 or 19 (^18.0.0 || ^19.0.0) for the React adapter.',
         ],
       },
       {
@@ -295,7 +295,7 @@ lintSchema(schema); // { ok: boolean, issues: [...] }`,
           'preview(commands): dry-run commands in an isolated frame, returning the projected ChangeSet and rolling back without side effects.',
           'isInTransaction() and isEmitting(): inspect active transaction and subscriber emit state.',
           'subscribe(listener): observe committed ChangeSets; returns an unsubscribe function.',
-          'getBlackboard().snapshot() and explain(path): inspect raw value and error nodes, dependencies, visibility, and validations.',
+          'getBlackboard() returns ReadonlyBlackboard (`get` and `snapshot`), and explain(path) inspects raw value and error nodes, dependencies, visibility, and validations.',
         ],
         code: `import { CommandOrigin, CommandType } from '@aliifsoftware/eav-core';
 
@@ -320,7 +320,7 @@ unsubscribe();`,
       {
         title: 'Rules and functions',
         paragraphs: [
-          'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
+          'Rules are expressions over paths. They support arithmetic, comparisons, boolean operators, string literals, strict boolean ternary cond ? a : b conditionals, and a fixed set of built-in functions. Custom functions must be registered before compile().',
         ],
         table: {
           columns: ['Function', 'Arity', 'Purpose'],
@@ -392,7 +392,7 @@ roundSignificant(1234.56, 3); // '1230'`,
           'getValidationResults() and getValidationSummary(): inspect merged sync and async results, or await pending async validators before submit.',
           'getValidationState(path) and getFieldSlice(path): read cached per-field state and validation slices.',
           'subscribeToValidations(listener): react to sync and async validation changes.',
-          'AsyncValidationService: debounced async validators with AbortController cancellation and automatic epoch invalidation.',
+          'AsyncValidationService: debounced async validators with AbortController cancellation, execution timeoutMs enforcement (default 5000ms), and automatic epoch invalidation.',
         ],
         code: `import { AsyncValidationService, EavEngine, EavValidation } from '@aliifsoftware/eav-core';
 
@@ -521,6 +521,14 @@ engine.importState(result.state);`,
               'Transaction operation called without an active transaction',
             ],
             ['EAV_READONLY_BLACKBOARD', 'Direct mutation attempted on read-only public blackboard'],
+            [
+              'EAV_COLLECTION_LIMIT_EXCEEDED',
+              'Collection row count or sparse index exceeded EngineLimit / EngineOptions bounds',
+            ],
+            [
+              'EAV_MAX_DERIVED_COMMANDS_EXCEEDED',
+              'Cumulative plugin deriveCommands() emissions exceeded maxDerivedCommands in one transaction',
+            ],
             ['EAV_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
             ['EAV_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
             ['EAV_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],
@@ -954,6 +962,14 @@ const history = useEavHistory(eav.engine);
               'Transaction operation called without an active transaction',
             ],
             ['EAV_READONLY_BLACKBOARD', 'Direct mutation attempted on read-only public blackboard'],
+            [
+              'EAV_COLLECTION_LIMIT_EXCEEDED',
+              'Collection row count or sparse index exceeded EngineLimit / EngineOptions bounds',
+            ],
+            [
+              'EAV_MAX_DERIVED_COMMANDS_EXCEEDED',
+              'Cumulative plugin deriveCommands() emissions exceeded maxDerivedCommands in one transaction',
+            ],
             ['EAV_REGISTRY_FROZEN', 'Function registration attempted after compile()'],
             ['EAV_DUPLICATE_FUNCTION', 'Function name was registered more than once'],
             ['EAV_INVALID_VALIDATOR_NAME', 'Validator registered with an empty name'],

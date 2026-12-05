@@ -36,7 +36,10 @@ describe('FunctionRegistry', () => {
       registry.register(fn);
       const retrieved = registry.get('TEST');
 
-      expect(retrieved).toBe(fn);
+      expect(retrieved).toStrictEqual(fn);
+      expect(Object.isFrozen(retrieved)).toBe(true);
+      expect(Object.isFrozen(retrieved?.arity)).toBe(true);
+      expect(Object.isFrozen(fn)).toBe(false);
     });
 
     it('should return undefined for unknown function', () => {

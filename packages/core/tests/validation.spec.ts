@@ -4,7 +4,7 @@ import { CommandOrigin, CommandType, ErrorCode, ValidationRuleName } from '../sr
 import { EavEngine } from '../src/core/engine';
 import { EavSchema, HiddenValueBehavior, PrecisionMode, SetValueCommand } from '../src/core/model';
 import { AsyncValidationService, createUniqueValidator } from '../src/validation/async-validation';
-import { EavValidation } from '../src/validation/eav-validation';
+import { EavValidation, type ValidationResult } from '../src/validation/eav-validation';
 
 describe('EavValidation', () => {
   let engine: EavEngine;
@@ -1212,5 +1212,511 @@ describe('validation and hidden fields', () => {
 
     validation.destroy();
     engine.destroy();
+  });
+
+  it('reports ValidationSummary.ready as false before compile() and true once compiled validly', async () => {
+    const freshEngine = new EavEngine();
+    const freshValidation = new EavValidation(freshEngine);
+
+    const beforeCompile = await freshValidation.getValidationSummary();
+    expect(beforeCompile.valid).toBe(true);
+    expect(beforeCompile.ready).toBe(false);
+    expect(beforeCompile.evaluationErrors).toEqual({});
+
+    freshEngine.compile({
+      amount: { value: 10, validations: [{ rule: 'value > 0', message: 'Positive required' }] },
+    });
+
+    const afterCompile = await freshValidation.getValidationSummary();
+    expect(afterCompile.valid).toBe(true);
+    expect(afterCompile.ready).toBe(true);
+    expect(afterCompile.evaluationErrors).toEqual({});
+
+    freshValidation.destroy();
+    freshEngine.destroy();
+  });
+
+  it('enforces execution timeoutMs separately from debounceMs, handles timeoutMs: 0, and clears timers on external cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const testEngine = new EavEngine();
+      const testValidation = new EavValidation(testEngine);
+      expect(() => new AsyncValidationService(testValidation, { timeoutMs: -1 })).toThrow(
+        RangeError,
+      );
+      expect(() => new AsyncValidationService(testValidation, { timeoutMs: Number.NaN })).toThrow(
+        RangeError,
+      );
+
+      testEngine.compile(
+        { username: { value: 'alice', validations: [{ rule: 'required', message: 'Required' }] } },
+        { schemaVersion: '1.0' },
+      );
+
+      // 1. Timeout excludes debounceMs, notifies once, settles validateAsync/getValidationSummary,
+      // aborts signal, removes pending entry, and discards late completions.
+      const timedService = new AsyncValidationService(testValidation, {
+        debounceMs: 50,
+        timeoutMs: 25,
+      });
+
+      let resolveHung: (resp: {
+        path: string;
+        valid: boolean;
+        message?: string;
+      }) => void = () => {};
+      let settleHung: () => void = () => {};
+      let started = false;
+      let capturedSignal: AbortSignal | undefined;
+      let hungSettledPromise = new Promise<void>((resolve) => {
+        settleHung = resolve;
+      });
+
+      timedService.registerAsyncValidator('username', async ({ path, signal }) => {
+        started = true;
+        capturedSignal = signal;
+        const response = await new Promise<{ path: string; valid: boolean; message?: string }>(
+          (resolve) => {
+            resolveHung = resolve;
+          },
+        );
+        settleHung();
+        return { ...response, path };
+      });
+
+      const validationEvents: Array<Array<{ path: string; valid: boolean }>> = [];
+      const unsub = testValidation.subscribeToValidations((results) => {
+        validationEvents.push(results.map((r) => ({ path: r.path, valid: r.valid })));
+      });
+
+      const pendingTimeout = timedService.validateAsync('username', 'alice');
+
+      // Debounce is 50ms: at 49ms validator has not started and no timeout has armed.
+      await vi.advanceTimersByTimeAsync(49);
+      expect(started).toBe(false);
+
+      // At 50ms validator starts; at +24ms (total 74ms) execution has not timed out yet.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(started).toBe(true);
+      expect(capturedSignal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(24);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // At +1ms more (25ms execution elapsed), timeout fires cleanly.
+      await vi.advanceTimersByTimeAsync(1);
+      const timedOutResult = await pendingTimeout;
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(timedOutResult.valid).toBe(false);
+      expect(timedOutResult.errors).toEqual([
+        { message: 'Async validation timed out', rule: ValidationRuleName.Async },
+      ]);
+      expect(validationEvents).toEqual([[{ path: 'username', valid: false }]]);
+
+      const summary = await testValidation.getValidationSummary();
+      expect(summary.valid).toBe(false);
+      expect(summary.ready).toBe(false);
+      expect(summary.errorsByPath['username']).toEqual(['Async validation timed out']);
+
+      // Late completion of the hung validator after timeout is discarded cleanly with zero extra notifications.
+      resolveHung({ path: 'username', valid: true });
+      await hungSettledPromise;
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(validationEvents).toHaveLength(1);
+      expect(timedService.getResolvedResults()).toHaveLength(1);
+      expect(timedService.getResolvedResults()[0]?.errors[0]?.message).toBe(
+        'Async validation timed out',
+      );
+
+      // 2. timeoutMs: 0 disables service-level execution timeouts cleanly.
+      unsub();
+      timedService.destroy();
+      const disabledService = new AsyncValidationService(testValidation, {
+        debounceMs: 10,
+        timeoutMs: 0,
+      });
+      let resolveSlow: (resp: {
+        path: string;
+        valid: boolean;
+        message?: string;
+      }) => void = () => {};
+      let slowStarted = false;
+      disabledService.registerAsyncValidator('username', async ({ path }) => {
+        slowStarted = true;
+        const resp = await new Promise<{ path: string; valid: boolean; message?: string }>(
+          (resolve) => {
+            resolveSlow = resolve;
+          },
+        );
+        return { ...resp, path };
+      });
+      const slowPromise = disabledService.validateAsync('username', 'bob');
+      await vi.advanceTimersByTimeAsync(10);
+      expect(slowStarted).toBe(true);
+      await vi.advanceTimersByTimeAsync(10_000);
+      resolveSlow({ path: 'username', valid: true });
+      expect((await slowPromise).valid).toBe(true);
+      disabledService.destroy();
+
+      // 3. Active timeout timer is cleared cleanly with zero spurious timeout error/notification on:
+      // (a) superseding edit / cancelPendingValidation, (b) compile(), (c) importState(), (d) destroy()
+      const clearTestService = new AsyncValidationService(testValidation, {
+        debounceMs: 10,
+        timeoutMs: 25,
+      });
+      let clearResolve: (resp: { path: string; valid: boolean }) => void = () => {};
+      clearTestService.registerAsyncValidator('username', () => {
+        return new Promise<{ path: string; valid: boolean }>((resolve) => {
+          clearResolve = resolve;
+        });
+      });
+
+      const cancelEvents: Array<Array<{ path: string; valid: boolean }>> = [];
+      const unsubCancel = testValidation.subscribeToValidations((results) => {
+        cancelEvents.push(results.map((r) => ({ path: r.path, valid: r.valid })));
+      });
+
+      // (a) cancelPendingValidation() / superseding edit
+      const pEdit = clearTestService.validateAsync('username', 'v1');
+      await vi.advanceTimersByTimeAsync(10);
+      clearTestService.cancelPendingValidation('username');
+      expect((await pEdit).valid).toBe(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(clearTestService.getResolvedResults()).toEqual([]);
+
+      // (b) engine.compile()
+      const pCompile = clearTestService.validateAsync('username', 'v2');
+      await vi.advanceTimersByTimeAsync(10);
+      testEngine.compile({ username: { value: 'v2' } }, { schemaVersion: '2.0' });
+      expect((await pCompile).valid).toBe(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(clearTestService.getResolvedResults()).toEqual([]);
+
+      // (c) engine.importState()
+      const pImport = clearTestService.validateAsync('username', 'v3');
+      await vi.advanceTimersByTimeAsync(10);
+      testEngine.importState({
+        version: 1,
+        schemaVersion: '2.0',
+        values: { username: 'imported' },
+        errors: {},
+      });
+      expect((await pImport).valid).toBe(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(clearTestService.getResolvedResults()).toEqual([]);
+
+      // (d) asyncService.destroy()
+      const pDestroy = clearTestService.validateAsync('username', 'v4');
+      await vi.advanceTimersByTimeAsync(10);
+      clearTestService.destroy();
+      expect((await pDestroy).valid).toBe(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(cancelEvents.flat().some((entry) => entry.valid === false)).toBe(false);
+
+      clearResolve({ path: 'username', valid: true });
+      unsubCancel();
+      testValidation.destroy();
+      testEngine.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('settles cleanly when a sync validator throws on timeout and discards timeout output if abort() imports state', async () => {
+    vi.useFakeTimers();
+    try {
+      // (a) Throwing custom sync validator on the same field does not prevent timeout settlement
+      // or leak pending promises.
+      const crashEngine = new EavEngine();
+      const crashValidation = new EavValidation(crashEngine);
+      let shouldThrowSync = false;
+      crashValidation.registerValidator('syncCrash', () => {
+        if (shouldThrowSync) {
+          throw new Error('Sync validator crashed');
+        }
+        return true;
+      });
+      crashEngine.compile({
+        username: { value: 'alice', validations: [{ rule: 'syncCrash', message: 'Sync failed' }] },
+      });
+      shouldThrowSync = true;
+
+      const crashService = new AsyncValidationService(crashValidation, {
+        debounceMs: 10,
+        timeoutMs: 25,
+      });
+      crashService.registerAsyncValidator('username', () => new Promise(() => {}));
+
+      const pendingCrash = crashService.validateAsync('username', 'alice');
+      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(25);
+
+      const crashResult = await pendingCrash;
+      expect(crashResult.valid).toBe(false);
+      expect(crashResult.errors).toEqual([
+        { message: 'Validation rule "syncCrash" threw an unexpected error', rule: 'syncCrash' },
+        { message: 'Async validation timed out', rule: ValidationRuleName.Async },
+      ]);
+      await expect(crashService.waitForPending()).resolves.toHaveLength(1);
+
+      crashService.destroy();
+      crashValidation.destroy();
+      crashEngine.destroy();
+
+      // (b) An abort listener on request.signal that calls engine.importState() during timeout
+      // finalization prevents the stale timeout error from publishing onto the newly imported state.
+      const abortEngine = new EavEngine();
+      const abortValidation = new EavValidation(abortEngine);
+      abortEngine.compile({ username: { value: 'old' } }, { schemaVersion: '1.0' });
+
+      const abortService = new AsyncValidationService(abortValidation, {
+        debounceMs: 10,
+        timeoutMs: 25,
+      });
+      abortService.registerAsyncValidator('username', ({ signal }) => {
+        signal.addEventListener('abort', () => {
+          abortEngine.importState({
+            version: 1,
+            schemaVersion: '1.0',
+            values: { username: 'reimported' },
+            errors: {},
+          });
+        });
+        return new Promise(() => {});
+      });
+
+      const publishedEvents: Array<Array<{ path: string; valid: boolean }>> = [];
+      const unsub = abortValidation.subscribeToValidations((results) => {
+        publishedEvents.push(results.map((r) => ({ path: r.path, valid: r.valid })));
+      });
+
+      const pendingImport = abortService.validateAsync('username', 'pending');
+      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(25);
+
+      const abortResult = await pendingImport;
+      expect(abortResult.valid).toBe(true);
+      expect(abortEngine.getBlackboard().get('username')).toEqual({
+        kind: 'value',
+        value: 'reimported',
+      });
+      expect(abortService.getResolvedResults()).toEqual([]);
+      expect(abortValidation.getValidationResults()).toEqual([]);
+      expect(publishedEvents.flat()).toEqual([]);
+
+      const summary = await abortValidation.getValidationSummary();
+      expect(summary.valid).toBe(true);
+      expect(summary.ready).toBe(true);
+
+      unsub();
+      abortService.destroy();
+      abortValidation.destroy();
+      abortEngine.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('catches throwing sync validators consistently across validateField, validateFieldValue, validateAll, and getValidationSummary', async () => {
+    const logger = { warn: vi.fn(), error: vi.fn() };
+    const testEngine = new EavEngine({ logger });
+    const testValidation = new EavValidation(testEngine);
+    const boom = new Error('sync boom');
+
+    testValidation.registerValidator('crashRule', () => {
+      throw boom;
+    });
+    testEngine.compile({
+      fieldA: {
+        value: 'hello',
+        validations: [{ rule: 'crashRule', message: 'Fallback message', severity: 'warning' }],
+      },
+    });
+
+    const expectedError = {
+      message: 'Validation rule "crashRule" threw an unexpected error',
+      rule: 'crashRule',
+    };
+    const expectedResult = {
+      path: 'fieldA',
+      valid: false,
+      errors: [expectedError],
+      warnings: [],
+    };
+
+    expect(testValidation.validateField('fieldA')).toEqual(expectedResult);
+    expect(testValidation.validateFieldValue('fieldA', 'hello')).toEqual(expectedResult);
+    expect(testValidation.validateAll()).toEqual([expectedResult]);
+
+    const summary = await testValidation.getValidationSummary();
+    expect(summary.valid).toBe(false);
+    expect(summary.ready).toBe(false);
+    expect(summary.errorsByPath['fieldA']).toEqual([expectedError.message]);
+    expect(logger.error).toHaveBeenCalled();
+
+    testValidation.destroy();
+    testEngine.destroy();
+  });
+
+  it('settles async promises and preserves invalid summary when notification fails during finalizeRequest()', async () => {
+    vi.useFakeTimers();
+    try {
+      const logger = { warn: vi.fn(), error: vi.fn() };
+      const testEngine = new EavEngine({ logger });
+      const testValidation = new EavValidation(testEngine);
+      testEngine.compile({ username: { value: 'alice' } });
+
+      const notifySpy = vi
+        .spyOn(testValidation, 'notifyValidationListeners')
+        .mockImplementation(() => {
+          throw new Error('notify boom');
+        });
+
+      const asyncService = new AsyncValidationService(testValidation, {
+        debounceMs: 10,
+        timeoutMs: 25,
+      });
+      asyncService.registerAsyncValidator('username', () => new Promise(() => {}));
+
+      const pending = asyncService.validateAsync('username', 'alice');
+      await vi.advanceTimersByTimeAsync(10);
+      await vi.advanceTimersByTimeAsync(25);
+
+      const settled = await pending;
+      expect(settled.valid).toBe(false);
+      expect(settled.errors).toEqual([
+        { message: 'Async validation timed out', rule: ValidationRuleName.Async },
+      ]);
+      await expect(asyncService.waitForPending()).resolves.toHaveLength(1);
+      expect(notifySpy).toHaveBeenCalledTimes(1);
+      expect(logger.error).toHaveBeenCalled();
+
+      const summary = await testValidation.getValidationSummary();
+      expect(summary.valid).toBe(false);
+      expect(summary.ready).toBe(false);
+
+      notifySpy.mockRestore();
+      asyncService.destroy();
+      testValidation.destroy();
+      testEngine.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns deeply frozen validation results, summaries, slices, and async results so mutations cannot corrupt readiness', async () => {
+    const testEngine = new EavEngine();
+    const testValidation = new EavValidation(testEngine);
+    testEngine.compile({
+      requiredField: {
+        value: '',
+        validations: [{ rule: ValidationRuleName.Required, message: 'Required' }],
+      },
+      tags: { value: ['alpha'] },
+      badComputed: { rule: '1 / 0' },
+      username: { value: 'taken' },
+    });
+
+    // Compile-time readonly checks for ValidationResult and ValidationSummary.
+    type AssertReadonlyErrors = 'push' extends keyof ValidationResult['errors'] ? never : true;
+    type AssertReadonlyResults = 'push' extends keyof Awaited<
+      ReturnType<EavValidation['getValidationSummary']>
+    >['results']
+      ? never
+      : true;
+    const readonlyChecks: readonly [AssertReadonlyErrors, AssertReadonlyResults] = [true, true];
+    expect(readonlyChecks).toEqual([true, true]);
+
+    // Exact reproduction reported for cached sync validation result mutation.
+    const fieldResult = testValidation.validateField('requiredField');
+    expect(Object.isFrozen(fieldResult)).toBe(true);
+    expect(Object.isFrozen(fieldResult.errors)).toBe(true);
+    expect(Object.isFrozen(fieldResult.errors[0])).toBe(true);
+    expect(Object.isFrozen(fieldResult.warnings)).toBe(true);
+
+    const mutableResult = fieldResult as unknown as {
+      valid: boolean;
+      errors: Array<{ message: string; rule: string }>;
+    };
+    expect(() => {
+      mutableResult.valid = true;
+    }).toThrow(TypeError);
+    expect(() => {
+      mutableResult.errors.length = 0;
+    }).toThrow(TypeError);
+    expect(() => {
+      const first = mutableResult.errors[0];
+      if (first) first.message = 'tampered';
+    }).toThrow(TypeError);
+
+    // Collections returned by validateAll, validatePaths, validateSubtree, getValidationResults are frozen.
+    expect(Object.isFrozen(testValidation.validateAll())).toBe(true);
+    expect(Object.isFrozen(testValidation.validatePaths(['requiredField']))).toBe(true);
+    expect(Object.isFrozen(testValidation.validateSubtree('requiredField'))).toBe(true);
+    expect(Object.isFrozen(testValidation.validateFieldValue('requiredField', ''))).toBe(true);
+    expect(Object.isFrozen(testValidation.getValidationResults())).toBe(true);
+
+    // Cached FieldSlice value array is also deeply frozen.
+    const slice = testValidation.getFieldSlice('tags');
+    expect(Object.isFrozen(slice)).toBe(true);
+    expect(Object.isFrozen(slice.value)).toBe(true);
+    expect(() => {
+      if (Array.isArray(slice.value)) {
+        (slice.value as string[]).push('tampered');
+      }
+    }).toThrow(TypeError);
+
+    // AsyncValidationService resolved results and waitForPending outputs are deeply frozen.
+    const asyncService = new AsyncValidationService(testValidation, { debounceMs: 0 });
+    asyncService.registerAsyncValidator('username', async ({ path }) => ({
+      path,
+      valid: false,
+      message: 'Already taken',
+    }));
+    const emitted: Array<readonly ValidationResult[]> = [];
+    const unsub = testValidation.subscribeToValidations((results) => {
+      emitted.push(results);
+    });
+
+    const asyncResult = await asyncService.validateAsync('username', 'taken');
+    expect(Object.isFrozen(asyncResult)).toBe(true);
+    expect(Object.isFrozen(asyncResult.errors)).toBe(true);
+    expect(Object.isFrozen(asyncResult.errors[0])).toBe(true);
+
+    const resolved = asyncService.getResolvedResults();
+    expect(Object.isFrozen(resolved)).toBe(true);
+    expect(Object.isFrozen(resolved[0])).toBe(true);
+    expect(Object.isFrozen(resolved[0]?.errors)).toBe(true);
+    expect(Object.isFrozen(resolved[0]?.errors[0])).toBe(true);
+    expect(() => {
+      const mutableAsync = resolved[0] as unknown as { valid: boolean; errors: unknown[] };
+      mutableAsync.valid = true;
+    }).toThrow(TypeError);
+    expect(() => {
+      const mutableAsync = resolved[0] as unknown as { errors: unknown[] };
+      mutableAsync.errors.length = 0;
+    }).toThrow(TypeError);
+    expect(Object.isFrozen(emitted[0])).toBe(true);
+
+    const waited = await asyncService.waitForPending();
+    expect(Object.isFrozen(waited)).toBe(true);
+
+    // Summary and all nested containers remain uncorrupted and deeply frozen.
+    const summary = await testValidation.getValidationSummary();
+    expect(summary.valid).toBe(false);
+    expect(summary.ready).toBe(false);
+    expect(summary.errorsByPath['requiredField']).toEqual(['Required']);
+    expect(summary.errorsByPath['username']).toEqual(['Already taken']);
+    expect(Object.isFrozen(summary)).toBe(true);
+    expect(Object.isFrozen(summary.results)).toBe(true);
+    expect(Object.isFrozen(summary.errorsByPath)).toBe(true);
+    expect(Object.isFrozen(summary.errorsByPath['requiredField'])).toBe(true);
+    expect(Object.isFrozen(summary.evaluationErrors)).toBe(true);
+    expect(Object.isFrozen(summary.evaluationErrors['badComputed'])).toBe(true);
+
+    unsub();
+    asyncService.destroy();
+    testValidation.destroy();
+    testEngine.destroy();
   });
 });

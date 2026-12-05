@@ -1,7 +1,7 @@
 import { CommandOrigin, CommandType, type EngineValue } from '@aliifsoftware/eav-core';
 import type { ReactNode } from 'react';
 
-import type { EavCollectionRow } from '../engine-version';
+import { publishIfUnpublishedChange, type EavCollectionRow } from '../engine-version';
 import { useEavCollection } from '../use-eav-collection';
 import type { EavEngineSource } from '../use-eav-field';
 import { useEavEngineContext } from './eav-form';
@@ -51,6 +51,13 @@ export function EavCollection({ engine: engineProp, path, children }: EavCollect
     );
   }
 
+  const validation = engineProp
+    ? 'engine' in engineProp
+      ? 'validation' in engineProp
+        ? engineProp.validation
+        : engineProp
+      : undefined
+    : engineCtx?.validation;
   const { rows, resolveFieldPath, append, removeAt, removeByKey } = useEavCollection(
     rawEngine,
     path,
@@ -60,7 +67,7 @@ export function EavCollection({ engine: engineProp, path, children }: EavCollect
   const clear = () => {
     const descending = [...indices].sort((a, b) => b - a);
     if (descending.length === 0) return;
-    rawEngine.batch((dispatch) => {
+    const changeSet = rawEngine.batch((dispatch) => {
       for (const idx of descending) {
         dispatch({
           type: CommandType.RemoveItem,
@@ -70,6 +77,7 @@ export function EavCollection({ engine: engineProp, path, children }: EavCollect
         });
       }
     });
+    publishIfUnpublishedChange(rawEngine, changeSet, validation);
   };
 
   return (

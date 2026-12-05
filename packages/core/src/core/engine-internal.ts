@@ -22,7 +22,7 @@ export interface EngineLifecycleObserver {
   onFieldRemoved?(path: string): void;
   onSchemaRestored?(schema: Readonly<EavSchema>): void;
   onRollback?(): void;
-  onBeforeImportState?(): void;
+  onAfterImportCommit?(): void;
   onBeforeEmit?(changeSet: ChangeSet): void;
   onAfterSilentCommit?(changeSet: ChangeSet): void;
   onDestroy?(): void;

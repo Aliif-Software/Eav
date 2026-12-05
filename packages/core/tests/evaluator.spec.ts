@@ -1052,5 +1052,38 @@ describe('Evaluator', () => {
         }
       }
     });
+
+    it('requires a strict boolean condition in ternary expressions and preserves short-circuiting', () => {
+      for (const expr of [
+        '1 ? "a" : "b"',
+        '0 ? "a" : "b"',
+        '"" ? "a" : "b"',
+        '"yes" ? "a" : "b"',
+        'null ? "a" : "b"',
+      ]) {
+        const parsed = parser.parse(expr);
+        expect(parsed.ok).toBe(true);
+        if (parsed.ok) {
+          const evaluated = evaluator.evaluate(parsed.node, {});
+          expect(evaluated.ok).toBe(false);
+          if (!evaluated.ok) {
+            expect(evaluated.error.code).toBe(ErrorCode.EvalTypeMismatch);
+            expect(evaluated.error.message).toBe('Ternary condition must evaluate to a boolean');
+          }
+        }
+      }
+
+      const trueBranch = parser.parse('true ? 10 : 1 / 0');
+      expect(trueBranch.ok).toBe(true);
+      if (trueBranch.ok) {
+        expect(evaluator.evaluate(trueBranch.node, {})).toEqual({ ok: true, value: 10 });
+      }
+
+      const falseBranch = parser.parse('false ? 1 / 0 : 20');
+      expect(falseBranch.ok).toBe(true);
+      if (falseBranch.ok) {
+        expect(evaluator.evaluate(falseBranch.node, {})).toEqual({ ok: true, value: 20 });
+      }
+    });
   });
 });

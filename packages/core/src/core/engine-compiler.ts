@@ -8,7 +8,11 @@ import {
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
 } from './collection-runtime';
-import { resolveFieldPrecision } from './engine-evaluation';
+import {
+  hasConcreteRowPrecisionOverride,
+  normalizeWildcardPath,
+  resolveFieldPrecision,
+} from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
 import { EavProtocolError } from './errors';
@@ -47,6 +51,9 @@ export interface EngineCompilerRuntime {
   readonly frameManager: TransactionFrameManager;
   readonly lifecycleObservers: ReadonlySet<EngineLifecycleObserver>;
   readonly defaultPrecision: PrecisionMode | undefined;
+  readonly maxCollectionRows: number;
+  readonly maxTotalCollectionRows: number;
+  readonly maxCollectionIndex: number;
   readonly stagePendingValue: (path: string, node: ValueNode) => void;
   readonly stagePendingDeletion: (path: string) => void;
   readonly recomputeField: (path: string) => void;
@@ -54,6 +61,7 @@ export interface EngineCompilerRuntime {
   readonly clearDecimalEvaluator: () => void;
   readonly restoreStateBackup: (backup: EngineStateBackup) => void;
   readonly bumpSchemaRevision: () => void;
+  readonly markWildcardPrecisionOverride: (normalizedWildcardPath: string) => void;
 }
 
 function notifyLifecycleObservers(
@@ -66,9 +74,9 @@ function notifyLifecycleObservers(
   }
 }
 
-function normalizeWildcardPath(path: string): string | undefined {
+function toConcreteWildcardKey(path: string): string | undefined {
   if (!path.includes('[')) return undefined;
-  const normalized = path.replace(/\[\d+\]/g, '[*]');
+  const normalized = normalizeWildcardPath(path);
   return normalized === path ? undefined : normalized;
 }
 
@@ -76,7 +84,7 @@ export function registerWildcardConcretePath(
   wildcardConcretePaths: Map<string, Set<string>>,
   path: string,
 ): void {
-  const normalized = normalizeWildcardPath(path);
+  const normalized = toConcreteWildcardKey(path);
   if (!normalized) return;
   let bucket = wildcardConcretePaths.get(normalized);
   if (!bucket) {
@@ -90,7 +98,7 @@ export function unregisterWildcardConcretePath(
   wildcardConcretePaths: Map<string, Set<string>>,
   path: string,
 ): void {
-  const normalized = normalizeWildcardPath(path);
+  const normalized = toConcreteWildcardKey(path);
   if (!normalized) return;
   const bucket = wildcardConcretePaths.get(normalized);
   if (!bucket) return;
@@ -164,6 +172,13 @@ export function compileField(
   if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
     rt.ensureDecimalEvaluator();
   }
+  const normalizedOverrideKey = toConcreteWildcardKey(path);
+  if (
+    normalizedOverrideKey !== undefined &&
+    hasConcreteRowPrecisionOverride(rt.getSchema(), path, field)
+  ) {
+    rt.markWildcardPrecisionOverride(normalizedOverrideKey);
+  }
   rt.visibilityStore.updateIndexes(path, compiled);
   registerWildcardConcretePath(rt.getWildcardConcretePaths(), path);
 
@@ -208,12 +223,26 @@ export function initializeComputedValues(rt: EngineCompilerRuntime): void {
   });
 }
 
+function schemaHasDecimalField(
+  schema: EavSchema,
+  defaultPrecision: PrecisionMode | undefined,
+): boolean {
+  for (const field of Object.values(schema)) {
+    if (resolveFieldPrecision(field, defaultPrecision) === PrecisionMode.Decimal) {
+      return true;
+    }
+    const itemSchema: EavSchema | undefined = field.collection?.itemSchema;
+    if (itemSchema !== undefined && schemaHasDecimalField(itemSchema, defaultPrecision)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function initializePrecision(rt: EngineCompilerRuntime): void {
   const hasDecimal =
     rt.defaultPrecision === PrecisionMode.Decimal ||
-    Array.from(rt.getCompiledFields().values()).some(
-      (f) => resolveFieldPrecision(f.field, rt.defaultPrecision) === PrecisionMode.Decimal,
-    );
+    schemaHasDecimalField(rt.getSchema(), rt.defaultPrecision);
   if (hasDecimal) {
     rt.ensureDecimalEvaluator();
   } else {
@@ -298,6 +327,29 @@ export function handleAppendItem(
   const prevRowKeySeq = rt.rowRegistry.getRowKeySeq();
   const prevMaxIndex = rt.rowRegistry.getMaxIndex(command.path);
   const nextIndex = explicitIndex !== undefined ? explicitIndex : (prevMaxIndex ?? -1) + 1;
+  if (!Number.isSafeInteger(nextIndex) || nextIndex < 0 || nextIndex > rt.maxCollectionIndex) {
+    throw new EavProtocolError(
+      ErrorCode.CollectionLimitExceeded,
+      `Collection "${command.path}" index ${nextIndex} exceeds allowed range [0, ${rt.maxCollectionIndex}]`,
+    );
+  }
+  const existingRowCount = rt.rowRegistry.getRowCount(command.path);
+  const alreadyExists =
+    explicitIndex !== undefined && rt.rowRegistry.getRowKey(command.path, nextIndex) !== undefined;
+  if (!alreadyExists) {
+    if (existingRowCount + 1 > rt.maxCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Collection "${command.path}" exceeds maximum rows (${rt.maxCollectionRows})`,
+      );
+    }
+    if (rt.rowRegistry.getTotalRowCount() + 1 > rt.maxTotalCollectionRows) {
+      throw new EavProtocolError(
+        ErrorCode.CollectionLimitExceeded,
+        `Engine total collection rows exceed maximum (${rt.maxTotalCollectionRows})`,
+      );
+    }
+  }
   const result = executeAppendCollectionItem(
     command,
     schema,

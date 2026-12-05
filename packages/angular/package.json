@@ -2,7 +2,9 @@
 	"name": "@aliifsoftware/eav-angular",
 	"version": "0.1.0-rc.6",
 	"description": "Angular Signal Forms adapter and field registry for @aliifsoftware/eav-core",
-	"sideEffects": false,
+	"sideEffects": [
+		"*.css"
+	],
 	"main": "./dist/index.js",
 	"module": "./dist/index.mjs",
 	"types": "./dist/index.d.ts",
@@ -22,10 +24,12 @@
 			"import": "./dist/schema-transform.mjs",
 			"require": "./dist/schema-transform.js"
 		},
+		"./styles.css": "./styles.css",
 		"./package.json": "./package.json"
 	},
 	"files": [
 		"dist",
+		"styles.css",
 		"README.md",
 		"CHANGELOG.md"
 	],
@@ -65,7 +69,7 @@
 	},
 	"homepage": "https://github.com/Aliif-Software/Eav#readme",
 	"engines": {
-		"node": ">=22.22.3"
+		"node": "^24.15.0 || ^26.0.0"
 	},
 	"dependencies": {
 		"@aliifsoftware/eav-core": "workspace:^"
@@ -85,14 +89,10 @@
 		"@angular/forms": "^22.3.0",
 		"@angular/platform-browser": "^22.3.0",
 		"@types/node": "^26.6.11",
-		"autoprefixer": "^10.7.0",
-		"daisyui": "^5.8.3",
 		"oxfmt": "^0.80.0",
 		"oxlint": "^1.95.0",
-		"postcss": "^8.5.34",
 		"rolldown": "^1.3.4",
 		"rxjs": "^7.8.2",
-		"tailwindcss": "^4.3.5",
 		"typescript": "~6.0.3",
 		"vitest": "^5.1.2"
 	},

@@ -52,6 +52,8 @@ export const ErrorCode = {
   InvalidTimeZone: 'EAV_INVALID_TIME_ZONE',
   InvalidCommand: 'EAV_INVALID_COMMAND',
   ReadOnlyComputedField: 'EAV_READONLY_COMPUTED_FIELD',
+  CollectionLimitExceeded: 'EAV_COLLECTION_LIMIT_EXCEEDED',
+  MaxDerivedCommandsExceeded: 'EAV_MAX_DERIVED_COMMANDS_EXCEEDED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -152,6 +154,10 @@ export const EngineLimit = {
   MaxDerivationPasses: 10,
   MaxHiddenResetPasses: 10,
   MaxReentrantQueueDepth: 64,
+  MaxCollectionRows: 100_000,
+  MaxTotalCollectionRows: 100_000,
+  MaxCollectionIndex: 1_000_000,
+  MaxDerivedCommands: 256,
   MaxEngineHistoryDepth: 50,
   MaxExpressionDepth: 100,
   MaxRoundDigits: 15,

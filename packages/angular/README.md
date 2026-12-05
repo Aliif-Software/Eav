@@ -120,12 +120,20 @@ Register custom functions, validators, plugins, history, and an optional initial
 
 ## Components and Directives
 
-- `eav-form`: Signal Form host (`FormRoot`); auto-renders the schema tree by default and emits `formReady`, `valueChange`, `statusChange`, and `submitted`.
+- `eav-form`: Signal Form host (`FormRoot`); auto-renders the schema tree by default, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`.
 - `eav-node`: recursive schema node renderer dispatching by depth `level`, `type` (`object`, `collection`, leaf field), and engine `visibility` rule.
 - `eav-field`: resolves the field control from `EavFieldRegistryService` and wraps it in `<eav-field-shell>`.
 - `eav-field-shell`: shared field presentation wrapper handling labels, required indicators, hints, and validation error alerts.
 - `eav-collection`: dynamic collection table with add, remove, batched clear, and pagination controls.
 - `[eavVisibility]`: declarative host-binding visibility directive for arbitrary DOM elements.
+
+## Styling
+
+Component styles are exported as a single optional stylesheet (`@aliifsoftware/eav-angular/styles.css`) backed by `--eav-*` CSS custom properties with standard system-color fallbacks. Import it once in your global stylesheet when using the built-in component layouts:
+
+```css
+@import '@aliifsoftware/eav-angular/styles.css';
+```
 
 ## License
 

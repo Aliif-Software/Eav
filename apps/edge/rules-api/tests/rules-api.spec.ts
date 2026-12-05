@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { ErrorCode, PrecisionMode, TimeZone } from '@aliifsoftware/eav-core';
+import { EavEngine, ErrorCode, PrecisionMode, TimeZone } from '@aliifsoftware/eav-core';
 import { rolldown } from 'rolldown';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiErrorCode, HttpStatus, RequestLimit, app } from '../src/index';
 
@@ -257,12 +257,46 @@ describe('Cloudflare Workers Hono rules API', () => {
     };
     expect(multiBody.error.code).toBe(ApiErrorCode.ValidationFailed);
     expect(multiBody.error.errorsByPath['invoiceDate']).toContain(
-      'Invoice date must use YYYY-MM-DD format',
+      'Invoice date must be a valid YYYY-MM-DD date',
     );
     expect(multiBody.error.errorsByPath['itemCount']).toContain(
       'At least one line item is required',
     );
     expect(multiBody.error.errorsByPath['taxRate']).toContain('Tax rate cannot exceed 100%');
+
+    const impossibleDate = await postJson('/evaluate', {
+      invoiceDate: '2026-02-31',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(impossibleDate.status).toBe(HttpStatus.BadRequest);
+    const impossibleBody = (await impossibleDate.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(impossibleBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(impossibleBody.error.errorsByPath['invoiceDate']).toContain(
+      'Invoice date must be a valid YYYY-MM-DD date',
+    );
+
+    const nonLeapYearDate = await postJson('/evaluate', {
+      invoiceDate: '2026-02-29',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(nonLeapYearDate.status).toBe(HttpStatus.BadRequest);
+    const nonLeapBody = (await nonLeapYearDate.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(nonLeapBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(nonLeapBody.error.errorsByPath['invoiceDate']).toContain(
+      'Invoice date must be a valid YYYY-MM-DD date',
+    );
+
+    const leapYearDate = await postJson('/evaluate', {
+      invoiceDate: '2024-02-29',
+      items: [{ description: 'Advisory', quantity: 1, unitPrice: 100 }],
+    });
+    expect(leapYearDate.status).toBe(HttpStatus.Ok);
+    const leapBody = (await leapYearDate.json()) as { values: Record<string, unknown> };
+    expect(leapBody.values['invoiceDate']).toBe('2024-02-29');
   });
 
   it('uses PrecisionMode.Decimal and applies invoiceDate cleanly per request without stale caching', async () => {
@@ -276,8 +310,23 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(firstBody.values['items[0].lineTotal']).toBe(0.3);
     expect(firstBody.values['subtotal']).toBe(0.3);
     expect(firstBody.values['taxRate']).toBe(0.08);
-    expect(firstBody.values['taxAmount']).toBe(0.024);
-    expect(firstBody.values['total']).toBe(0.324);
+    expect(firstBody.values['taxAmount']).toBe(0.02);
+    expect(firstBody.values['total']).toBe(0.32);
+
+    const tieCase = await postJson('/evaluate', {
+      invoiceDate: '2026-01-15',
+      items: [
+        { description: 'Half-cent item', quantity: 1, unitPrice: 1.005 },
+        { description: 'Base item', quantity: 1, unitPrice: 9.04 },
+      ],
+      inputs: { taxRate: 0.1 },
+    });
+    expect(tieCase.status).toBe(HttpStatus.Ok);
+    const tieBody = (await tieCase.json()) as { values: Record<string, unknown> };
+    expect(tieBody.values['items[0].lineTotal']).toBe(1.01);
+    expect(tieBody.values['subtotal']).toBe(10.05);
+    expect(tieBody.values['taxAmount']).toBe(1.01);
+    expect(tieBody.values['total']).toBe(11.06);
 
     const second = await postJson('/evaluate', {
       invoiceDate: '2026-02-20',
@@ -324,6 +373,125 @@ describe('Cloudflare Workers Hono rules API', () => {
     expect(inputsLimitBody.error.code).toBe(ApiErrorCode.InvalidPayload);
   });
 
+  it('rejects wrong domain input types, unknown keys, computed keys, and whitespace-only text', async () => {
+    for (const invalidPayload of [
+      { items: [{ description: true, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: false, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: ['array-text'], quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: 123, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: null, quantity: 1, unitPrice: 10 }] },
+      { items: [{ description: 'Valid', quantity: true, unitPrice: 10 }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: '10' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, extra: 'nope' }] },
+      { items: [{ description: 'Valid', quantity: 1, unitPrice: 10, lineTotal: 999 }] },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { customerName: ['Acme'] },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { 'items[0].description': true },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { taxRate: '0.08' },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { subtotal: 500 },
+      },
+      {
+        items: [{ description: 'Valid', quantity: 1, unitPrice: 10 }],
+        inputs: { unknownField: 'x' },
+      },
+    ]) {
+      const res = await postJson('/evaluate', invalidPayload);
+      expect(res.status).toBe(HttpStatus.BadRequest);
+      const body = (await res.json()) as { error: { code: string } };
+      expect(body.error.code).toBe(ApiErrorCode.InvalidPayload);
+    }
+
+    const blankDescRes = await postJson('/evaluate', {
+      items: [{ description: '   ', quantity: 1, unitPrice: 10 }],
+      inputs: { customerName: '  \t ' },
+    });
+    expect(blankDescRes.status).toBe(HttpStatus.BadRequest);
+    const blankBody = (await blankDescRes.json()) as {
+      error: { code: string; errorsByPath: Record<string, string[]> };
+    };
+    expect(blankBody.error.code).toBe(ApiErrorCode.ValidationFailed);
+    expect(blankBody.error.errorsByPath['items[0].description']).toContain(
+      'Description must be non-empty text',
+    );
+    expect(blankBody.error.errorsByPath['customerName']).toContain(
+      'Customer name must be non-empty text',
+    );
+  });
+
+  it('aborts streaming requests once cumulative bytes exceed MaxBodyBytes without buffering the rest', async () => {
+    const chunkSize = 16 * 1024;
+    const totalChunks = 20;
+    let pulledChunks = 0;
+    let cancelled = false;
+    const encoder = new TextEncoder();
+
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulledChunks >= totalChunks) {
+          controller.close();
+          return;
+        }
+        pulledChunks += 1;
+        controller.enqueue(encoder.encode('x'.repeat(chunkSize)));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+
+    const req = new Request('http://localhost/evaluate', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': '10',
+      },
+      body: oversizedStream,
+      duplex: 'half',
+    } as RequestInit);
+
+    const res = await app.request(req);
+    expect(res.status).toBe(HttpStatus.PayloadTooLarge);
+    const body = (await res.json()) as { error: { code: string } };
+    expect(body.error.code).toBe(ApiErrorCode.PayloadTooLarge);
+    expect(cancelled).toBe(true);
+    expect(pulledChunks).toBeLessThanOrEqual(Math.floor(RequestLimit.MaxBodyBytes / chunkSize) + 1);
+
+    // Split multi-byte UTF-8 sequence across chunks inside the byte limit decodes cleanly.
+    const validBytes = encoder.encode(
+      JSON.stringify({
+        items: [{ description: 'Café \u{1F4C4}', quantity: 1, unitPrice: 10 }],
+      }),
+    );
+    const splitAt = validBytes.indexOf(0xf0) + 2;
+    const splitStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(validBytes.subarray(0, splitAt));
+        controller.enqueue(validBytes.subarray(splitAt));
+        controller.close();
+      },
+    });
+    const splitReq = new Request('http://localhost/evaluate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: splitStream,
+      duplex: 'half',
+    } as RequestInit);
+    const splitRes = await app.request(splitReq);
+    expect(splitRes.status).toBe(HttpStatus.Ok);
+    const splitBody = (await splitRes.json()) as { values: Record<string, unknown> };
+    expect(splitBody.values['items[0].description']).toBe('Café \u{1F4C4}');
+  });
+
   it('bundles as a platform-neutral ESM Worker with zero node:* imports and zero DOM globals', async () => {
     expect('window' in globalThis).toBe(false);
     expect('document' in globalThis).toBe(false);
@@ -361,6 +529,56 @@ describe('Cloudflare Workers Hono rules API', () => {
       expect(bundledCode).not.toMatch(/\b(window|document|localStorage|process|Buffer)\b/);
     } finally {
       await bundle.close();
+    }
+  });
+
+  it('evaluates multi-item invoices inside a single flat engine transaction', async () => {
+    const dispatchSpy = vi.spyOn(EavEngine.prototype, 'dispatch');
+    try {
+      const items = Array.from({ length: 50 }, (_, index) => ({
+        description: `Line ${index + 1}`,
+        quantity: 1,
+        unitPrice: 10.01,
+      }));
+      const response = await postJson('/evaluate', {
+        invoiceDate: '2026-03-15',
+        items,
+        inputs: { taxRate: 0.08 },
+      });
+      expect(response.status).toBe(HttpStatus.Ok);
+      expect(dispatchSpy).not.toHaveBeenCalled();
+      const body = (await response.json()) as {
+        changeSet: { transactionId: string };
+        values: Record<string, unknown>;
+      };
+      expect(body.changeSet.transactionId).toMatch(/-1$/);
+      expect(body.values['itemCount']).toBe(50);
+      expect(body.values['subtotal']).toBe(500.5);
+      expect(body.values['taxAmount']).toBe(40.04);
+      expect(body.values['total']).toBe(540.54);
+    } finally {
+      dispatchSpy.mockRestore();
+    }
+  });
+
+  it('returns a sanitized JSON HTTP 500 envelope on unexpected runtime errors', async () => {
+    const compileSpy = vi.spyOn(EavEngine.prototype, 'compile').mockImplementationOnce(() => {
+      throw new Error('secret-internal-failure-detail');
+    });
+    try {
+      const response = await postJson('/evaluate', {
+        items: [{ description: 'Item', quantity: 1, unitPrice: 10 }],
+      });
+      expect(response.status).toBe(HttpStatus.InternalError);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      expect(body).toEqual({
+        error: {
+          code: ApiErrorCode.InternalError,
+          message: 'Internal server error',
+        },
+      });
+    } finally {
+      compileSpy.mockRestore();
     }
   });
 });

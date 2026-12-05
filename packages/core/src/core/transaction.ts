@@ -57,6 +57,7 @@ export interface TransactionFrameSavepoint {
   collectionRowBaseline: Map<string, Map<string, number | undefined>>;
   initialCollectionRowsBackup: Map<string, Map<string, number>> | null;
   affectedVisibilityPaths: Set<string>;
+  importedState: boolean;
 }
 
 export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
@@ -67,6 +68,7 @@ export function createTransactionFrameSavepoint(): TransactionFrameSavepoint {
     collectionRowBaseline: new Map(),
     initialCollectionRowsBackup: null,
     affectedVisibilityPaths: new Set(),
+    importedState: false,
   };
 }
 
@@ -104,6 +106,9 @@ export function mergeChildFrameSavepoint(
   }
   for (const path of child.affectedVisibilityPaths) {
     parent.affectedVisibilityPaths.add(path);
+  }
+  if (child.importedState) {
+    parent.importedState = true;
   }
 }
 
@@ -213,6 +218,13 @@ export class TransactionFrameManager {
 
   markAffectedVisibility(path: string): void {
     this.currentFrame()?.affectedVisibilityPaths.add(path);
+  }
+
+  markImportedState(): void {
+    const frame = this.currentFrame();
+    if (frame) {
+      frame.importedState = true;
+    }
   }
 
   pushStructuralUndoOp(op: StructuralUndoOp): void {

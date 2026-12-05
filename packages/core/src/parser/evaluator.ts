@@ -6,10 +6,10 @@ import {
   type EvalResult,
   type EvalRuntimeContext,
   type EngineValue,
+  type IFunctionRegistryView,
   type ValueNode,
 } from '../core/model';
 import type { PrecisionMode } from '../core/model';
-import type { IFunctionRegistry } from '../core/registry';
 import { createEvalRuntimeContext } from '../core/runtime-clock';
 import { wildcardPatternToRegex } from '../graph/dependency-graph';
 import { Ieee754Adapter, NumericMode, type NumericAdapter } from '../precision';
@@ -66,7 +66,7 @@ export class Evaluator implements IEvaluator {
   private readonly runtime: EvalRuntimeContext;
 
   constructor(
-    private functionRegistry: IFunctionRegistry,
+    private functionRegistry: IFunctionRegistryView,
     private numericAdapter: NumericAdapter = new Ieee754Adapter(),
     private precisionContext?: NumericPrecisionContext,
     runtime?: EvalRuntimeContext,
@@ -731,6 +731,15 @@ export class Evaluator implements IEvaluator {
   ): EvalResult<EngineValue> {
     const testResult = this.evaluateChecked(node.test, context);
     if (!testResult.ok) return testResult;
+    if (typeof testResult.value !== 'boolean') {
+      return {
+        ok: false,
+        error: {
+          code: ErrorCode.EvalTypeMismatch,
+          message: 'Ternary condition must evaluate to a boolean',
+        },
+      };
+    }
 
     const branch = testResult.value ? node.consequent : node.alternate;
     return this.evaluateChecked(branch, context);
