@@ -6,7 +6,7 @@ abstract: Deterministic calculation, validation, and visibility for schema-drive
 version: 0.1.0-rc.7
 date-released: '2026-12-05'
 license: MIT
-repository-code: https://github.com/Aliif-Software/Eav
+repository-code: https://github.com/Aliif-Software/welltaut
 authors:
   - family-names: Beketa
     given-names: Abdullah

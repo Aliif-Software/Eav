@@ -2,7 +2,7 @@
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
-[API Reference](https://github.com/Aliif-Software/Eav/blob/main/API.md) | [Design Contract](https://github.com/Aliif-Software/Eav/blob/main/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/Eav/blob/main/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/Eav/blob/main/docs/LIMITATIONS.md)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Design Contract](https://github.com/Aliif-Software/welltaut/blob/main/DESIGN.md) | [Benchmarks](https://github.com/Aliif-Software/welltaut/blob/main/docs/BENCHMARKS.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md)
 
 ## Installation
 

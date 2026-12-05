@@ -45,4 +45,4 @@ This document outlines the technical scope and runtime constraints of the `0.1.0
 
 ## Reporting Issues
 
-Report bugs or edge cases at [github.com/aliif-software/Eav/issues](https://github.com/aliif-software/Eav/issues).
+Report bugs or edge cases at [github.com/aliif-software/welltaut/issues](https://github.com/aliif-software/welltaut/issues).

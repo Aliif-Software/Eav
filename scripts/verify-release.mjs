@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Version-agnostic release hygiene gate for @welltaut/{core,angular,react}. Usage: node
- * scripts/verify-release.mjs
+ * Version-agnostic release hygiene gate for @welltaut/{core,angular,react} and welltaut. Usage:
+ * node scripts/verify-release.mjs
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 const EXPECTED_NODE_ENGINE = '^24.15.0 || ^26.0.0';
-const PACKAGES = ['core', 'angular', 'react'];
+const PACKAGES = ['core', 'angular', 'react', 'welltaut'];
 const FORBIDDEN_CORE_IMPORTS = ['@angular/', 'react', 'react-dom'];
 const REQUIRED_PARTIAL_IVY_RUNTIME_DECLS = [
   'ɵɵngDeclareFactory',
@@ -196,6 +196,18 @@ function verifyPackedManifest(pkgDir, pkgName, isAdapter, targetVersion) {
     for (const requiredEntry of ['package/README.md', 'package/CHANGELOG.md']) {
       if (!packedEntries.includes(requiredEntry)) {
         errors.push(`${pkgName}: packed tarball is missing "${requiredEntry}"`);
+      }
+    }
+    if (pkgName === 'welltaut') {
+      for (const entry of [
+        'package/index.js',
+        'package/index.mjs',
+        'package/index.d.ts',
+        'package/index.d.mts',
+      ]) {
+        if (!packedEntries.includes(entry)) {
+          errors.push(`${pkgName}: packed tarball is missing "${entry}"`);
+        }
       }
     }
     if (packedEntries.includes('package/CHANGELOG.md')) {

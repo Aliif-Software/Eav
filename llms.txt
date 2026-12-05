@@ -19,6 +19,7 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 ## Package entry points and reference apps
 
 - `@welltaut/core`: engine, parser, incremental DAG, schema transform, validation, diagnostics, tracing, history, migrations, and static linter.
+- `welltaut`: unscoped convenience package re-exporting `@welltaut/core`.
 - `@welltaut/angular`: Angular 22 Signal Forms runtime services, components, directives, and SSR-safe DI providers.
 - `@welltaut/react`: hooks, form context, headless fields, and recursive node renderer.
 - `apps/edge/rules-api`: Cloudflare Workers Hono reference API running the shared invoice schema with no `nodejs_compat`.

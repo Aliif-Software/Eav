@@ -61,13 +61,13 @@
 	"license": "MIT",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/Aliif-Software/Eav",
+		"url": "https://github.com/Aliif-Software/welltaut",
 		"directory": "packages/angular"
 	},
 	"bugs": {
-		"url": "https://github.com/Aliif-Software/Eav/issues"
+		"url": "https://github.com/Aliif-Software/welltaut/issues"
 	},
-	"homepage": "https://github.com/Aliif-Software/Eav#readme",
+	"homepage": "https://github.com/Aliif-Software/welltaut#readme",
 	"engines": {
 		"node": "^24.15.0 || ^26.0.0"
 	},

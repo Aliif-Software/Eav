@@ -9,8 +9,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(import.meta.url);
 
-const packageDirs = ['packages/core', 'packages/angular', 'packages/react'];
-const expectedRepositoryUrl = 'https://github.com/Aliif-Software/Eav';
+const packageDirs = ['packages/core', 'packages/angular', 'packages/react', 'packages/welltaut'];
+const expectedRepositoryUrl = 'https://github.com/Aliif-Software/welltaut';
 const consumerTempPrefix = 'wt-consumer-';
 const consumerSmokeOk = 'PASS';
 
@@ -40,6 +40,7 @@ const consumerEsmSmokeScript = [
   "import ReactDOM from 'react-dom';",
   "import { createRoot } from 'react-dom/client';",
   "import * as coreEsm from '@welltaut/core';",
+  "import * as unscopedEsm from 'welltaut';",
   "import * as reactEsm from '@welltaut/react';",
   "import * as ngEsm from '@welltaut/angular';",
   "import * as ngTransformEsm from '@welltaut/angular/schema-transform';",
@@ -47,7 +48,7 @@ const consumerEsmSmokeScript = [
   '',
   'const require = createRequire(import.meta.url);',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core/package.json', 'welltaut/package.json', '@welltaut/react/package.json', '@welltaut/angular/package.json', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -68,6 +69,11 @@ const consumerEsmSmokeScript = [
   '}',
   'validation.destroy();',
   'engine.destroy();',
+  '',
+  'const unscopedEngine = new unscopedEsm.WtEngine();',
+  "unscopedEngine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "if (unscopedEngine.getBlackboard().get('sum')?.kind !== 'value') throw new Error('Unscoped welltaut ESM check failed');",
+  'unscopedEngine.destroy();',
   '',
   'for (const mod of [ngEsm, ngTransformEsm]) {',
   '  const tx = new mod.SchemaTransform();',
@@ -116,13 +122,14 @@ const consumerCjsSmokeScript = [
   "const ReactDOM = require('react-dom');",
   "const { createRoot } = require('react-dom/client');",
   "const coreCjs = require('@welltaut/core');",
+  "const unscopedCjs = require('welltaut');",
   "const reactCjs = require('@welltaut/react');",
   "const ngCjs = require('@welltaut/angular');",
   "const ngTransformCjs = require('@welltaut/angular/schema-transform');",
   "const ngRuntimeCjs = require('@welltaut/angular/runtime');",
   '',
   'const realCwd = fs.realpathSync(process.cwd());',
-  "for (const id of ['@welltaut/core', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
+  "for (const id of ['@welltaut/core', 'welltaut', '@welltaut/react', '@welltaut/angular', '@welltaut/angular/schema-transform', '@welltaut/angular/runtime']) {",
   '  const resolved = fs.realpathSync(require.resolve(id));',
   '  if (!resolved.startsWith(realCwd)) {',
   "    throw new Error('Resolved ' + id + ' outside isolated consumer dir: ' + resolved);",
@@ -138,6 +145,11 @@ const consumerCjsSmokeScript = [
   '}',
   'validation.destroy();',
   'engine.destroy();',
+  '',
+  'const unscopedEngine = new unscopedCjs.WtEngine();',
+  "unscopedEngine.compile({ a: { value: 2 }, sum: { rule: 'a + 3' } });",
+  "if (unscopedEngine.getBlackboard().get('sum')?.kind !== 'value') throw new Error('Unscoped welltaut CJS check failed');",
+  'unscopedEngine.destroy();',
   '',
   'for (const mod of [ngCjs, ngTransformCjs]) {',
   '  const tx = new mod.SchemaTransform();',
@@ -186,6 +198,7 @@ const consumerTsSource = [
   '  ErrorCode,',
   '  type ReadonlyBlackboard,',
   "} from '@welltaut/core';",
+  "import { WtEngine as UnscopedWtEngine } from 'welltaut';",
   "import { WtField, WtForm, useWtEngine, useWtField } from '@welltaut/react';",
   "import { SchemaTransform, type NgWtSchema } from '@welltaut/angular';",
   "import { SchemaTransform as SubpathSchemaTransform } from '@welltaut/angular/schema-transform';",
@@ -196,7 +209,7 @@ const consumerTsSource = [
   "type AssertNgReadonly = 'set' extends keyof NonNullable<ReturnType<WtEngineService['getBlackboard']>> ? never : true;",
   'const _checks: readonly [AssertNoSet, AssertEngineReadonly, AssertNgReadonly] = [true, true, true];',
   '',
-  'const engine = new WtEngine();',
+  'const engine = new UnscopedWtEngine();',
   'const validation = new WtValidation(engine);',
   "engine.compile({ a: { value: 1 }, b: { rule: 'a + 1' } });",
   'engine.dispatch({ type: CommandType.SetValue, path: "a", payload: 2, origin: CommandOrigin.User });',
@@ -272,6 +285,10 @@ function checkIsolatedConsumerInstall() {
       if (fs.lstatSync(installedPath).isSymbolicLink()) {
         throw new Error(`[verify-pack] Unexpected symlink for @welltaut/${pkgName}`);
       }
+    }
+    const unscopedInstalledPath = path.join(tempDir, 'node_modules', 'welltaut');
+    if (fs.lstatSync(unscopedInstalledPath).isSymbolicLink()) {
+      throw new Error('[verify-pack] Unexpected symlink for welltaut');
     }
 
     // Type-check strictly against tempDir/node_modules with zero workspace path aliases.
@@ -435,6 +452,20 @@ async function main() {
     }
     validation.destroy();
     engine.destroy();
+  }
+
+  // Smoke check unscoped welltaut re-exports CJS + ESM
+  const unscopedCjs = require(path.resolve(rootDir, 'packages/welltaut/index.js'));
+  const unscopedEsm = await import(
+    pathToFileURL(path.resolve(rootDir, 'packages/welltaut/index.mjs')).href
+  );
+  for (const [format, mod] of [
+    ['CJS', unscopedCjs],
+    ['ESM', unscopedEsm],
+  ]) {
+    if (typeof mod.WtEngine !== 'function' || typeof mod.WtValidation !== 'function') {
+      throw new Error(`[verify-pack] welltaut ${format} missing expected re-exports`);
+    }
   }
 
   // Smoke check @welltaut/react CJS + ESM

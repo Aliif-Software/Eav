@@ -2,7 +2,7 @@
 
 Angular 22 Signal Forms (`@angular/forms/signals`) adapter, recursive schema renderer, and extensible field registry for `@welltaut/core`.
 
-[API Reference](https://github.com/Aliif-Software/Eav/blob/main/API.md) | [Known Limitations](https://github.com/Aliif-Software/Eav/blob/main/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/Eav/tree/main/apps/angular/invoice-demo)
+[API Reference](https://github.com/Aliif-Software/welltaut/blob/main/API.md) | [Known Limitations](https://github.com/Aliif-Software/welltaut/blob/main/docs/LIMITATIONS.md) | [Invoice Demo](https://github.com/Aliif-Software/welltaut/tree/main/apps/angular/invoice-demo)
 
 ## Installation
 

@@ -5,7 +5,7 @@ export function sectionId(title: string): string {
     .replace(/^-|-$/g, '');
 }
 
-export const GITHUB_URL = 'https://github.com/Aliif-Software/Eav';
+export const GITHUB_URL = 'https://github.com/Aliif-Software/welltaut';
 export const NPM_URL = 'https://www.npmjs.com/package';
 
 export interface DocsLink {
@@ -40,7 +40,8 @@ export interface DocsPage {
 
 export const docsGroups: DocsGroup[] = ['Guide', 'Core', 'Adapters', 'Reference'];
 
-const npm = (pkg: string) => `${NPM_URL}/@welltaut/${pkg}`;
+const npm = (pkg: string) =>
+  pkg === 'welltaut' ? `${NPM_URL}/welltaut` : `${NPM_URL}/@welltaut/${pkg}`;
 const repo = (path: string) => `${GITHUB_URL}/blob/main/${path}`;
 
 export const docsPages: DocsPage[] = [
@@ -99,6 +100,11 @@ engine.getBlackboard().get('total'); // { kind: 'value', value: 300 }`,
             href: npm('core'),
             description:
               'Engine, parser, dependency graph, BigInt precision, validation, history, and migrations.',
+          },
+          {
+            label: 'welltaut',
+            href: npm('welltaut'),
+            description: 'Unscoped convenience package re-exporting @welltaut/core.',
           },
           {
             label: '@welltaut/angular',

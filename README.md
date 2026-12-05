@@ -2,15 +2,16 @@
 
 Deterministic calculation, validation, and visibility for schema-driven forms and APIs.
 
-[![CI](https://github.com/aliif-software/Eav/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/Eav/actions/workflows/ci.yml)
+[![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 
-WellTaut evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@welltaut/core` has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`. Code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes use the `Wt*`, `wt-*`, and `WT_*` prefixes across `@welltaut/core`, `@welltaut/react`, and `@welltaut/angular`. See [Comparison with Alternatives](./docs/COMPARISON.md) for how WellTaut compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
+WellTaut evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@welltaut/core` (and its unscoped convenience re-export package `welltaut`) has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`. Code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes use the `Wt*`, `wt-*`, and `WT_*` prefixes across `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`. See [Comparison with Alternatives](./docs/COMPARISON.md) for how WellTaut compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
 
 ## Packages
 
 | Package | Description |
 |---------|-------------|
 | [`@welltaut/core`](./packages/core) | Zero-dependency computation and rules runtime: AST parser, incremental DAG, transactional state updates, schema transform, validation, tracing, static schema linter, undo/redo history, and state migrations |
+| [`welltaut`](./packages/welltaut) | Unscoped convenience package re-exporting `@welltaut/core` |
 | [`@welltaut/angular`](./packages/angular) | Angular 22 Signal Forms (`@angular/forms/signals`) adapter, SSR-safe form-scoped DI (`provideWtForm`, `provideWtEngine`), and custom field renderer registry (`provideWtFieldRenderers`) |
 | [`@welltaut/react`](./packages/react) | React 18/19 hooks (`useWtEngine`, `useWtField`, `useWtCollection`, `useWtHistory`), `<WtForm>` context, recursive `<WtNode>`, pluggable field `renderers`, and headless `<WtCollection>` |
 
@@ -185,6 +186,7 @@ apps/edge/rules-api                Cloudflare Workers + Hono stateless rules API
 apps/angular/invoice-demo          Angular 22 invoice demo application
 apps/react/invoice-demo            React 19 invoice demo application
 packages/core                      Zero-dependency deterministic computation and rules runtime
+packages/welltaut                  Unscoped convenience package re-exporting @welltaut/core
 packages/angular                   Angular Signal Forms adapter and field registry
 packages/react                     React hooks, form context, and headless primitives
 ```
