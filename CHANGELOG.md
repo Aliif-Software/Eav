@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0-rc.8] - 2026-12-05
+
+### Changed
+
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.8` (`publishConfig.tag: "rc"`) to exercise the automated release CI workflow.
+
 ## [0.1.0-rc.7] - 2026-12-05
 
 ### Upgrading from `@aliifsoftware/eav-*` (`0.1.0-rc.6`)

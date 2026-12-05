@@ -149,7 +149,7 @@ Visibility rules require an explicit `onHide` policy. Empty number inputs commit
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.7` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 
@@ -1275,7 +1275,7 @@ It sits between stateless single-expression evaluators and full spreadsheet engi
 
 # Known Limitations
 
-This document outlines the technical scope and runtime constraints of the `0.1.0-rc.7` packages.
+This document outlines the technical scope and runtime constraints of the `0.1.0-rc.8` packages.
 
 ## Expression Language
 
@@ -1369,6 +1369,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.1.0-rc.8] - 2026-12-05
+
+### Changed
+
+- Updated `@welltaut/core`, `@welltaut/angular`, `@welltaut/react`, and `welltaut` to `0.1.0-rc.8` (`publishConfig.tag: "rc"`) to exercise the automated release CI workflow.
 
 ## [0.1.0-rc.7] - 2026-12-05
 
@@ -1807,7 +1813,7 @@ an unpatched security problem.
 Include the affected package and version, reproduction steps, impact, and any suggested mitigation.
 You should receive an acknowledgement after triage.
 
-Supported versions are the current published `0.1.0-rc.7` packages. Fixes are released as a new
+Supported versions are the current published `0.1.0-rc.8` packages. Fixes are released as a new
 version and recorded in `CHANGELOG.md`.
 
 ## Parser Limits and Untrusted Schemas
