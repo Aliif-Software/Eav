@@ -65,8 +65,9 @@ history.undo(); // restores n to 21 and out to 42
 
 ## Determinism and Static Purity Linting
 
-Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers. Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and custom functions that return identical outputs for identical inputs, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots. Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
-
+- Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineOptions` for reproducible replay across browsers, servers, and workers.
+- Given identical schemas, initial states, command sequences, fixed `clock`, `timeZone`, and `idGenerator`, and pure custom functions, two engines produce deeply identical `ChangeSet` values and `exportState()` snapshots.
+- Injecting `clock` and `idGenerator` does not control external state read by custom `pure: false` functions.
 - `TODAY()` reads the configured clock whenever an expression containing it is evaluated (calculation rules, visibility rules, or validation expressions), formats `YYYY-MM-DD` in the configured `timeZone`, and does not subscribe to wall-clock changes. Bind an explicit date field when you want reactive date updates.
 - Functions declare optional `pure?: boolean` metadata (default `true`; built-in `TODAY` is `pure: false`). `pure` is an author-declared static-analysis contract; the engine does not alter scheduling, dependency tracking, or caching based on `pure`.
 - Run `lintSchema(schema, { registry })` during CI or authoring to flag calls to `TODAY()` or custom `pure: false` functions (`SchemaLintCode.ImpureFunctionCall`).
@@ -78,7 +79,13 @@ Pass `clock`, `timeZone` (default `TimeZone.Utc`), and `idGenerator` in `EngineO
 
 ## Numeric Precision Boundary
 
-Pass `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions` (or set `precision: PrecisionMode.Decimal` on individual fields) to evaluate financial and currency expressions through `ScaledBigIntDecimalAdapter` (`EngineLimit.ScaledDecimalPlaces = 6`, rejecting inputs or intermediates above `EngineLimit.MaxDecimalMagnitude` = `1e9` with `ErrorCode.EvalNumericOverflow`). Unannotated rule fields promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to decimal (use `precision: PrecisionMode.Standard` to opt out), scanning matching wildcard rows independent of declaration order and falling back to the nearest concrete collection's `itemSchema` before the normalized root template when empty. Because scaled `BigInt` intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JS `number` values remain exact to six decimal places across `[-1e9, 1e9]`. Store values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
+- Opt in to decimal arithmetic globally with `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions`, or per field with `precision: PrecisionMode.Decimal`.
+- Decimal rules evaluate through `ScaledBigIntDecimalAdapter` using six decimal places (`EngineLimit.ScaledDecimalPlaces = 6`).
+- Inputs or intermediates exceeding `EngineLimit.MaxDecimalMagnitude` (`1e9`) fail with `ErrorCode.EvalNumericOverflow`.
+- Unannotated rule fields promote to `PrecisionMode.Decimal` when any direct, transitive, or wildcard dependency resolves to decimal (use `precision: PrecisionMode.Standard` to opt out).
+- Wildcard dependency checks scan matching rows independent of declaration order, and empty collections fall back to the nearest concrete collection `itemSchema` before the normalized root template.
+- Because scaled `BigInt` intermediates stay safely below `Number.MAX_SAFE_INTEGER`, returned JavaScript `number` values remain exact to six decimal places across `[-1e9, 1e9]`.
+- Store values needing wider magnitude or arbitrary decimal scale as strings or scaled integers in application storage.
 
 ## Validation
 
@@ -104,7 +111,9 @@ engine.compile({
 const result = validation.validateField('qty');
 ```
 
-Validation rules can reference the field's path, the `value` alias, built-in validators (`required`, `requiredTrue`, `email`), or custom validators registered via `registerValidator()`. Hidden fields are skipped during validation. Every visibility rule requires an explicit `onHide` policy of `omit`, `preserve`, or `reset`.
+- Validation rules can reference the field path, the `value` alias, built-in validators (`required`, `requiredTrue`, `email`), or custom validators registered via `registerValidator()`.
+- Hidden fields are skipped during validation.
+- Every visibility rule requires an explicit `onHide` policy of `omit`, `preserve`, or `reset`.
 
 ## State Persistence and Migrations
 

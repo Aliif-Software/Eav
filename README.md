@@ -4,7 +4,10 @@ Deterministic calculation, validation, and visibility for schema-driven forms an
 
 [![CI](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml/badge.svg)](https://github.com/aliif-software/welltaut/actions/workflows/ci.yml)
 
-WellTaut evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor). `@welltaut/core` (and its unscoped convenience re-export package `welltaut`) has zero runtime dependencies and runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`. Code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes use the `Wt*`, `wt-*`, and `WT_*` prefixes across `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`. See [Comparison with Alternatives](./docs/COMPARISON.md) for how WellTaut compares to `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries.
+- Evaluates cascading calculations, collection aggregates, conditional visibility, and validation rules through an incremental dependency graph and an AST expression parser (no `eval` or `Function` constructor).
+- Runs with zero runtime dependencies in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat` (`@welltaut/core` and `welltaut`).
+- Uses uniform `Wt*`, `wt-*`, and `WT_*` naming across code symbols, component selectors, CSS custom properties, DOM attributes, and protocol error codes in `@welltaut/core`, `welltaut`, `@welltaut/react`, and `@welltaut/angular`.
+- Compares against `json-logic-js`, `expr-eval`, `HyperFormula`, and plain form libraries in [Comparison with Alternatives](./docs/COMPARISON.md).
 
 ## Packages
 
@@ -80,9 +83,9 @@ engine.compile({
 
 ## Benchmarks and Scale
 
-Incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints keep single-field updates proportional to affected nodes rather than total schema size.
-
-Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows. See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
+- Keeps single-field updates proportional to affected nodes rather than total schema size through incremental reverse-edge tracking, indexed visibility (`HiddenValueBehavior.Omit` and `Reset`), scoped dependency evaluation, and two-tier transaction savepoints.
+- Run `pnpm run benchmark:report` locally to reproduce latency percentiles, evaluated node counts, and heap deltas up to 50,000 fields and 10,000 collection rows.
+- See [Benchmarks](./docs/BENCHMARKS.md) for measured results.
 
 ## Edge, Server, and UI Reference Apps
 
@@ -137,13 +140,14 @@ export function PriceForm() {
 }
 ```
 
-See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<WtCollection>`, custom `renderers`, and `@welltaut/react/styles.css`.
-
-Visibility rules require an explicit `onHide` policy. Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
+- See [`packages/react/README.md`](./packages/react/README.md) for hooks, `<WtCollection>`, custom `renderers`, and `@welltaut/react/styles.css`.
+- Visibility rules require an explicit `onHide` policy (`omit`, `preserve`, or `reset`).
+- Empty number inputs commit `null`, and arithmetic on `null` fails with `EVAL_NULL_OPERAND` unless you use `COALESCE`.
 
 ## API Stability and Compatibility
 
-Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`). Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
+- Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified automatically against `package.json` in `scripts/verify-release.mjs`).
+- Minor breaking contract refinements may occur before `1.0.0` and are recorded with upgrade notes in [CHANGELOG.md](./CHANGELOG.md).
 
 ### API Stability Tiers
 
@@ -155,7 +159,10 @@ Current release line: `0.1.0-rc.8` (published under the `rc` dist-tag; verified 
 
 ### Packaging Note
 
-All three packages publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps, with `"type": "commonjs"` kept for CommonJS compatibility alongside native ESM imports. Both formats are verified on every build by `pnpm run verify:pack`.
+- `@welltaut/core`, `@welltaut/angular`, and `@welltaut/react` publish dual ESM (`dist/*.mjs`) and CommonJS (`dist/*.js`) bundles via explicit `package.json` `exports` maps.
+- `welltaut` provides matching ESM (`index.mjs`) and CommonJS (`index.js`) entrypoints at its package root.
+- All four packages keep `"type": "commonjs"` for CommonJS compatibility alongside native ESM imports.
+- Every build checks both ESM and CommonJS formats via `pnpm run verify:pack`.
 
 | Target | Supported Versions |
 |--------|--------------------|

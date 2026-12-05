@@ -45,7 +45,8 @@ export function PriceCalculator() {
 }
 ```
 
-- `useWtEngine(initialSchema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins` alongside compile and transform options) so `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry, and expose both `engine` (`WtEngine`) and `validation` (`WtValidation`). Imperative `wt.registerFunction()` is also available before `compile()`.
+- `useWtEngine(initialSchema?, options?)` and `<WtForm options={...}>` accept `UseWtEngineOptions` (`engineOptions`, `functions`, `validators`, `plugins`, compile, and transform options) and expose both `engine` (`WtEngine`) and `validation` (`WtValidation`).
+- `EngineOptions` (`defaultPrecision`, `clock`, `timeZone`, `idGenerator`, `onTrace`) and custom extensions apply before `compile()` freezes the function registry. Imperative `wt.registerFunction()` is also available before `compile()`.
 - `useWtEngine()` cleans up store subscriptions through `useSyncExternalStore` and tracks engine metadata in `WeakMap`s rather than running a `useEffect` disposal hook, so bare engines GC cleanly while staying safe under React `<StrictMode>` and React 19 `<Activity mode="hidden">`. Callers registering `AsyncValidationService` or stateful external-resource plugins should dispose them in their own lifecycle hook.
 - `useWtField(engineOrValidationOrApi, path, validation?)` subscribes to a field-scoped cached slice (`value`, `visible`, `validation`, `error`), so unrelated field edits produce zero extra renders in memoized consumers when passed the stable `wt.engine` or `wt.validation` instance.
 - `useWtCollection(engineOrApi, path)` exposes `{ rows, count, resolveFieldPath, append, removeAt, removeByKey }` backed by core transactional row keys preserved across rollback, undo, redo, and `importState()`.
@@ -79,10 +80,10 @@ export function App() {
 - Pass `textResolver` (`WtTextResolver`) to `<WtForm>` (or `<WtField>`) for reactive localized labels, hints, validation messages, and option labels via `WtTextResolverContext` (`useWtTextResolver()`).
 - Import `@welltaut/react/styles.css` for the exported `--wt-*` design tokens. Component code uses those tokens without inline color literals.
 - Cleared number inputs commit `null`. Add `COALESCE(field, 0)` in formulas that need a numeric fallback.
-
-`<WtForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore`. It does not mutate React context internals during render.
-
-`<WtNode path="group"/>` renders a schema subtree recursively. `useWtHistory()` wraps `EngineHistory` with undo, redo, clear, and migrate. Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
+- `<WtForm>` publishes one immutable snapshot per committed transaction through `useSyncExternalStore` without mutating React context internals during render.
+- `<WtNode path="group" />` renders a schema subtree recursively.
+- `useWtHistory()` wraps `EngineHistory` with `undo`, `redo`, `clear`, and `migrate`.
+- Component contract tests live in `tests/components.spec.tsx` and use jsdom with `@testing-library/react`.
 
 ## License
 
