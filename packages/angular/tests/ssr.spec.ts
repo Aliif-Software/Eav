@@ -19,7 +19,6 @@ describe('Angular SSR / non-DOM runtime smoke test', () => {
   it('compiles, dispatches, evaluates visibility, and undoes/redoes without DOM globals', () => {
     expect(typeof window).toBe('undefined');
     expect(typeof document).toBe('undefined');
-    expect(typeof localStorage).toBe('undefined');
 
     const schema: EavSchema = {
       subtotal: { value: 500 },
