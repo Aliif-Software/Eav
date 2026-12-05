@@ -22,10 +22,10 @@ Measured from production builds (`pnpm run build`) via `node scripts/verify-rele
 
 | Package Entrypoint | Minified | Gzipped |
 | --- | --- | --- |
-| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 150.98 kB | 37.87 kB |
-| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 151.25 kB | 37.96 kB |
-| `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 170.74 kB | 22.98 kB |
-| `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 17.82 kB | 5.70 kB |
+| `@aliifsoftware/eav-core` (ESM, `dist/index.mjs`) | 156.06 kB | 39.05 kB |
+| `@aliifsoftware/eav-core` (CJS, `dist/index.js`) | 156.32 kB | 39.14 kB |
+| `@aliifsoftware/eav-angular/runtime` (ESM, `dist/runtime.mjs`) | 117.81 kB | 20.29 kB |
+| `@aliifsoftware/eav-react` (ESM, `dist/index.mjs`) | 19.79 kB | 6.19 kB |
 
 ## 1. Flat Dependency Graph (Single-Field Update vs Compile)
 

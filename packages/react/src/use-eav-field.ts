@@ -52,8 +52,8 @@ export function useEavField(
 ): UseEavFieldResult {
   const { engine, validation } = resolveEngineAndValidation(engineSource, explicitValidation);
   const subscribe = useCallback(
-    (onStoreChange: () => void) => subscribeEngineField(engine, onStoreChange, validation),
-    [engine, validation],
+    (onStoreChange: () => void) => subscribeEngineField(engine, path, onStoreChange, validation),
+    [engine, path, validation],
   );
   const getSnapshot = useCallback(
     (): FieldSlice => getEngineFieldSlice(engine, path, validation),

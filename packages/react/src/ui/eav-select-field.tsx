@@ -68,7 +68,10 @@ export function EavSelectField({
         aria-required={required}
       >
         {(options ?? []).map((option) => (
-          <option key={String(option.value)} value={option.value}>
+          <option
+            key={`${typeof option.value}:${String(option.value)}`}
+            value={String(option.value)}
+          >
             {option.label}
           </option>
         ))}

@@ -8,7 +8,7 @@ import {
   executeAppendCollectionItem,
   executeRemoveCollectionItem,
 } from './collection-runtime';
-import { resolveFieldPrecision } from './engine-evaluation';
+import { hasConcreteRowPrecisionOverride, resolveFieldPrecision } from './engine-evaluation';
 import type { EngineLifecycleObserver } from './engine-internal';
 import type { EngineStateBackup } from './engine-state-io';
 import { EavProtocolError } from './errors';
@@ -57,6 +57,7 @@ export interface EngineCompilerRuntime {
   readonly clearDecimalEvaluator: () => void;
   readonly restoreStateBackup: (backup: EngineStateBackup) => void;
   readonly bumpSchemaRevision: () => void;
+  readonly markConcreteRowPrecisionOverride: () => void;
 }
 
 function notifyLifecycleObservers(
@@ -166,6 +167,9 @@ export function compileField(
   rt.getCompiledFields().set(path, compiled);
   if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
     rt.ensureDecimalEvaluator();
+  }
+  if (hasConcreteRowPrecisionOverride(rt.getSchema(), path, field)) {
+    rt.markConcreteRowPrecisionOverride();
   }
   rt.visibilityStore.updateIndexes(path, compiled);
   registerWildcardConcretePath(rt.getWildcardConcretePaths(), path);

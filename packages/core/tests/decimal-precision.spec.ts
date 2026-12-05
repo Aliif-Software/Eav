@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { EngineLimit, RoundingMode } from '../src/constants';
+import { CommandOrigin, CommandType, EngineLimit, RoundingMode } from '../src/constants';
 import { EavEngine } from '../src/core/engine';
 import { HiddenValueBehavior, PrecisionMode } from '../src/core/model';
 import { roundFixed, roundSignificant } from '../src/precision';
@@ -96,5 +96,462 @@ describe('decimal-precision', () => {
 
     validation.destroy();
     engine.destroy();
+  });
+
+  it('promotes unannotated rule fields to decimal precision when depending directly, transitively, or via wildcard on decimal fields while honoring explicit Standard overrides', () => {
+    const engine = new EavEngine();
+    try {
+      engine.compile({
+        unitPrice: { value: 0.1, precision: PrecisionMode.Decimal },
+        fee: { value: 0.2 },
+        promotedSum: { rule: 'unitPrice + fee' },
+        transitiveTotal: { rule: 'promotedSum + 0.3' },
+        explicitStandard: { rule: 'unitPrice + fee', precision: PrecisionMode.Standard },
+        afterExplicitStandard: { rule: 'explicitStandard + 0.3' },
+        items: {
+          collection: {
+            itemSchema: {
+              amount: { value: 0.1, precision: PrecisionMode.Decimal },
+            },
+          },
+        },
+        wildcardSum: { rule: 'SUM(items[*].amount)' },
+      });
+
+      engine.appendItem('items', { amount: 0.1 });
+      engine.appendItem('items', { amount: 0.2 });
+
+      expect(engine.getBlackboard().get('promotedSum')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('transitiveTotal')).toEqual({ kind: 'value', value: 0.6 });
+      expect(engine.getBlackboard().get('wildcardSum')).toEqual({ kind: 'value', value: 0.3 });
+      expect(engine.getBlackboard().get('explicitStandard')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+      expect(engine.getBlackboard().get('afterExplicitStandard')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2 + 0.3,
+      });
+    } finally {
+      engine.destroy();
+    }
+  });
+
+  it('promotes nested partial-wildcard aggregates and handles per-row PatchMetadata precision overrides', () => {
+    const engine = new EavEngine();
+    try {
+      engine.compile({
+        groups: {
+          collection: {
+            itemSchema: {
+              items: {
+                collection: {
+                  itemSchema: {
+                    amount: { value: 0, precision: PrecisionMode.Decimal },
+                    qty: { value: 1 },
+                    computedLine: { rule: 'qty * amount' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        firstGroupTotal: { rule: 'SUM(groups[0].items[*].amount)' },
+        firstGroupComputedTotal: { rule: 'SUM(groups[0].items[*].computedLine)' },
+      });
+
+      engine.appendItem('groups');
+      engine.appendItem('groups[0].items', { amount: 0.1, qty: 1 });
+      engine.appendItem('groups[0].items', { amount: 0.2, qty: 1 });
+
+      expect(engine.getBlackboard().get('firstGroupTotal')).toEqual({
+        kind: 'value',
+        value: 0.3,
+      });
+      expect(engine.getBlackboard().get('firstGroupComputedTotal')).toEqual({
+        kind: 'value',
+        value: 0.3,
+      });
+    } finally {
+      engine.destroy();
+    }
+
+    const patchedEngine = new EavEngine();
+    try {
+      patchedEngine.compile({
+        groups: {
+          collection: {
+            itemSchema: {
+              items: {
+                collection: {
+                  itemSchema: {
+                    amount: { value: 0 },
+                  },
+                },
+              },
+            },
+          },
+        },
+        firstGroupTotal: { rule: 'SUM(groups[0].items[*].amount)' },
+        secondGroupTotal: { rule: 'SUM(groups[1].items[*].amount)' },
+      });
+
+      patchedEngine.appendItem('groups');
+      patchedEngine.appendItem('groups');
+      patchedEngine.appendItem('groups[0].items', { amount: 0.1 });
+      patchedEngine.appendItem('groups[0].items', { amount: 0.2 });
+      patchedEngine.appendItem('groups[1].items', { amount: 0.1 });
+      patchedEngine.appendItem('groups[1].items', { amount: 0.2 });
+
+      expect(patchedEngine.getBlackboard().get('firstGroupTotal')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+
+      patchedEngine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'groups[0].items[0].amount',
+        payload: { precision: PrecisionMode.Decimal },
+        origin: CommandOrigin.User,
+      });
+
+      expect(patchedEngine.getBlackboard().get('firstGroupTotal')).toEqual({
+        kind: 'value',
+        value: 0.3,
+      });
+      expect(patchedEngine.getBlackboard().get('secondGroupTotal')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+    } finally {
+      patchedEngine.destroy();
+    }
+  });
+
+  it('memoizes effective decimal resolution linearly across deep unannotated chains and large non-decimal collections', () => {
+    const engine = new EavEngine();
+    try {
+      const schema: Record<
+        string,
+        {
+          value?: number;
+          rule?: string;
+          precision?: PrecisionMode;
+          collection?: { itemSchema: Record<string, { value?: number }> };
+        }
+      > = {
+        unrelatedDecimal: { value: 0.1, precision: PrecisionMode.Decimal },
+        f0: { value: 1 },
+        items: { collection: { itemSchema: { quantity: { value: 1 } } } },
+        totalQty: { rule: 'SUM(items[*].quantity)' },
+      };
+      for (let i = 1; i <= 400; i += 1) {
+        schema[`f${i}`] = { rule: `f${i - 1} + 1` };
+      }
+      engine.compile(schema);
+      engine.batch((dispatch) => {
+        for (let i = 0; i < 500; i += 1) {
+          dispatch({
+            type: CommandType.AppendItem,
+            path: 'items',
+            payload: { quantity: 1 },
+            origin: CommandOrigin.System,
+          });
+        }
+      });
+
+      const startMs = performance.now();
+      for (let step = 2; step <= 11; step += 1) {
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'f0',
+          payload: step,
+          origin: CommandOrigin.User,
+        });
+      }
+      const elapsedMs = performance.now() - startMs;
+
+      expect(engine.getBlackboard().get('f400')).toEqual({ kind: 'value', value: 411 });
+      expect(engine.getBlackboard().get('totalQty')).toEqual({ kind: 'value', value: 500 });
+      expect(elapsedMs).toBeLessThan(1000);
+    } finally {
+      engine.destroy();
+    }
+  });
+
+  it('maintains construction parity between pre-materialized decimal rows and PatchMetadata', () => {
+    const compiledEngine = new EavEngine();
+    const patchedEngine = new EavEngine();
+    try {
+      compiledEngine.compile({
+        items: { collection: { itemSchema: { amount: { value: 0 } } } },
+        'items[0].amount': { value: 0.1, precision: PrecisionMode.Decimal },
+        'items[1].amount': { value: 0.2 },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+
+      patchedEngine.compile({
+        items: { collection: { itemSchema: { amount: { value: 0 } } } },
+        'items[0].amount': { value: 0.1 },
+        'items[1].amount': { value: 0.2 },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+      patchedEngine.dispatch({
+        type: CommandType.PatchMetadata,
+        path: 'items[0].amount',
+        payload: { precision: PrecisionMode.Decimal },
+        origin: CommandOrigin.User,
+      });
+
+      expect(compiledEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.3 });
+      expect(compiledEngine.getBlackboard().get('total')).toEqual(
+        patchedEngine.getBlackboard().get('total'),
+      );
+    } finally {
+      compiledEngine.destroy();
+      patchedEngine.destroy();
+    }
+  });
+
+  it('handles pre-materialized rule overrides and Standard overrides on Decimal templates identically to PatchMetadata', () => {
+    const ruleEngine = new EavEngine();
+    try {
+      ruleEngine.compile({
+        decimalSeed: { value: 0.1, precision: PrecisionMode.Decimal },
+        items: { collection: { itemSchema: { amount: { value: 0 } } } },
+        'items[0].amount': { rule: 'decimalSeed' },
+        'items[1].amount': { value: 0.2 },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+      expect(ruleEngine.getBlackboard().get('total')).toEqual({ kind: 'value', value: 0.3 });
+    } finally {
+      ruleEngine.destroy();
+    }
+
+    const compiledStandard = new EavEngine();
+    const patchedStandard = new EavEngine();
+    try {
+      compiledStandard.compile({
+        items: {
+          collection: {
+            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+          },
+        },
+        'items[0].amount': { value: 0.1, precision: PrecisionMode.Standard },
+        'items[1].amount': { value: 0.2, precision: PrecisionMode.Standard },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+
+      patchedStandard.compile({
+        items: {
+          collection: {
+            itemSchema: { amount: { value: 0, precision: PrecisionMode.Decimal } },
+          },
+        },
+        'items[0].amount': { value: 0.1, precision: PrecisionMode.Decimal },
+        'items[1].amount': { value: 0.2, precision: PrecisionMode.Decimal },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+      patchedStandard.batch((dispatch) => {
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'items[0].amount',
+          payload: { precision: PrecisionMode.Standard },
+          origin: CommandOrigin.User,
+        });
+        dispatch({
+          type: CommandType.PatchMetadata,
+          path: 'items[1].amount',
+          payload: { precision: PrecisionMode.Standard },
+          origin: CommandOrigin.User,
+        });
+      });
+
+      expect(compiledStandard.getBlackboard().get('total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+      expect(compiledStandard.getBlackboard().get('total')).toEqual(
+        patchedStandard.getBlackboard().get('total'),
+      );
+    } finally {
+      compiledStandard.destroy();
+      patchedStandard.destroy();
+    }
+  });
+
+  it('isolates partial-wildcard template sampling across parent groups', () => {
+    const emptyGroupEngine = new EavEngine();
+    try {
+      emptyGroupEngine.compile({
+        groups: {
+          collection: {
+            itemSchema: {
+              rate: { value: 1, precision: PrecisionMode.Decimal },
+              items: {
+                collection: {
+                  itemSchema: {
+                    qty: { value: 1 },
+                    amount: { rule: 'qty * $parent.rate' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        // groups[0] has no rows while groups[1] has decimal rows; adding 0.1 + 0.2 checks evaluator selection.
+        group0Total: { rule: 'SUM(groups[0].items[*].amount) + 0.1 + 0.2' },
+        group1Total: { rule: 'SUM(groups[1].items[*].amount)' },
+      });
+
+      emptyGroupEngine.appendItem('groups');
+      emptyGroupEngine.appendItem('groups');
+      emptyGroupEngine.appendItem('groups[1].items', { qty: 0.1 });
+      emptyGroupEngine.appendItem('groups[1].items', { qty: 0.2 });
+
+      expect(emptyGroupEngine.getBlackboard().get('group0Total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+      expect(emptyGroupEngine.getBlackboard().get('group1Total')).toEqual({
+        kind: 'value',
+        value: 0.3,
+      });
+    } finally {
+      emptyGroupEngine.destroy();
+    }
+
+    const mixedParentEngine = new EavEngine();
+    try {
+      mixedParentEngine.compile({
+        groups: {
+          collection: {
+            itemSchema: {
+              rate: { value: 1 },
+              items: {
+                collection: {
+                  itemSchema: {
+                    qty: { value: 1 },
+                    amount: { rule: 'qty * $parent.rate' },
+                  },
+                },
+              },
+            },
+          },
+        },
+        'groups[0].rate': { value: 1 },
+        'groups[0].items': {
+          collection: {
+            itemSchema: {
+              qty: { value: 1 },
+              amount: { rule: 'qty * $parent.rate' },
+            },
+          },
+        },
+        'groups[0].items[0].qty': { value: 0.1 },
+        'groups[0].items[0].amount': { rule: 'qty * $parent.rate' },
+        'groups[0].items[1].qty': { value: 0.2 },
+        'groups[0].items[1].amount': { rule: 'qty * $parent.rate' },
+        'groups[1].rate': { value: 1, precision: PrecisionMode.Decimal },
+        'groups[1].items': {
+          collection: {
+            itemSchema: {
+              qty: { value: 1 },
+              amount: { rule: 'qty * $parent.rate' },
+            },
+          },
+        },
+        'groups[1].items[0].qty': { value: 0.1 },
+        'groups[1].items[0].amount': { rule: 'qty * $parent.rate' },
+        'groups[1].items[1].qty': { value: 0.2 },
+        'groups[1].items[1].amount': { rule: 'qty * $parent.rate' },
+        group0Total: { rule: 'SUM(groups[0].items[*].amount)' },
+        group1Total: { rule: 'SUM(groups[1].items[*].amount)' },
+      });
+
+      expect(mixedParentEngine.getBlackboard().get('group0Total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+      expect(mixedParentEngine.getBlackboard().get('group1Total')).toEqual({
+        kind: 'value',
+        value: 0.3,
+      });
+    } finally {
+      mixedParentEngine.destroy();
+    }
+  });
+
+  it('restores hasPatchedConcreteRowPrecision and decimal cache after preview() and rolled-back batch()', () => {
+    const engine = new EavEngine();
+    try {
+      engine.compile({
+        items: { collection: { itemSchema: { amount: { value: 0 } } } },
+        total: { rule: 'SUM(items[*].amount)' },
+      });
+      engine.appendItem('items', { amount: 0.1 });
+      engine.appendItem('items', { amount: 0.2 });
+
+      expect(engine.getBlackboard().get('total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+
+      const readFlag = () => Reflect.get(engine, 'hasPatchedConcreteRowPrecision');
+      expect(readFlag()).toBe(false);
+
+      const previewCs = engine.preview([
+        {
+          type: CommandType.PatchMetadata,
+          path: 'items[0].amount',
+          payload: { precision: PrecisionMode.Decimal },
+          origin: CommandOrigin.User,
+        },
+      ]);
+      expect(previewCs.changes['total']).toBe(0.3);
+      expect(readFlag()).toBe(false);
+      expect(engine.getBlackboard().get('total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+
+      expect(() =>
+        engine.batch((dispatch) => {
+          dispatch({
+            type: CommandType.PatchMetadata,
+            path: 'items[0].amount',
+            payload: { precision: PrecisionMode.Decimal },
+            origin: CommandOrigin.User,
+          });
+          throw new Error('force rollback');
+        }),
+      ).toThrow('force rollback');
+
+      expect(readFlag()).toBe(false);
+      expect(engine.getBlackboard().get('total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+
+      // Trigger real recomputation after rollback to confirm cache stayed clean.
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'items[1].amount',
+        payload: 0.3,
+        origin: CommandOrigin.User,
+      });
+      engine.dispatch({
+        type: CommandType.SetValue,
+        path: 'items[1].amount',
+        payload: 0.2,
+        origin: CommandOrigin.User,
+      });
+      expect(engine.getBlackboard().get('total')).toEqual({
+        kind: 'value',
+        value: 0.1 + 0.2,
+      });
+    } finally {
+      engine.destroy();
+    }
   });
 });

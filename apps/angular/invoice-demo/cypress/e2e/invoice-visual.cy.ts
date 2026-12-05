@@ -160,7 +160,7 @@ describe('Invoice Demo: Visual', () => {
       cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
 
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
     });
 
     it('clears validation error when deleting the invalid item', () => {
@@ -170,21 +170,21 @@ describe('Invoice Demo: Visual', () => {
       cy.get('eav-collection tbody tr').eq(1).find('[data-eav-field$=".description"]').type('Support').blur();
       cy.get('eav-collection tbody tr').first().find('[data-eav-field$=".description"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Description is required').should('be.visible');
 
       // Delete the invalid item: error should disappear automatically.
       cy.get('tbody tr').first().find('[data-eav-action="remove-item"]').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Description is required').should('not.exist');
     });
 
     it('clears validation error automatically when fixing fields', () => {
       cy.get('[data-eav-field="customerName"]').clear().blur();
       cy.contains('button', 'Finalize Invoice').click();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('be.visible');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('be.visible');
 
       // Fix the field: error should disappear without clicking Finalize again.
       cy.get('[data-eav-field="customerName"]').type('Fixed').blur();
-      cy.contains('Please fix the highlighted errors before finalizing.').should('not.exist');
+      cy.get('eav-invoice-summary-panel').contains('Customer name is required').should('not.exist');
     });
   });
 

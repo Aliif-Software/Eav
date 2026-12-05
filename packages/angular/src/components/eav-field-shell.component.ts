@@ -15,42 +15,6 @@ import { tryInjectOptional } from '../try-inject';
   selector: 'eav-field-shell',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [
-    `
-      .eav-field-label {
-        display: block;
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--eav-color-dim, CanvasText);
-        margin-bottom: 0.375rem;
-      }
-      .eav-field-label-nested {
-        display: block;
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: var(--eav-color-dim, CanvasText);
-        margin-bottom: 0.25rem;
-      }
-      .eav-required-mark {
-        color: var(--eav-color-danger, currentColor);
-      }
-      .eav-field-feedback {
-        margin-top: 0.375rem;
-        min-height: 1rem;
-      }
-      .eav-field-error {
-        margin: 0;
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: var(--eav-color-danger, currentColor);
-      }
-      .eav-field-hint {
-        margin: 0;
-        font-size: 0.75rem;
-        color: var(--eav-color-muted, GrayText);
-      }
-    `,
-  ],
   template: `
     <div class="eav-field" [attr.data-level]="level()">
       @if (showHeaderLabel()) {

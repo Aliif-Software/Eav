@@ -26,6 +26,7 @@ export const HttpStatus = {
   Ok: 200,
   BadRequest: 400,
   PayloadTooLarge: 413,
+  InternalError: 500,
 } as const;
 
 export const ApiErrorCode = {
@@ -34,6 +35,7 @@ export const ApiErrorCode = {
   PayloadTooLarge: 'PAYLOAD_TOO_LARGE',
   ValidationFailed: 'VALIDATION_FAILED',
   EvaluationFailed: 'EVALUATION_FAILED',
+  InternalError: 'INTERNAL_ERROR',
 } as const;
 
 export const RequestLimit = {
@@ -573,9 +575,9 @@ async function executeInvoiceRules(
     const transformed = getTransformedInvoiceSchema();
     engine.compile(transformed.coreSchema, { schemaVersion: transformed.schemaVersion });
 
-    const changeSet = engine.batch(() => {
+    const changeSet = engine.batch((dispatch) => {
       if (payload.invoiceDate !== undefined) {
-        engine.dispatch({
+        dispatch({
           type: CommandType.SetValue,
           path: INVOICE_DATE_PATH,
           payload: payload.invoiceDate,
@@ -584,7 +586,7 @@ async function executeInvoiceRules(
       }
       if (payload.items !== undefined) {
         for (const item of payload.items) {
-          engine.dispatch({
+          dispatch({
             type: CommandType.AppendItem,
             path: ITEMS_COLLECTION_PATH,
             payload: item,
@@ -594,7 +596,7 @@ async function executeInvoiceRules(
       }
       if (payload.inputs !== undefined) {
         for (const [path, value] of Object.entries(payload.inputs)) {
-          engine.dispatch({
+          dispatch({
             type: CommandType.SetValue,
             path,
             payload: value,
@@ -652,6 +654,18 @@ async function executeInvoiceRules(
 }
 
 export const app = new Hono();
+
+app.onError((_error, c) =>
+  c.json(
+    {
+      error: {
+        code: ApiErrorCode.InternalError,
+        message: 'Internal server error',
+      },
+    },
+    HttpStatus.InternalError,
+  ),
+);
 
 app.get('/health', (c) => c.json({ status: 'ok' }, HttpStatus.Ok));
 

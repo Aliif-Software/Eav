@@ -47,7 +47,11 @@ export class FunctionRegistry implements IFunctionRegistry {
       );
     }
 
-    this.definitions.set(def.name, def);
+    const frozenDef: FunctionDefinition = Object.freeze({
+      ...def,
+      arity: Object.freeze({ ...def.arity }),
+    });
+    this.definitions.set(def.name, frozenDef);
   }
 
   registerFunction(

@@ -149,25 +149,28 @@ export class SchemaTransform {
       ...schema,
       fields: resolvedFields,
     };
-    if (schema.metadata !== undefined) {
-      clone.metadata = { ...schema.metadata };
+    for (const [key, value] of Object.entries(schema)) {
+      if (key === 'fields') continue;
+      Object.defineProperty(clone, key, {
+        value: clonePlainData(value),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return clone;
   }
 
   private resolveUiField(field: AuthoringField, path: string): AuthoringField {
-    const clone: AuthoringField = { ...field };
-    if (field.validations !== undefined) {
-      clone.validations = field.validations.map((v) => ({ ...v }));
-    }
-    if (field.visibility !== undefined) {
-      clone.visibility = { ...field.visibility };
-    }
-    if (field.dependencies !== undefined) {
-      clone.dependencies = [...field.dependencies];
-    }
-    if (field.ui !== undefined) {
-      clone.ui = { ...field.ui };
+    const clone: AuthoringField = { type: field.type };
+    for (const [key, value] of Object.entries(field)) {
+      if (key === 'type' || key === 'collection' || key === 'fields') continue;
+      Object.defineProperty(clone, key, {
+        value: clonePlainData(value),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     if (field.collection !== undefined) {
       const target = this.resolveItemSchema(field.collection.itemSchema, path);
@@ -321,4 +324,89 @@ export function parseCanonicalPath(path: string): Array<string | number> {
   }
 
   return parts;
+}
+
+function isPlainRecord(value: object): value is Record<string, unknown> {
+  const proto = Object.getPrototypeOf(value) as object | null;
+  return proto === Object.prototype || proto === null;
+}
+
+function clonePlainData<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (typeof value !== 'object' || value === null) return value;
+  const cached = seen.get(value);
+  if (cached !== undefined) return cached as T;
+
+  if (Array.isArray(value)) {
+    const copy: unknown[] = [];
+    seen.set(value, copy);
+    for (const item of value) {
+      copy.push(clonePlainData(item, seen));
+    }
+    return copy as T;
+  }
+
+  if (!isPlainRecord(value)) {
+    return value;
+  }
+
+  const copy: Record<string, unknown> =
+    Object.getPrototypeOf(value) === null ? (Object.create(null) as Record<string, unknown>) : {};
+  seen.set(value, copy);
+  for (const [key, entry] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      value: clonePlainData(entry, seen),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return copy as T;
+}
+
+function freezePlainInPlace(value: unknown): void {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
+  if (Array.isArray(value)) {
+    Object.freeze(value);
+    for (const item of value) {
+      freezePlainInPlace(item);
+    }
+    return;
+  }
+  if (!isPlainRecord(value)) return;
+  Object.freeze(value);
+  for (const entry of Object.values(value)) {
+    freezePlainInPlace(entry);
+  }
+}
+
+/**
+ * Recursively freeze a cloned `EavSchema` or `AuthoringSchema` snapshot in place without performing
+ * a second deep clone. Call only on already-cloned objects.
+ */
+export function freezeSchemaSnapshot<T extends EavSchema | AuthoringSchema>(
+  schema: T,
+): Readonly<T> {
+  freezePlainInPlace(schema);
+  return schema;
+}
+
+/**
+ * Resolve authoring UI field metadata by canonical path, normalizing concrete collection indices
+ * and guarding every property lookup with `Object.hasOwn()`.
+ */
+export function resolveAuthoringUiField(
+  schema: Readonly<AuthoringSchema> | undefined,
+  path: string,
+): Readonly<AuthoringField> | undefined {
+  if (!schema) return undefined;
+  const parts = path.replace(/\[\d+\]/g, '').split(PATH_SEPARATOR);
+  let current: AuthoringField | undefined;
+  let fields: Readonly<Record<string, AuthoringField>> | undefined = schema.fields;
+  for (const part of parts) {
+    current = fields && Object.hasOwn(fields, part) ? fields[part] : undefined;
+    if (!current) return undefined;
+    const itemSchema: AuthoringSchema | string | undefined = current.collection?.itemSchema;
+    fields = itemSchema && typeof itemSchema === 'object' ? itemSchema.fields : current.fields;
+  }
+  return current;
 }

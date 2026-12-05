@@ -1,14 +1,18 @@
 import {
   ArityKind,
   AsyncValidationService,
+  CommandOrigin,
+  CommandType,
   EavEngine,
+  EavValidation,
   EngineHistory,
   ErrorCode,
   HiddenValueBehavior,
+  type AuthoringSchema,
   type EavTextResolver,
 } from '@aliifsoftware/eav-core';
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { memo, Profiler, useEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +21,7 @@ import { EavInputField } from '../src/ui/eav-input-field';
 import { EavSelectField } from '../src/ui/eav-select-field';
 import { EavTextareaField } from '../src/ui/eav-textarea-field';
 import { useEavEngine } from '../src/use-eav-engine';
+import { useEavField } from '../src/use-eav-field';
 
 afterEach(cleanup);
 
@@ -960,5 +965,252 @@ describe('EavForm lazy getters and static-children subscription isolation', () =
     expect(api.uiSchema).toBe(originalUiSchema);
     expect(api.resolveUiField('customerName')?.ui?.label).toBe('Customer Name');
     expect(api.resolveUiField('broken')).toBeUndefined();
+  });
+
+  it('deeply freezes cached uiSchema without freezing caller input and rejects prototype keys', () => {
+    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+    const options = [{ label: 'Standard', value: 'std' }];
+    const callerSchema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        tier: {
+          type: 'select',
+          value: 'std',
+          ui: { label: 'Tier', options },
+        },
+      },
+    };
+
+    render(
+      <EavForm schema={callerSchema} onValidSubmit={() => {}}>
+        {(eav) => {
+          capturedApi = eav;
+          return null;
+        }}
+      </EavForm>,
+    );
+
+    if (!capturedApi) throw new Error('Expected captured API');
+    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const tierUi = api.resolveUiField('tier');
+
+    expect(Object.isFrozen(api.uiSchema)).toBe(true);
+    expect(Object.isFrozen(api.uiSchema?.fields)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui?.options)).toBe(true);
+    expect(Object.isFrozen(tierUi?.ui?.options?.[0])).toBe(true);
+
+    expect(Object.isFrozen(callerSchema)).toBe(false);
+    expect(Object.isFrozen(options)).toBe(false);
+    expect(Object.isFrozen(options[0])).toBe(false);
+
+    expect(api.resolveUiField('toString')).toBeUndefined();
+    expect(api.resolveUiField('__proto__')).toBeUndefined();
+  });
+
+  it('subscribes custom field renderers inside EavForm to reactive engine updates', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        other: { type: 'text', value: 'initial', ui: { label: 'Other' } },
+        custom: { type: 'text', value: 'x', ui: { label: 'Custom', component: 'watcher' } },
+      },
+    };
+
+    render(
+      <EavForm
+        schema={schema}
+        onValidSubmit={() => {}}
+        renderers={{
+          watcher: ({ engine }) => (
+            <div data-testid="watched-other">{String(engine.getValue('other') ?? '')}</div>
+          ),
+        }}
+      >
+        <EavField path="other" />
+        <EavField path="custom" />
+      </EavForm>,
+    );
+
+    expect(screen.getByTestId('watched-other').textContent).toBe('initial');
+    fireEvent.change(screen.getByLabelText('Other'), { target: { value: 'updated' } });
+    expect(screen.getByTestId('watched-other').textContent).toBe('updated');
+  });
+
+  it('notifies only dirty field paths through the shared field subscription hub', () => {
+    const engine = new EavEngine();
+    const validation = new EavValidation(engine);
+    try {
+      const schema: Record<string, { value?: number; rule?: string }> = {
+        f0: { value: 1 },
+        f1: { rule: 'f0 * 2' },
+      };
+      for (let i = 2; i < 40; i += 1) {
+        schema[`f${i}`] = { value: i };
+      }
+      engine.compile(schema);
+
+      const sliceSpy = vi.spyOn(validation, 'getFieldSlice');
+      function FieldProbe({ path }: { path: string }) {
+        const field = useEavField(engine, path, validation);
+        return <span data-testid={path}>{String(field.value ?? '')}</span>;
+      }
+
+      render(
+        <div>
+          {Object.keys(schema).map((path) => (
+            <FieldProbe key={path} path={path} />
+          ))}
+        </div>,
+      );
+
+      sliceSpy.mockClear();
+      act(() => {
+        engine.dispatch({
+          type: CommandType.SetValue,
+          path: 'f0',
+          payload: 21,
+          origin: CommandOrigin.User,
+        });
+      });
+
+      const checkedPaths = new Set(sliceSpy.mock.calls.map(([path]) => path));
+      expect(checkedPaths.has('f0')).toBe(true);
+      expect(checkedPaths.has('f1')).toBe(true);
+      expect(checkedPaths.size).toBe(2);
+      expect(screen.getByTestId('f1').textContent).toBe('42');
+    } finally {
+      validation.destroy();
+      engine.destroy();
+    }
+  });
+
+  it('preserves boolean option values in <EavField type="select" />', () => {
+    let capturedApi: ReturnType<typeof useEavEngine> | null = null;
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        expedited: {
+          type: 'select',
+          value: false,
+          ui: {
+            label: 'Expedited',
+            options: [
+              { label: 'No', value: false },
+              { label: 'Yes', value: true },
+            ],
+          },
+        },
+      },
+    };
+
+    render(
+      <EavForm schema={schema} onValidSubmit={() => {}}>
+        {(eav) => {
+          capturedApi = eav;
+          return <EavField path="expedited" />;
+        }}
+      </EavForm>,
+    );
+
+    if (!capturedApi) throw new Error('Expected captured API');
+    const api: ReturnType<typeof useEavEngine> = capturedApi;
+    const select = screen.getByLabelText('Expedited') as HTMLSelectElement;
+    expect(select.value).toBe('false');
+    fireEvent.change(select, { target: { value: 'true' } });
+    expect(api.getValue('expedited')).toBe(true);
+    expect(typeof api.getValue('expedited')).toBe('boolean');
+
+    fireEvent.change(select, { target: { value: 'false' } });
+    expect(api.getValue('expedited')).toBe(false);
+    expect(typeof api.getValue('expedited')).toBe('boolean');
+  });
+
+  it('publishes store snapshot changes from EavCollection.clear()', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        items: {
+          type: 'collection',
+          collection: {
+            itemSchema: {
+              version: '1.0',
+              fields: {
+                label: { type: 'text', value: '' },
+              },
+            },
+          },
+        },
+        count: { type: 'computed', rule: 'COUNT(items[*].label)' },
+      },
+    };
+
+    render(
+      <EavForm schema={schema} onValidSubmit={() => {}}>
+        {(eav) => (
+          <div>
+            <span data-testid="count">{String(eav.getValue('count') ?? 0)}</span>
+            <EavCollection path="items">
+              {({ append, clear, rows }) => (
+                <div>
+                  <span data-testid="rows">{rows.length}</span>
+                  <button type="button" onClick={() => append({ label: 'A' })}>
+                    Add
+                  </button>
+                  <button type="button" onClick={() => clear()}>
+                    Clear
+                  </button>
+                </div>
+              )}
+            </EavCollection>
+          </div>
+        )}
+      </EavForm>,
+    );
+
+    fireEvent.click(screen.getByText('Add'));
+    fireEvent.click(screen.getByText('Add'));
+    expect(screen.getByTestId('count').textContent).toBe('2');
+    expect(screen.getByTestId('rows').textContent).toBe('2');
+
+    fireEvent.click(screen.getByText('Clear'));
+    expect(screen.getByTestId('count').textContent).toBe('0');
+    expect(screen.getByTestId('rows').textContent).toBe('0');
+  });
+
+  it('updates render-prop eav.visibility and eav.snapshot even when child field hooks subscribe first', () => {
+    const schema: AuthoringSchema = {
+      version: '1.0',
+      fields: {
+        amount: { type: 'number', value: 100, ui: { label: 'Amount' } },
+        bonus: {
+          type: 'number',
+          value: 0,
+          visibility: { rule: 'amount > 500', onHide: HiddenValueBehavior.Preserve },
+          ui: { label: 'Bonus' },
+        },
+      },
+    };
+
+    render(
+      <EavForm schema={schema} onValidSubmit={() => {}}>
+        {(eav) => (
+          <div>
+            <EavField path="amount" />
+            <span data-testid="bonus-visible">{String(eav.visibility['bonus'])}</span>
+            <span data-testid="snap-amount">
+              {String((eav.snapshot['amount'] as { value?: unknown } | undefined)?.value ?? '')}
+            </span>
+          </div>
+        )}
+      </EavForm>,
+    );
+
+    expect(screen.getByTestId('bonus-visible').textContent).toBe('false');
+    expect(screen.getByTestId('snap-amount').textContent).toBe('100');
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '1000' } });
+    expect(screen.getByTestId('bonus-visible').textContent).toBe('true');
+    expect(screen.getByTestId('snap-amount').textContent).toBe('1000');
   });
 });

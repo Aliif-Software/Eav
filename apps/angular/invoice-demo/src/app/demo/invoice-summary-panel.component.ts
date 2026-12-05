@@ -1,5 +1,5 @@
 import { DecimalPipe, PercentPipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
 import type { InvoiceSummary } from './invoice.models';
 
@@ -54,8 +54,7 @@ import type { InvoiceSummary } from './invoice.models';
         }
         @if (!isFinalized()) {
           <button
-            type="button"
-            (click)="finalize.emit()"
+            type="submit"
             class="w-full h-10 text-sm font-semibold text-on-brand bg-brand hover:bg-brand-hover rounded-md transition-colors"
           >
             Finalize Invoice
@@ -74,5 +73,4 @@ export class InvoiceSummaryPanelComponent {
   readonly showDiscount = input(false);
   readonly isFinalized = input(false);
   readonly validationError = input<string | null>(null);
-  readonly finalize = output<void>();
 }

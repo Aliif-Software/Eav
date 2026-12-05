@@ -1,7 +1,7 @@
 import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 
-import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
+import { EavControlBase } from './eav-control-base';
 
 /** Strongly typed display component for rule-computed fields. */
 @Component({
@@ -9,7 +9,6 @@ import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
   standalone: true,
   imports: [DecimalPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [EAV_CONTROL_STYLES],
   template: `
     <div
       class="eav-computed-box"

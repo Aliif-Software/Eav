@@ -76,6 +76,7 @@ import {
   FunctionArity,
   FunctionCallback,
   FunctionRegistrationOptions,
+  IFunctionRegistryView,
   FieldExplanation,
   ExportedEngineState,
   IBlackboard,
@@ -131,9 +132,11 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private blackboard: IBlackboard;
   private transactionCoordinator: TransactionCoordinator;
   private functionRegistry: IFunctionRegistry;
+  private readonly functionRegistryView: IFunctionRegistryView;
   private schema: EavSchema = {};
   private schemaVersion: string | undefined = undefined;
   private compiled = false;
+  private compiling = false;
   private listeners: Set<(cs: ChangeSet) => void> = new Set();
   private compileListeners: Set<() => void> = new Set();
   private readonly lifecycleObservers: Set<EngineLifecycleObserver> = new Set();
@@ -148,6 +151,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   private decimalEvaluator: Evaluator | null = null;
 
   private wildcardConcretePaths = new Map<string, Set<string>>();
+  private readonly effectiveDecimalCache = new Map<string, boolean>();
+  private hasPatchedConcreteRowPrecision = false;
   private readonly visibilityStore = new VisibilityStateStore();
   private readonly rowRegistry = new CollectionRowRegistry();
   private readonly frameManager = new TransactionFrameManager();
@@ -236,6 +241,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     });
     this.blackboard = options.blackboard ?? new InMemoryBlackboard();
     this.functionRegistry = options.registry ?? FunctionRegistry.createWithBuiltins();
+    this.functionRegistryView = Object.freeze({
+      get: (name: string) => this.functionRegistry.get(name),
+      isFrozen: () => this.functionRegistry.isFrozen(),
+    });
     this.transactionCoordinator = new TransactionCoordinator(
       this.blackboard,
       () => this.generateTransactionId(),
@@ -259,6 +268,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       frameManager: this.frameManager,
       transactionCoordinator: this.transactionCoordinator,
       getWildcardConcretePaths: () => this.wildcardConcretePaths,
+      effectiveDecimalCache: this.effectiveDecimalCache,
+      hasPatchedConcreteRowPrecision: () => this.hasPatchedConcreteRowPrecision,
       evaluator: this.evaluator,
       getDecimalEvaluator: () => this.decimalEvaluator,
       precisionContext: this.precisionContext,
@@ -297,7 +308,10 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       },
       restoreStateBackup: (backup) => this.restoreStateBackup(backup),
       bumpSchemaRevision: () => {
-        this.schemaRevision += 1;
+        this.bumpSchemaRevision();
+      },
+      markConcreteRowPrecisionOverride: () => {
+        this.hasPatchedConcreteRowPrecision = true;
       },
     };
     this[ENGINE_INTERNAL_HOST] = {
@@ -329,6 +343,12 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     evaluate: FunctionCallback,
     options?: FunctionRegistrationOptions,
   ): void {
+    if (this.compiling) {
+      throw new EavProtocolError(
+        ErrorCode.RegistryFrozen,
+        `Cannot register function "${name}": registry cannot be modified during compile().`,
+      );
+    }
     this.functionRegistry.registerFunction(name, arity, evaluate, options);
   }
 
@@ -366,15 +386,17 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
           schemaVersion: this.schemaVersion,
           schemaRevision: this.schemaRevision,
           hasDecimalEvaluator: this.decimalEvaluator !== null,
+          hasPatchedConcreteRowPrecision: this.hasPatchedConcreteRowPrecision,
         }
       : null;
 
+    this.compiling = true;
     try {
       this.compiled = false;
       this.clearState();
       this.schemaVersion = nextSchemaVersion;
       this.schema = cloneSchema(schema);
-      this.schemaRevision += 1;
+      this.bumpSchemaRevision();
 
       for (const [path, field] of Object.entries(this.schema)) {
         compileField(this.compilerRuntime, path, field);
@@ -392,18 +414,18 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         );
       }
 
-      if (!this.functionRegistry.isFrozen()) {
-        this.functionRegistry.freeze();
-      }
       initializePrecision(this.compilerRuntime);
-      initializeComputedValues(this.compilerRuntime);
-      this.compiled = true;
       this.rowRegistry.reconcileAll(this.schema);
       this.assertCompiledCollectionLimits();
+      initializeComputedValues(this.compilerRuntime);
+      this.compiled = true;
       applyCompileHiddenResets(this.evaluationRuntime, this.resolveVisibilityEvaluator);
       this.visibilityStore.initializeCommitted(this.compiledFields, (path) =>
         this.evaluateFieldVisibilityLive(path),
       );
+      if (!this.functionRegistry.isFrozen()) {
+        this.functionRegistry.freeze();
+      }
     } catch (error) {
       this.clearState();
       if (priorState) {
@@ -422,6 +444,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         this.visibilityStore.restoreCommitted(priorState.committedVisibility);
         this.schemaVersion = priorState.schemaVersion;
         this.schemaRevision = priorState.schemaRevision;
+        this.hasPatchedConcreteRowPrecision = priorState.hasPatchedConcreteRowPrecision;
+        this.effectiveDecimalCache.clear();
         if (priorState.hasDecimalEvaluator) {
           this.ensureDecimalEvaluator();
         }
@@ -432,6 +456,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
         this.compiled = false;
       }
       throw error;
+    } finally {
+      this.compiling = false;
     }
 
     for (const observer of Array.from(this.lifecycleObservers)) {
@@ -518,6 +544,7 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     const frame = this.frameManager.pushFrame();
     const savedRowKeySeq = this.rowRegistry.getRowKeySeq();
     const savedSchemaRevision = this.schemaRevision;
+    const savedHasPatchedConcreteRowPrecision = this.hasPatchedConcreteRowPrecision;
     this.txDerivedCommandCount = 0;
     this.transactionCoordinator.beginPreview();
     this.frameManager.clearPending();
@@ -547,6 +574,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       this.rollbackFrameSavepoint(frame, true);
       this.rowRegistry.setRowKeySeq(savedRowKeySeq);
       this.schemaRevision = savedSchemaRevision;
+      this.hasPatchedConcreteRowPrecision = savedHasPatchedConcreteRowPrecision;
+      this.effectiveDecimalCache.clear();
       this.txDerivedCommandCount = 0;
       this.inPreview = false;
     }
@@ -657,9 +686,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
   }
 
   private rollbackFrameSavepoint(frame: TransactionFrameSavepoint, isOutermost: boolean): void {
-    this.frameManager.rollbackFrame(frame, isOutermost, (op) =>
-      applyStructuralUndoOp(this.compilerRuntime, op),
-    );
+    let hadStructuralUndo = false;
+    this.frameManager.rollbackFrame(frame, isOutermost, (op) => {
+      hadStructuralUndo = true;
+      applyStructuralUndoOp(this.compilerRuntime, op);
+    });
+    if (hadStructuralUndo) {
+      this.effectiveDecimalCache.clear();
+    }
     if (isOutermost) {
       this.visibilityStore.endTransaction();
       if (!this.inPreview) {
@@ -774,9 +808,14 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     this.decimalEvaluator = null;
     this.compiled = false;
     this.schema = {};
-    this.schemaRevision += 1;
+    this.bumpSchemaRevision();
     this.schemaVersion = undefined;
     this.clearState();
+  }
+
+  private bumpSchemaRevision(): void {
+    this.schemaRevision += 1;
+    this.effectiveDecimalCache.clear();
   }
 
   private clearState(): void {
@@ -785,6 +824,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     }
     this.compiledFields.clear();
     this.decimalEvaluator = null;
+    this.effectiveDecimalCache.clear();
+    this.hasPatchedConcreteRowPrecision = false;
     this.dependencyGraph = new DependencyGraph();
     this.frameManager.clearAll();
     this.wildcardConcretePaths.clear();
@@ -867,7 +908,13 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       }
     }
     this.schema[command.path] = newField;
-    this.schemaRevision += 1;
+    if (
+      command.path.includes('[') &&
+      ('precision' in command.payload || 'rule' in command.payload)
+    ) {
+      this.hasPatchedConcreteRowPrecision = true;
+    }
+    this.bumpSchemaRevision();
     recompileField(this.compilerRuntime, command.path, newField);
 
     const cycles = this.dependencyGraph.detectCycles();
@@ -969,13 +1016,15 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
       rowRegistry: this.rowRegistry,
       visibilityStore: this.visibilityStore,
       wildcardConcretePaths: this.wildcardConcretePaths,
+      hasPatchedConcreteRowPrecision: this.hasPatchedConcreteRowPrecision,
     });
   }
 
   private restoreStateBackup(backup: EngineStateBackup): void {
     const restored = restoreEngineStateBackup(backup, this.rowRegistry, this.visibilityStore);
     this.schema = restored.schema;
-    this.schemaRevision += 1;
+    this.hasPatchedConcreteRowPrecision = restored.hasPatchedConcreteRowPrecision;
+    this.bumpSchemaRevision();
     this.compiledFields = restored.compiledFields;
     this.dependencyGraph = restored.dependencyGraph;
     this.wildcardConcretePaths = restored.wildcardConcretePaths;
@@ -1262,8 +1311,8 @@ export class EavEngine implements IEavEngine, IExecutionEngine, EngineWithIntern
     return this.schemaVersion;
   }
 
-  getFunctionRegistry(): IFunctionRegistry {
-    return this.functionRegistry;
+  getFunctionRegistry(): IFunctionRegistryView {
+    return this.functionRegistryView;
   }
 
   isCompiled(): boolean {

@@ -3,6 +3,8 @@ export {
   createCanonicalPath,
   parseCanonicalPath,
   isAuthoringSchema,
+  freezeSchemaSnapshot,
+  resolveAuthoringUiField,
 } from './schema-transform';
 export type {
   AuthoringSchema,

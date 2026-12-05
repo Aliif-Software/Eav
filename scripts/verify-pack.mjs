@@ -385,6 +385,22 @@ async function main() {
   if (!styles.includes('--eav-color-danger')) {
     throw new Error('[verify-pack] styles.css does not define --eav-* tokens');
   }
+  const angularPkg = JSON.parse(
+    fs.readFileSync(path.resolve(rootDir, 'packages/angular/package.json'), 'utf8'),
+  );
+  if (!angularPkg.exports?.['./styles.css']) {
+    throw new Error('[verify-pack] @aliifsoftware/eav-angular does not export ./styles.css');
+  }
+  const angularStylesPath = path.resolve(rootDir, 'packages/angular/styles.css');
+  if (!fs.existsSync(angularStylesPath)) {
+    throw new Error('[verify-pack] @aliifsoftware/eav-angular styles.css is missing');
+  }
+  const angularStyles = fs.readFileSync(angularStylesPath, 'utf8');
+  if (!angularStyles.includes('.eav-input') || !angularStyles.includes('.eav-collection-table')) {
+    throw new Error(
+      '[verify-pack] @aliifsoftware/eav-angular styles.css is missing component classes',
+    );
+  }
   const reactUiDir = path.resolve(rootDir, 'packages/react/src/ui');
   for (const file of fs.readdirSync(reactUiDir)) {
     if (!file.endsWith('.tsx')) continue;

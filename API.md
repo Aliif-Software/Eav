@@ -398,9 +398,9 @@ class EavEngineService {
   ): void;
   registerValidator(name: string, validate: CustomValidatorFn): void;
   registerPlugin(plugin: EavPlugin): void;
-  getUiSchema(): AuthoringSchema | undefined;
+  getUiSchema(): Readonly<AuthoringSchema> | undefined;
   getCachedSchema(): Readonly<EavSchema>;
-  resolveUiField(path: string): AuthoringField | undefined;
+  resolveUiField(path: string): Readonly<AuthoringField> | undefined;
   selectValue(path: EavPathSource): Signal<EngineValue | undefined>;
   selectNumber(path: EavPathSource, fallback?: number): Signal<number>;
   selectString(path: EavPathSource, fallback?: string): Signal<string>;
@@ -480,7 +480,8 @@ Provide `provideEavForm()` on the host component that declares `<eav-form>`, or 
 
 ### Components & Directives
 
-- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, and emits `formReady`, `valueChange`, `statusChange`, and `submitted`
+- `eav-form`: Form host (`FormRoot`); auto-renders the full schema tree via `<eav-node>` when no custom layout is projected, compiles in `ngOnInit` / `ngOnChanges`, gates `submitted` on `ValidationSummary.ready`, and emits `formReady`, `valueChange`, `statusChange`, `submitted`, and `invalidSubmit`
+- `@aliifsoftware/eav-angular/styles.css`: Optional shared stylesheet defining `.eav-*` classes backed by `--eav-*` tokens (kept out of the JS bundle so `runtime.mjs` carries no duplicated component CSS)
 - `eav-node`: Recursive schema node renderer that automatically renders nested `object` groups by depth `level`, `collection` tables, or leaf `<eav-field>` controls while respecting engine visibility rules
 - `eav-field`: Resolves the field control from `EavFieldRegistryService` (with optional `[field]` input auto-resolved by `fieldName`) and wraps it in `<eav-field-shell>`
 - `eav-field-shell`: Shared wrapper for level-aware labels, required indicators, hints, and validation error alerts

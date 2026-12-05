@@ -148,20 +148,24 @@ describe('Unified EavProtocolError contract', () => {
     );
     expectProtocolError(() => blackboard.delete('a'), ErrorCode.ReadOnlyBlackboard);
 
-    // Returned ValueNode objects and nested array values are cloned so caller mutations stay isolated.
+    // Returned ValueNode objects and nested array values are cloned and deeply frozen.
     const arrEngine = new EavEngine();
     arrEngine.compile({ tags: { value: ['initial'] } });
     const returnedNode = arrEngine.getBlackboard().get('tags');
+    expect(Object.isFrozen(returnedNode)).toBe(true);
     if (returnedNode?.kind === 'value' && Array.isArray(returnedNode.value)) {
-      returnedNode.value.push('mutated');
+      expect(Object.isFrozen(returnedNode.value)).toBe(true);
+      expect(() => (returnedNode.value as string[]).push('mutated')).toThrow(TypeError);
     }
     expect(arrEngine.getBlackboard().get('tags')).toEqual({
       kind: 'value',
       value: ['initial'],
     });
     const snapshotNode = arrEngine.getBlackboard().snapshot()['tags'];
+    expect(Object.isFrozen(snapshotNode)).toBe(true);
     if (snapshotNode?.kind === 'value' && Array.isArray(snapshotNode.value)) {
-      snapshotNode.value.push('mutated-snapshot');
+      expect(Object.isFrozen(snapshotNode.value)).toBe(true);
+      expect(() => (snapshotNode.value as string[]).push('mutated-snapshot')).toThrow(TypeError);
     }
     expect(arrEngine.getBlackboard().get('tags')).toEqual({
       kind: 'value',

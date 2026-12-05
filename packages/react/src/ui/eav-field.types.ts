@@ -16,7 +16,7 @@ export type EavFieldType =
 
 export interface EavSelectOption {
   label: string;
-  value: string | number;
+  value: string | number | boolean;
 }
 
 export interface EavFieldProps extends Omit<

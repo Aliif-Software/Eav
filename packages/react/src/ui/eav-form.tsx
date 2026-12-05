@@ -36,7 +36,7 @@ export interface EavCustomFieldRendererProps {
   label?: string;
   hint?: string;
   type: string;
-  options?: Array<{ label: string; value: string | number }>;
+  options?: Array<{ label: string; value: string | number | boolean }>;
   disabled?: boolean;
   readOnly?: boolean;
 }

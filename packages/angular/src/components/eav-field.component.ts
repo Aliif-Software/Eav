@@ -162,7 +162,10 @@ export class EavFieldComponent {
 
   isRequired(): boolean {
     return (
-      this.resolvedField()?.validations?.some((v) => v.rule === EavValidationRule.Required) ?? false
+      this.resolvedField()?.validations?.some((v) => {
+        const rule = v.rule.trim();
+        return rule === EavValidationRule.Required || rule === EavValidationRule.RequiredTrue;
+      }) ?? false
     );
   }
 }

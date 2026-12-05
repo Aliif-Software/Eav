@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { ErrorCode, PrecisionMode, TimeZone } from '@aliifsoftware/eav-core';
+import { EavEngine, ErrorCode, PrecisionMode, TimeZone } from '@aliifsoftware/eav-core';
 import { rolldown } from 'rolldown';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiErrorCode, HttpStatus, RequestLimit, app } from '../src/index';
 
@@ -529,6 +529,56 @@ describe('Cloudflare Workers Hono rules API', () => {
       expect(bundledCode).not.toMatch(/\b(window|document|localStorage|process|Buffer)\b/);
     } finally {
       await bundle.close();
+    }
+  });
+
+  it('evaluates multi-item invoices inside a single flat engine transaction', async () => {
+    const dispatchSpy = vi.spyOn(EavEngine.prototype, 'dispatch');
+    try {
+      const items = Array.from({ length: 50 }, (_, index) => ({
+        description: `Line ${index + 1}`,
+        quantity: 1,
+        unitPrice: 10.01,
+      }));
+      const response = await postJson('/evaluate', {
+        invoiceDate: '2026-03-15',
+        items,
+        inputs: { taxRate: 0.08 },
+      });
+      expect(response.status).toBe(HttpStatus.Ok);
+      expect(dispatchSpy).not.toHaveBeenCalled();
+      const body = (await response.json()) as {
+        changeSet: { transactionId: string };
+        values: Record<string, unknown>;
+      };
+      expect(body.changeSet.transactionId).toMatch(/-1$/);
+      expect(body.values['itemCount']).toBe(50);
+      expect(body.values['subtotal']).toBe(500.5);
+      expect(body.values['taxAmount']).toBe(40.04);
+      expect(body.values['total']).toBe(540.54);
+    } finally {
+      dispatchSpy.mockRestore();
+    }
+  });
+
+  it('returns a sanitized JSON HTTP 500 envelope on unexpected runtime errors', async () => {
+    const compileSpy = vi.spyOn(EavEngine.prototype, 'compile').mockImplementationOnce(() => {
+      throw new Error('secret-internal-failure-detail');
+    });
+    try {
+      const response = await postJson('/evaluate', {
+        items: [{ description: 'Item', quantity: 1, unitPrice: 10 }],
+      });
+      expect(response.status).toBe(HttpStatus.InternalError);
+      const body = (await response.json()) as { error: { code: string; message: string } };
+      expect(body).toEqual({
+        error: {
+          code: ApiErrorCode.InternalError,
+          message: 'Internal server error',
+        },
+      });
+    } finally {
+      compileSpy.mockRestore();
     }
   });
 });

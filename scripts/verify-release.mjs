@@ -383,12 +383,12 @@ for (const pkg of PACKAGES) {
     errors.push(`${manifest.name}: expected version ${TARGET_VERSION}, found ${manifest.version}`);
   }
 
-  if (pkg === 'react') {
-    const validReactSideEffects =
+  if (pkg === 'react' || pkg === 'angular') {
+    const validCssSideEffects =
       Array.isArray(manifest.sideEffects) &&
       manifest.sideEffects.length > 0 &&
       manifest.sideEffects.every((entry) => typeof entry === 'string' && entry.endsWith('.css'));
-    if (!validReactSideEffects) {
+    if (!validCssSideEffects) {
       errors.push(
         `${manifest.name}: expected CSS-only "sideEffects" array (e.g. ["*.css"]), found ${JSON.stringify(manifest.sideEffects)}`,
       );

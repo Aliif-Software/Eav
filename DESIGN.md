@@ -311,10 +311,13 @@ interface FieldVisibilityRule {
 - `PrecisionMode` supports `PrecisionMode.Standard` (`STANDARD`) and `PrecisionMode.Decimal` (`DECIMAL`). Dead `PrecisionMode.Scientific` and `PrecisionEvaluator` have been removed.
 - Collection structural removal collects row paths via `collectCollectionRowPaths()` (`O(|itemSchema|)` for flat schemas, recursive over `rowRegistry` descendants for nested collections). Structural rollback restores `RemoveItem` in two passes so parent-row dependents ordered after nested children recover dynamic wildcard edges cleanly.
 - `EngineOptions.defaultPrecision?: PrecisionMode` provides an opt-in engine-wide precision default
-  for fields without an explicit `field.precision`. `ensureDecimalEvaluator()` lazily instantiates
-  `decimalEvaluator` whenever any field (including dynamically appended collection item fields or
-  `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)` emits
-  `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
+  for fields without an explicit `field.precision`. `recomputeField()` also promotes unannotated rule
+  fields (`field.precision === undefined`) to `PrecisionMode.Decimal` when any direct, transitive, or
+  wildcard dependency resolves to `PrecisionMode.Decimal` (matching `PrecisionPolicy` promotion while
+  honoring explicit `field.precision: PrecisionMode.Standard` opt-outs). `ensureDecimalEvaluator()`
+  lazily instantiates `decimalEvaluator` whenever any field (including dynamically appended collection
+  item fields or `PatchMetadata` fields) resolves to `PrecisionMode.Decimal`. `lintSchema(schema, options?)`
+  emits `SchemaLintCode.NonDecimalRound` when `ROUND(...)` is called on a non-decimal rule.
 - `SchemaTransform.transformFields()` recurses into `field.fields`, including inside collection
   item schemas, and flattens nested objects to dotted paths.
 - Wildcard paths normalize every index segment in `syncCollectionWildcards()`.
@@ -331,7 +334,7 @@ interface FieldVisibilityRule {
 ### 4.11 Determinism and injectable runtime sources
 
 - `EavEngine` takes a single optional `options?: EngineOptions` parameter (`blackboard`, `registry`, `logger`, `clock`, `timeZone`, `idGenerator`, `defaultPrecision`, `onTrace`, `maxCollectionRows`, `maxTotalCollectionRows`, `maxCollectionIndex`, `maxDerivedCommands`, queue and pass bounds). `EngineOptions.logger` defaults to `console` and routes internal warnings and non-fatal errors across `EavEngine` and `EavValidation` (`ENGINE_INTERNAL_HOST.getLogger()`).
-- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
+- `EavEngine.getBlackboard()`, `IEavEngine.getBlackboard()`, `EngineStateIoHost.getBlackboard()`, and Angular `EavEngineService.getBlackboard()` return `ReadonlyBlackboard` (`get` and `snapshot`), backed at runtime by `createReadOnlyBlackboardView()` returning deeply frozen cloned `ValueNode` objects. `EavEngine.getFunctionRegistry()` returns a cached, frozen `IFunctionRegistryView` facade, and `FunctionRegistry.register()` freezes each stored `FunctionDefinition` and its `arity`. Internal runtime helpers (`collection-runtime`, `state-io`, and `visibility-runtime`) remain module-scoped and are not exported from the public `@aliifsoftware/eav-core` barrel.
 - `AsyncValidationService` enforces a per-request execution `timeoutMs` (default `EngineLimit.AsyncValidationTimeoutMs` = `5000`, `0` to disable; started after debounce) through a single `finalized`-guarded exit path so hung validators abort, record a single timeout failure notification, settle `validateAsync()` and `getValidationSummary()`, and discard late completions or external-cancellation races.
 - `clock` and `idGenerator` flow into `TransactionCoordinator`, `generateTransactionId()`, and
   `emptyChangeSet()`. `clock` and `timeZone` flow into `Evaluator` and `decimalEvaluator`.

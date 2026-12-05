@@ -1,5 +1,9 @@
 import { EvalPhase } from '../constants';
-import { type DependencyGraph, extractDependencies } from '../graph/dependency-graph';
+import {
+  type DependencyGraph,
+  extractDependencies,
+  wildcardPatternToRegex,
+} from '../graph/dependency-graph';
 import type { ASTNode } from '../parser/ast';
 import type { Evaluator } from '../parser/evaluator';
 import type { PrecisionPolicy } from '../precision';
@@ -52,6 +56,8 @@ export interface EngineEvaluationRuntime {
   readonly frameManager: TransactionFrameManager;
   readonly transactionCoordinator: TransactionCoordinator;
   readonly getWildcardConcretePaths: () => Map<string, Set<string>>;
+  readonly effectiveDecimalCache: Map<string, boolean>;
+  readonly hasPatchedConcreteRowPrecision: () => boolean;
   readonly evaluator: Evaluator;
   readonly getDecimalEvaluator: () => Evaluator | null;
   readonly precisionContext: EnginePrecisionState;
@@ -84,6 +90,175 @@ export function readRawNode(rt: EngineEvaluationRuntime, path: string): ValueNod
   return rt.frameManager.readPendingNode(path) ?? rt.blackboard.get(path);
 }
 
+export function resolveWildcardTemplateField(
+  schema: EavSchema,
+  normalizedWildcardPath: string,
+): EavField | undefined {
+  const segments = normalizedWildcardPath.split('[*].');
+  if (segments.length < 2) return undefined;
+  const rootKey = segments[0];
+  if (!rootKey || !Object.hasOwn(schema, rootKey)) return undefined;
+  let current: EavField | undefined = schema[rootKey];
+  for (let i = 1; i < segments.length; i += 1) {
+    const segment = segments[i];
+    const itemSchema: EavSchema | undefined = current?.collection?.itemSchema;
+    if (!segment || !itemSchema || !Object.hasOwn(itemSchema, segment)) {
+      return undefined;
+    }
+    current = itemSchema[segment];
+  }
+  return current;
+}
+
+export function hasConcreteRowPrecisionOverride(
+  schema: EavSchema,
+  path: string,
+  field: EavField,
+): boolean {
+  if (!path.includes('[')) return false;
+  const normalizedKey = path.replace(/\[\d+\]/g, '[*]');
+  const templateField = resolveWildcardTemplateField(schema, normalizedKey);
+  if (templateField === undefined) return false;
+  return field.precision !== templateField.precision || field.rule !== templateField.rule;
+}
+
+function resolveWildcardEffectiveDecimal(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  visiting: Set<string>,
+): { readonly value: boolean; readonly complete: boolean } {
+  const normalizedKey = path.replace(/\[\d+\]/g, '[*]');
+  if (!rt.hasPatchedConcreteRowPrecision()) {
+    const templateField = resolveWildcardTemplateField(rt.getSchema(), normalizedKey);
+    if (templateField !== undefined) {
+      if (templateField.precision === PrecisionMode.Standard) {
+        return { value: false, complete: true };
+      }
+      if (resolveFieldPrecision(templateField, rt.defaultPrecision) === PrecisionMode.Decimal) {
+        return { value: true, complete: true };
+      }
+      if (!rt.precisionContext.policy.promotionEnabled || templateField.rule === undefined) {
+        return { value: false, complete: true };
+      }
+      const concretePaths = rt.getWildcardConcretePaths().get(normalizedKey);
+      let samplePath: string | undefined;
+      if (concretePaths !== undefined) {
+        if (path === normalizedKey) {
+          samplePath = concretePaths.values().next().value;
+        } else {
+          const matcher = wildcardPatternToRegex(path);
+          for (const concretePath of concretePaths) {
+            if (matcher.test(concretePath)) {
+              samplePath = concretePath;
+              break;
+            }
+          }
+        }
+      }
+      if (samplePath === undefined) {
+        return { value: false, complete: true };
+      }
+      return evaluateEffectiveDecimalPath(rt, samplePath, visiting);
+    }
+  }
+
+  const concretePaths = rt.getWildcardConcretePaths().get(normalizedKey);
+  if (!concretePaths || concretePaths.size === 0) {
+    return { value: false, complete: true };
+  }
+  const matcher = path === normalizedKey ? null : wildcardPatternToRegex(path);
+  let complete = true;
+  for (const concretePath of concretePaths) {
+    if (matcher && !matcher.test(concretePath)) continue;
+    const outcome = evaluateEffectiveDecimalPath(rt, concretePath, visiting);
+    if (outcome.value) return { value: true, complete: true };
+    if (!outcome.complete) complete = false;
+  }
+  return { value: false, complete };
+}
+
+function evaluateEffectiveDecimalPath(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  visiting: Set<string>,
+): { readonly value: boolean; readonly complete: boolean } {
+  const cached = rt.effectiveDecimalCache.get(path);
+  if (cached !== undefined) {
+    return { value: cached, complete: true };
+  }
+  if (visiting.has(path)) {
+    return { value: false, complete: false };
+  }
+  visiting.add(path);
+  try {
+    if (path.includes('[*]')) {
+      const outcome = resolveWildcardEffectiveDecimal(rt, path, visiting);
+      if (outcome.complete) {
+        rt.effectiveDecimalCache.set(path, outcome.value);
+      }
+      return outcome;
+    }
+
+    const compiled = rt.getCompiledFields().get(path);
+    if (!compiled) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    if (compiled.field.precision === PrecisionMode.Standard) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    if (resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal) {
+      rt.effectiveDecimalCache.set(path, true);
+      return { value: true, complete: true };
+    }
+    if (!rt.precisionContext.policy.promotionEnabled || !compiled.ruleAST?.ok) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    const rawDeps = compiled.rawRuleDependencies ?? [];
+    if (rawDeps.length === 0) {
+      rt.effectiveDecimalCache.set(path, false);
+      return { value: false, complete: true };
+    }
+    const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
+    let complete = true;
+    for (const dep of deps) {
+      const outcome = evaluateEffectiveDecimalPath(rt, dep, visiting);
+      if (outcome.value) {
+        rt.effectiveDecimalCache.set(path, true);
+        return { value: true, complete: true };
+      }
+      if (!outcome.complete) complete = false;
+    }
+    if (complete) {
+      rt.effectiveDecimalCache.set(path, false);
+    }
+    return { value: false, complete };
+  } finally {
+    visiting.delete(path);
+  }
+}
+
+function isEffectiveDecimalPath(rt: EngineEvaluationRuntime, path: string): boolean {
+  const cached = rt.effectiveDecimalCache.get(path);
+  if (cached !== undefined) return cached;
+  return evaluateEffectiveDecimalPath(rt, path, new Set<string>()).value;
+}
+
+function hasDecimalDependency(
+  rt: EngineEvaluationRuntime,
+  path: string,
+  rawDeps: readonly string[],
+): boolean {
+  if (rawDeps.length === 0) return false;
+  const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
+  for (const dep of deps) {
+    if (isEffectiveDecimalPath(rt, dep)) return true;
+  }
+  return false;
+}
+
 function resolveEvaluatorForDependencies(
   rt: EngineEvaluationRuntime,
   path: string,
@@ -95,14 +270,7 @@ function resolveEvaluatorForDependencies(
   if (resolveFieldPrecision(field, rt.defaultPrecision) === PrecisionMode.Decimal) {
     return decimalEvaluator;
   }
-  const compiledFields = rt.getCompiledFields();
-  const deps = canonicalizeItemDependencies(path, [...rawDeps], rt.getSchema());
-  const usesDecimal = deps.some(
-    (dep) =>
-      resolveFieldPrecision(compiledFields.get(dep)?.field, rt.defaultPrecision) ===
-      PrecisionMode.Decimal,
-  );
-  return usesDecimal ? decimalEvaluator : rt.evaluator;
+  return hasDecimalDependency(rt, path, rawDeps) ? decimalEvaluator : rt.evaluator;
 }
 
 export function createVisibilityEvaluatorResolver(
@@ -255,11 +423,12 @@ export function recomputeField(
   rt.precisionContext.ownerPath = path;
   let result: EvalResult<EngineValue>;
   try {
-    const decimalEvaluator =
-      resolveFieldPrecision(compiled.field, rt.defaultPrecision) === PrecisionMode.Decimal
-        ? rt.getDecimalEvaluator()
-        : null;
-    result = (decimalEvaluator ?? rt.evaluator).evaluate(compiled.ruleAST.node, context);
+    const decimalEvaluator = rt.getDecimalEvaluator();
+    const selectedEvaluator =
+      decimalEvaluator !== null && isEffectiveDecimalPath(rt, path)
+        ? decimalEvaluator
+        : rt.evaluator;
+    result = selectedEvaluator.evaluate(compiled.ruleAST.node, context);
   } finally {
     rt.precisionContext.ownerPath = previousOwner;
   }

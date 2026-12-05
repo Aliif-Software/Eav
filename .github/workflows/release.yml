@@ -62,8 +62,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @aliifsoftware/eav-core run build
+      # pnpm run check includes verify:pack, docs:check, and verify:release.
       - run: pnpm run check
-      - run: pnpm run verify:release
       - name: Resolve npm dist-tag
         id: npm_tag
         run: |

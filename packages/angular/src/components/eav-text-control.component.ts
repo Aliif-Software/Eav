@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { FormField } from '@angular/forms/signals';
 
 import { EavFieldType } from '../constants';
-import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
+import { EavControlBase } from './eav-control-base';
 
 /** Strongly typed control component for text, email, and date fields (`FieldTree<string, string>`). */
 @Component({
@@ -10,7 +10,6 @@ import { EAV_CONTROL_STYLES, EavControlBase } from './eav-control-base';
   standalone: true,
   imports: [FormField],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [EAV_CONTROL_STYLES],
   template: `
     @if (controlField(); as cf) {
       <input

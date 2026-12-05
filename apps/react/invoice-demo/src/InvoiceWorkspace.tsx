@@ -10,6 +10,7 @@ import {
   EavField,
   EavForm,
   useEavHistory,
+  type UseEavEngineOptions,
   type UseEavEngineResult,
 } from '@aliifsoftware/eav-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -20,6 +21,10 @@ import { InvoiceSummaryPanel } from './components/InvoiceSummaryPanel';
 import { LineItemsTable } from './components/LineItemsTable';
 import { type FinalizedInvoice, sampleItems, type InvoiceSummary } from './invoice.models';
 import { invoiceSchema } from './invoice.schema';
+
+const INVOICE_FORM_OPTIONS: UseEavEngineOptions = {
+  engineOptions: { defaultPrecision: PrecisionMode.Decimal },
+};
 
 const EDITABLE_RESET_PATHS = [
   'customerName',
@@ -284,7 +289,7 @@ export function InvoiceWorkspace() {
   return (
     <EavForm
       schema={invoiceSchema}
-      options={{ engineOptions: { defaultPrecision: PrecisionMode.Decimal } }}
+      options={INVOICE_FORM_OPTIONS}
       onValidSubmit={handleValidSubmit}
       onInvalidSubmit={handleInvalidSubmit}
     >

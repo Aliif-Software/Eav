@@ -34,59 +34,6 @@ export interface EavChildNodeEntry {
   standalone: true,
   imports: [EavFieldComponent, EavCollectionComponent, forwardRef(() => EavNodeComponent)],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [
-    `
-      .eav-node-root {
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-      }
-      .eav-node-nested {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-        padding: 1rem;
-        border-radius: 0.5rem;
-        border: 1px solid var(--eav-color-line, ButtonBorder);
-        background-color: color-mix(in srgb, var(--eav-color-surface, Canvas) 50%, transparent);
-      }
-      .eav-node-title {
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: var(--eav-color-foreground, CanvasText);
-        margin: 0 0 1rem;
-      }
-      .eav-node-subtitle {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--eav-color-muted, GrayText);
-        margin: 0 0 0.75rem;
-      }
-      .eav-node-grid {
-        display: grid;
-        grid-template-columns: repeat(1, minmax(0, 1fr));
-        gap: 1rem;
-      }
-      @media (min-width: 640px) {
-        .eav-node-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-      @media (min-width: 1024px) {
-        .eav-node-grid {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-      }
-      .eav-collection-title {
-        font-size: 0.875rem;
-        font-weight: 600;
-        color: var(--eav-color-foreground, CanvasText);
-        margin: 0;
-      }
-    `,
-  ],
   template: `
     @if (resolvedField(); as f) {
       @if (isVisible()) {

@@ -1,5 +1,10 @@
 import '@angular/compiler';
-import { HiddenValueBehavior } from '@aliifsoftware/eav-core';
+import {
+  AsyncValidationService,
+  HiddenValueBehavior,
+  ValidationRuleName,
+  type ValidationSummary,
+} from '@aliifsoftware/eav-core';
 import {
   DestroyRef,
   Injectable,
@@ -296,17 +301,229 @@ describe('EavFieldComponent', () => {
     expect(EavTextControlComponent).toBeDefined();
     expect(EavCheckboxControlComponent).toBeDefined();
 
-    // Verify EavFormComponent.form() evaluates inside a reactive computed context without throwing NG0600
+    // EavFormComponent compiles only in ngOnInit/ngOnChanges, keeping form() a pure read-only signal
     const formComp = runInInjectionContext(harness.childInjector, () => new EavFormComponent());
     Object.assign(formComp, {
       schema: signal(nestedSchema),
       disabled: signal(false),
       readonly: signal(false),
     });
+    expect(formComp.form()).toBeNull();
+    formComp.ngOnChanges();
     expect(formComp.form()).not.toBeNull();
     expect(formComp.rootEntries().length).toBe(4);
+    formComp.ngOnDestroy();
 
     harness.destroy();
+  });
+
+  it('should gate EavFormComponent.onSubmit() on ValidationSummary.ready and emit valueChange and statusChange', async () => {
+    const scope = createFormScope();
+    const formComp = runInInjectionContext(scope.injector, () => new EavFormComponent());
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        name: {
+          type: EavFieldType.Text,
+          value: '',
+          validations: [{ rule: ValidationRuleName.Required, message: 'Name is required' }],
+        },
+        divisor: {
+          type: EavFieldType.Number,
+          value: 2,
+        },
+        ratio: {
+          type: EavFieldType.Computed,
+          rule: '10 / divisor',
+        },
+      },
+    };
+    Object.assign(formComp, {
+      schema: signal(schema),
+      disabled: signal(false),
+      readonly: signal(false),
+    });
+
+    const submittedValues: unknown[] = [];
+    const invalidSummaries: ValidationSummary[] = [];
+    const valueEvents: unknown[] = [];
+    const statusEvents: string[] = [];
+    formComp.submitted.subscribe((value) => submittedValues.push(value));
+    formComp.invalidSubmit.subscribe((summary) => invalidSummaries.push(summary));
+    formComp.valueChange.subscribe((value) => valueEvents.push(value));
+    formComp.statusChange.subscribe((status) => statusEvents.push(status));
+
+    try {
+      formComp.ngOnChanges();
+
+      // Invalid required field blocks submitted and emits invalidSubmit
+      await formComp.onSubmit();
+      expect(submittedValues).toHaveLength(0);
+      expect(invalidSummaries).toHaveLength(1);
+      expect(invalidSummaries[0]?.valid).toBe(false);
+      expect(invalidSummaries[0]?.ready).toBe(false);
+
+      // Satisfying required field emits valueChange and statusChange
+      scope.engineService.setValue('name', 'Ada');
+      expect(valueEvents.length).toBeGreaterThan(0);
+      expect(statusEvents).toContain('VALID');
+
+      // Active blackboard evaluation error (10 / 0) still blocks submitted even when rules are valid
+      scope.engineService.setValue('divisor', 0);
+      await formComp.onSubmit();
+      expect(submittedValues).toHaveLength(0);
+      expect(invalidSummaries).toHaveLength(2);
+      expect(invalidSummaries[1]?.valid).toBe(true);
+      expect(invalidSummaries[1]?.ready).toBe(false);
+      expect(invalidSummaries[1]?.evaluationErrors['ratio']).toBeDefined();
+
+      // Restoring valid computation allows submitted emission
+      scope.engineService.setValue('divisor', 5);
+      await formComp.onSubmit();
+      expect(submittedValues).toHaveLength(1);
+      expect(submittedValues[0]).toMatchObject({ name: 'Ada', divisor: 5 });
+      expect(scope.engineService.getValue('ratio')).toBe(2);
+
+      // Prototype keys return undefined via shared resolveAuthoringUiField
+      expect(scope.formService.resolveField('toString')).toBeUndefined();
+      expect(scope.formService.resolveField('__proto__')).toBeUndefined();
+    } finally {
+      formComp.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('should emit post-sync valueChange after onHide reset during Signal Form edits', () => {
+    const scope = createFormScope();
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: EavEngineService, useValue: scope.engineService },
+      { provide: EavFormService, useValue: scope.formService },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+    ]);
+    const formComp = runInInjectionContext(childInjector, () => new EavFormComponent());
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        showSecret: { type: EavFieldType.Checkbox, value: true },
+        secret: {
+          type: EavFieldType.Text,
+          value: 'top-secret',
+          visibility: {
+            rule: 'showSecret == true',
+            onHide: HiddenValueBehavior.Reset,
+          },
+        },
+      },
+    };
+    Object.assign(formComp, {
+      schema: signal(schema),
+      disabled: signal(false),
+      readonly: signal(false),
+    });
+
+    const emittedValues: Array<Record<string, unknown>> = [];
+    formComp.valueChange.subscribe((value) => emittedValues.push({ ...value }));
+
+    try {
+      formComp.ngOnChanges();
+      const showSecretField = scope.formService.getField('showSecret');
+      expect(showSecretField).toBeDefined();
+      showSecretField?.().value.set(false);
+
+      expect(emittedValues).toHaveLength(1);
+      expect(emittedValues[0]?.['showSecret']).toBe(false);
+      expect(emittedValues[0]?.['secret']).toBe('');
+      expect(scope.engineService.getValue('secret')).toBeNull();
+    } finally {
+      formComp.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('should not emit submitted or invalidSubmit when EavFormComponent is destroyed during async onSubmit()', async () => {
+    const scope = createFormScope();
+    const formComp = runInInjectionContext(scope.injector, () => new EavFormComponent());
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        username: { type: EavFieldType.Text, value: 'ada' },
+      },
+    };
+    Object.assign(formComp, {
+      schema: signal(schema),
+      disabled: signal(false),
+      readonly: signal(false),
+    });
+
+    const submittedValues: unknown[] = [];
+    const invalidSummaries: ValidationSummary[] = [];
+    formComp.submitted.subscribe((value) => submittedValues.push(value));
+    formComp.invalidSubmit.subscribe((summary) => invalidSummaries.push(summary));
+
+    const deferred: {
+      resolve: ((value: { path: string; valid: boolean }) => void) | undefined;
+    } = { resolve: undefined };
+    const asyncPromise = new Promise<{ path: string; valid: boolean }>((resolve) => {
+      deferred.resolve = resolve;
+    });
+    let asyncService: AsyncValidationService | null = null;
+    try {
+      formComp.ngOnChanges();
+      const validation = scope.engineService.getValidation();
+      expect(validation).not.toBeNull();
+      if (!validation) return;
+
+      asyncService = new AsyncValidationService(validation, { debounceMs: 0 });
+      asyncService.registerAsyncValidator('username', () => asyncPromise);
+      void asyncService.validateAsync('username', 'ada');
+
+      const pendingSubmit = formComp.onSubmit();
+      formComp.ngOnDestroy();
+      deferred.resolve?.({ path: 'username', valid: true });
+      await pendingSubmit;
+
+      expect(submittedValues).toHaveLength(0);
+      expect(invalidSummaries).toHaveLength(0);
+    } finally {
+      asyncService?.destroy();
+      formComp.ngOnDestroy();
+      scope.destroy();
+    }
+  });
+
+  it('should treat trimmed required and requiredTrue rules as required on EavFieldComponent', () => {
+    const scope = createFormScope();
+    const schema: NgEavSchema = {
+      version: '1.0',
+      fields: {
+        paddedReq: {
+          type: EavFieldType.Text,
+          value: '',
+          validations: [{ rule: `  ${ValidationRuleName.Required}  `, message: 'Required' }],
+        },
+        consent: {
+          type: EavFieldType.Checkbox,
+          value: false,
+          validations: [{ rule: ` ${ValidationRuleName.RequiredTrue} `, message: 'Must agree' }],
+        },
+      },
+    };
+    scope.formService.createForm(schema);
+    const childInjector = createChildInjector(scope.injector, [
+      { provide: EavEngineService, useValue: scope.engineService },
+      { provide: EavFormService, useValue: scope.formService },
+      { provide: DestroyRef, useValue: scope.destroyRef },
+    ]);
+
+    const paddedComp = runInInjectionContext(childInjector, () => new EavFieldComponent());
+    Object.assign(paddedComp, { fieldName: signal('paddedReq') });
+    expect(paddedComp.isRequired()).toBe(true);
+
+    const consentComp = runInInjectionContext(childInjector, () => new EavFieldComponent());
+    Object.assign(consentComp, { fieldName: signal('consent') });
+    expect(consentComp.isRequired()).toBe(true);
+
+    scope.destroy();
   });
 
   it('should reactively resolve labels, hints, errors, and option labels via signal-backed EAV_TEXT_RESOLVER', () => {
