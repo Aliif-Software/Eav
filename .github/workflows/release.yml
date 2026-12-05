@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @aliifsoftware/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.4).
+# Publishes @welltaut/* packages when a version tag is pushed (e.g. v0.1.0 or v0.1.0-rc.4).
 # Prerelease versions are staged under their publishConfig.tag dist-tag (e.g. "beta"); stable versions under "latest".
 # Publishing uses npm trusted publishing (OIDC); no stored npm token is required.
 # Releases are staged only: a maintainer must approve them on npmjs.com with 2FA.
@@ -61,7 +61,7 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @aliifsoftware/eav-core run build
+      - run: pnpm --filter @welltaut/core run build
       # pnpm run check includes verify:pack, docs:check, and verify:release.
       - run: pnpm run check
       - name: Resolve npm dist-tag
@@ -98,10 +98,10 @@ jobs:
         env:
           NPM_DIST_TAG: ${{ steps.npm_tag.outputs.tag }}
         run: |
-          mkdir -p "$RUNNER_TEMP/eav-pack"
+          mkdir -p "$RUNNER_TEMP/wt-pack"
           for package in core angular react; do
-            pnpm --filter "@aliifsoftware/eav-$package" pack --pack-destination "$RUNNER_TEMP/eav-pack" >/dev/null
+            pnpm --filter "@welltaut/$package" pack --pack-destination "$RUNNER_TEMP/wt-pack" >/dev/null
           done
-          for tarball in "$RUNNER_TEMP"/eav-pack/*.tgz; do
+          for tarball in "$RUNNER_TEMP"/wt-pack/*.tgz; do
             npm stage publish "$tarball" --access public --tag "$NPM_DIST_TAG"
           done

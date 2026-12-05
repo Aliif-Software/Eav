@@ -1,4 +1,4 @@
-# @aliifsoftware/eav-core
+# @welltaut/core
 
 Framework-independent, deterministic computation and rules runtime for schema-driven TypeScript applications.
 
@@ -7,7 +7,7 @@ Framework-independent, deterministic computation and rules runtime for schema-dr
 ## Installation
 
 ```bash
-pnpm add @aliifsoftware/eav-core
+pnpm add @welltaut/core
 ```
 
 Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as Cloudflare Workers without `nodejs_compat`.
@@ -22,9 +22,9 @@ Zero runtime dependencies. Runs in browsers, Node.js, and edge runtimes such as 
 - Wildcard collection aggregates (`SUM(items[*].lineTotal)`), including nested collections and `$parent` row scopes
 - Structured evaluation diagnostics (`EvalError.path`, `dependencyPath`, `phase`, `rowKey`, `dependencyChain`) and zero-overhead opt-in `EngineOptions.onTrace` profiling hook
 - Versioned `AuthoringSchema` transformation via `SchemaTransform`
-- Synchronous and asynchronous validation via composed `EavValidation(engine)`, `registerValidator`, and `AsyncValidationService(validation)` with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
+- Synchronous and asynchronous validation via composed `WtValidation(engine)`, `registerValidator`, and `AsyncValidationService(validation)` with automatic epoch-based cancellation, `getFieldSlice()`, and `getValidationSummary()`
 - `explain(path)` introspection, `exportState()` / `importState()`, atomic `EngineHistory` undo/redo with explicit migration policy, and `applyMigrations` state migration helpers
-- `EavPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
+- `WtPlugin` lifecycle hooks (`init`, `onCompile`, `deriveCommands`, `afterTransaction`, `onDestroy`) with a read-only engine view
 - Fixed-point arithmetic for `DECIMAL` fields through `ScaledBigIntDecimalAdapter` plus BigInt-backed `roundFixed()` and `roundSignificant()` helpers
 - Lazy `IF`, `COALESCE`, `SUM_IF`, `COUNT_IF`, `ANY`, and `ALL`, plus string and date built-ins
 - `lintSchema(schema, options?)` static schema linter with cycle checks, impure function warnings (`SchemaLintCode.ImpureFunctionCall`), and non-decimal `ROUND` warnings (`SchemaLintCode.NonDecimalRound`)
@@ -36,12 +36,12 @@ import {
   ArityKind,
   CommandOrigin,
   CommandType,
-  EavEngine,
+  WtEngine,
   EngineHistory,
   TimeZone,
-} from '@aliifsoftware/eav-core';
+} from '@welltaut/core';
 
-const engine = new EavEngine({
+const engine = new WtEngine({
   clock: () => Date.UTC(2026, 2, 15, 12, 0, 0),
   timeZone: TimeZone.Utc,
 });
@@ -82,13 +82,13 @@ Pass `defaultPrecision: PrecisionMode.Decimal` in `EngineOptions` (or set `preci
 
 ## Validation
 
-Compose `EavValidation` around any `EavEngine` when your schema includes `validations`:
+Compose `WtValidation` around any `WtEngine` when your schema includes `validations`:
 
 ```typescript
-import { EavEngine, EavValidation } from '@aliifsoftware/eav-core';
+import { WtEngine, WtValidation } from '@welltaut/core';
 
-const engine = new EavEngine();
-const validation = new EavValidation(engine);
+const engine = new WtEngine();
+const validation = new WtValidation(engine);
 validation.registerValidator('even', (val) => typeof val === 'number' && val % 2 === 0);
 
 engine.compile({
